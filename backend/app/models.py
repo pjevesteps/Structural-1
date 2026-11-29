@@ -310,7 +310,7 @@ class WindParameters(BaseModel):
 class BeamDistributedLoad(BaseModel):
     model_config = ConfigDict(extra="forbid")
     member_id: int = Field(ge=1)
-    load_case: Literal["DL", "LL", "LR"]
+    load_case: Literal["DL", "LL", "LR", "WX+", "WX-", "WZ+", "WZ-"]
     load_shape: Literal["UNI", "TRAP"]
     w1_kn_m: float
     w2_kn_m: float = 0.0
@@ -694,6 +694,7 @@ class RoofTrussDesign(BaseModel):
     r_wl_uplift_kn: float = 0.0
     w_dl_kn_m: float = 0.0
     w_lr_kn_m: float = 0.0
+    w_wl_uplift_kn_m: float = 0.0
     target_floor_level: str = "ROOF"
     transferred_to_roof_beams: bool = False
     status: Literal["PASS", "FAIL"]

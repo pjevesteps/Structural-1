@@ -591,19 +591,34 @@ def test_spatial_retaining_wall_and_decoupled_roof_truss_reaction_transfer(isola
     assert tr["r_wl_uplift_kn"] > 0.0
     assert tr["w_dl_kn_m"] == pytest.approx(tr["r_dl_kn"] / 2.5, abs=0.01)
     assert tr["w_lr_kn_m"] == pytest.approx(tr["r_lr_kn"] / 2.5, abs=0.01)
+    assert tr["w_wl_uplift_kn_m"] == pytest.approx(tr["r_wl_uplift_kn"] / 2.5, abs=0.01)
     assert tr["transferred_to_roof_beams"] is True
 
     # 3D RC frame member count must remain completely decoupled (unchanged)
     proj_check = storage.load_project(pid)
     assert len(proj_check.structural_model.members) == orig_member_count
 
-    # 4. Generate loads -> transfers truss DL & LR onto ROOF beams and increases ROOF seismic weight
+    # 4. Generate loads -> transfers truss DL, LR, and wind uplift (+Y) onto ROOF beams and increases ROOF seismic weight
     lg1 = client.post(f"/api/projects/{pid}/loads/generate", json={})
     assert lg1.status_code == 200, lg1.text
     truss_loads_1 = [bl for bl in lg1.json()["beam_loads"] if bl["source"].startswith("roof_truss_")]
     assert len(truss_loads_1) > 0
-    assert any(bl["load_case"] == "DL" for bl in truss_loads_1)
-    assert any(bl["load_case"] == "LR" for bl in truss_loads_1)
+    assert any(bl["load_case"] == "DL" and bl["w1_kn_m"] < 0 for bl in truss_loads_1)
+    assert any(bl["load_case"] == "LR" and bl["w1_kn_m"] < 0 for bl in truss_loads_1)
+    uplift_loads = [bl for bl in truss_loads_1 if bl["source"] == "roof_truss_wl_uplift:TR-MAIN"]
+    assert {bl["load_case"] for bl in uplift_loads} == {"WX+", "WX-", "WZ+", "WZ-"}
+    assert all(bl["w1_kn_m"] == pytest.approx(tr["w_wl_uplift_kn_m"], abs=0.01) and bl["w1_kn_m"] > 0 for bl in uplift_loads)
+
+    # Verify STAAD .std exports upward MEMBER LOAD inside wind load cases & Module 06 DSM runs cleanly
+    std_res = client.get(f"/api/projects/{pid}/staad/download")
+    assert std_res.status_code == 200, std_res.text
+    assert "LOAD 5 LOADTYPE Wind TITLE WIND +X (NSCP 2015)" in std_res.text
+    assert f"UNI GY {tr['w_wl_uplift_kn_m']:.3f}" in std_res.text
+
+    des_res = client.post(f"/api/projects/{pid}/design/run", json={})
+    assert des_res.status_code == 200, des_res.text
+    assert len(des_res.json()["beam_designs"]) > 0
+    assert len(des_res.json()["support_reactions"]) > 0
     roof_wt_after = next(
         s["weight_kn"] for s in lg1.json()["seismic_summary"]["stories"] if s["floor_level"] == "ROOF"
     )

@@ -399,9 +399,7 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
         # Build local fixed-end reaction matrix f_fe_raw (12, n_prim) and track local wy segments for midspan M+
         f_fe_raw = np.zeros((12, n_prim), dtype=float)
         wy_segs_by_case: dict[str, list[tuple[float, float, float, float]]] = {
-            "DL": [],
-            "LL": [],
-            "LR": [],
+            c_name: [] for c_name in PRIMARY_CASES
         }
 
         # Self-weight in DL (global Y downward)
@@ -427,7 +425,8 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
 
             f_eq = _equivalent_nodal_loads_local(L, r3, w1, w2, d1, d2)
             f_fe_raw[:, c_idx] -= f_eq
-            applied_vert[bld.load_case] += 0.5 * (abs(w1) + abs(w2)) * max(d2 - d1, 0.0)
+            if bld.load_case in applied_vert:
+                applied_vert[bld.load_case] += 0.5 * (abs(w1) + abs(w2)) * max(d2 - d1, 0.0)
             if abs(ey_y) > 0.1 and d2 > d1:
                 wy_segs_by_case[bld.load_case].append((d1, d2, w1 * ey_y, w2 * ey_y))
 
@@ -764,7 +763,7 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
 
                 # Combine scaled wy segments for exact midspan sagging moment
                 scaled_segs: list[tuple[float, float, float, float]] = []
-                for g_key in ("DL", "LL", "LR"):
+                for g_key in ("DL", "LL", "LR", "WX+", "WX-", "WZ+", "WZ-"):
                     fac = c.factors.get(g_key, 0.0)
                     if abs(fac) > 1e-6:
                         for d1, d2, wy1, wy2 in ec["wy_segs"][g_key]:

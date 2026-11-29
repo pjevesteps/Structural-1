@@ -995,6 +995,9 @@ def generate_loads(
 
         w_dl = max(0.0, float(tr.w_dl_kn_m or 0.0))
         w_lr = max(0.0, float(tr.w_lr_kn_m or 0.0))
+        w_wl_up = max(0.0, float(tr.w_wl_uplift_kn_m or 0.0))
+        if w_wl_up <= 1e-6 and float(tr.r_wl_uplift_kn or 0.0) > 1e-6:
+            w_wl_up = float(tr.r_wl_uplift_kn) / max(float(tr.truss_spacing_m or 1.0), 0.1)
         for m in target_beams:
             if w_dl > 1e-6:
                 beam_loads.append(
@@ -1023,6 +1026,20 @@ def generate_loads(
                         source=f"roof_truss_lr:{tr.truss_id}",
                     )
                 )
+            if w_wl_up > 1e-6:
+                for w_case in ("WX+", "WX-", "WZ+", "WZ-"):
+                    beam_loads.append(
+                        BeamDistributedLoad(
+                            member_id=m.member_id,
+                            load_case=w_case,
+                            load_shape="UNI",
+                            w1_kn_m=round(w_wl_up, 4),  # positive global +Y (upward suction)
+                            w2_kn_m=0.0,
+                            d1_m=0.0,
+                            d2_m=0.0,
+                            source=f"roof_truss_wl_uplift:{tr.truss_id}",
+                        )
+                    )
 
     # --- 2. Story Seismic Weights ---
     # Identify elevated framing levels above base_elev

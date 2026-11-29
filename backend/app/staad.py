@@ -268,12 +268,12 @@ def _append_phase5_loads(lines: list[str], project: ProjectState) -> None:
 
     # 5. Wind Primary Load Cases (5..8) — distributed to windward perimeter nodes per story
     wind_specs = [
-        (5, "WIND +X (NSCP 2015)", "X", 1.0),
-        (6, "WIND -X (NSCP 2015)", "X", -1.0),
-        (7, "WIND +Z (NSCP 2015)", "Z", 1.0),
-        (8, "WIND -Z (NSCP 2015)", "Z", -1.0),
+        (5, "WX+", "WIND +X (NSCP 2015)", "X", 1.0),
+        (6, "WX-", "WIND -X (NSCP 2015)", "X", -1.0),
+        (7, "WZ+", "WIND +Z (NSCP 2015)", "Z", 1.0),
+        (8, "WZ-", "WIND -Z (NSCP 2015)", "Z", -1.0),
     ]
-    for cid, title, axis, sign in wind_specs:
+    for cid, w_case, title, axis, sign in wind_specs:
         lines.append(f"LOAD {cid} LOADTYPE Wind TITLE {title}")
         if wind_sum is not None and wind_sum.stories:
             joint_lines = []
@@ -313,6 +313,9 @@ def _append_phase5_loads(lines: list[str], project: ProjectState) -> None:
             if joint_lines:
                 lines.append("JOINT LOAD")
                 lines.extend(joint_lines)
+        w_member_loads = [b for b in lg.beam_loads if b.load_case == w_case and b.member_id in valid_mids]
+        if w_member_loads:
+            lines.extend(_format_member_loads_block(w_member_loads, member_len_by_id=member_len_3dp))
 
     # 6. Gravity Primary Load Cases (9: DL via Reference Load R1, 10: LL, 11: LR)
     lines.append("LOAD 9 LOADTYPE Dead TITLE DEAD LOAD (DL)")

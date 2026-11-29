@@ -380,6 +380,7 @@ def design_roof_truss(project: ProjectState, inp: RoofTrussInput) -> RoofTrussDe
     r_wl_uplift_kn = round(0.5 * (0.9 * qz_kpa) * spacing * span, 3)
     w_dl_kn_m = round(r_dl_kn / max(spacing, 0.1), 3)
     w_lr_kn_m = round(r_lr_kn / max(spacing, 0.1), 3)
+    w_wl_uplift_kn_m = round(r_wl_uplift_kn / max(spacing, 0.1), 3)
 
     max_chord_dcr = max(top_dcr, bot_dcr)
     status = "PASS" if (max_chord_dcr <= 1.0 and web_dcr <= 1.0) else "FAIL"
@@ -403,6 +404,7 @@ def design_roof_truss(project: ProjectState, inp: RoofTrussInput) -> RoofTrussDe
         r_wl_uplift_kn=r_wl_uplift_kn,
         w_dl_kn_m=w_dl_kn_m,
         w_lr_kn_m=w_lr_kn_m,
+        w_wl_uplift_kn_m=w_wl_uplift_kn_m,
         target_floor_level=(inp.target_floor_level or "ROOF").strip() or "ROOF",
         transferred_to_roof_beams=bool(inp.transfer_to_roof_beams),
         status=status,
