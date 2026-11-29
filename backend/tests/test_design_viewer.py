@@ -199,3 +199,56 @@ def test_pin_snapshot_embeds_in_docx_and_pdf_reports(tmp_path, monkeypatch):
     assert "2F Framing Plan" in pdf_text
     total_imgs = sum(len(page.get_images()) for page in pdf_doc)
     assert total_imgs >= 1
+
+
+def test_reorder_pinned_snapshots_persists_and_controls_docx_pdf_order(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage_mod, "DATA_DIR", tmp_path / "projects")
+    p = _make_analyzed_project("SNAP-ORDER-01", bay_x=4.0)
+    storage_mod.save_project(p)
+    client = TestClient(main_mod.app)
+    pid = p.project_info.project_id
+
+    ids: list[str] = []
+    for title in ("Figure Alpha — 3D Frame", "Figure Beta — Beam Schedule", "Figure Gamma — Footing Check"):
+        r = client.post(
+            f"/api/projects/{pid}/design/pin-snapshot",
+            json={"title": title, "caption": f"Caption for {title}", "image_data_url": _TINY_PNG_DATA_URL},
+        )
+        assert r.status_code == 200, r.text
+        ids.append(r.json()["pinned_design_views"][-1]["id"])
+
+    # Unknown snapshot ID returns 400
+    r_bad = client.put(
+        f"/api/projects/{pid}/design/pin-snapshot/reorder",
+        json={"ordered_ids": ["snap-does-not-exist"]},
+    )
+    assert r_bad.status_code == 400
+
+    # Reorder to [Gamma, Alpha, Beta]
+    desired = [ids[2], ids[0], ids[1]]
+    r_ord = client.put(
+        f"/api/projects/{pid}/design/pin-snapshot/reorder",
+        json={"ordered_ids": desired},
+    )
+    assert r_ord.status_code == 200, r_ord.text
+    reordered = r_ord.json()["pinned_design_views"]
+    assert [s["id"] for s in reordered] == desired
+    assert [s["title"] for s in reordered] == [
+        "Figure Gamma — Footing Check",
+        "Figure Alpha — 3D Frame",
+        "Figure Beta — Beam Schedule",
+    ]
+
+    # Verify persisted DOCX and PDF render in the exact reordered sequence
+    reloaded = storage_mod.load_project(pid)
+    reloaded.reporting = ReportState(
+        bom=compute_bom_summary(reloaded, reloaded.reporting.bom_params)
+    )
+    doc = docx.Document(BytesIO(build_calculation_report_docx(reloaded)))
+    docx_txt = "\n".join(par.text for par in doc.paragraphs)
+    assert docx_txt.index("Figure Gamma") < docx_txt.index("Figure Alpha") < docx_txt.index("Figure Beta")
+
+    pdf_doc = fitz.open(stream=build_calculation_report_pdf(reloaded), filetype="pdf")
+    pdf_txt = "\n".join(page.get_text() for page in pdf_doc)
+    pdf_doc.close()
+    assert pdf_txt.index("Figure Gamma") < pdf_txt.index("Figure Alpha") < pdf_txt.index("Figure Beta")

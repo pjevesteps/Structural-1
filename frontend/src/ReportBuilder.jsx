@@ -165,6 +165,8 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
     loadProjectState();
   }, [project.project_id]);
 
+  const [dragSnapId, setDragSnapId] = useState(null);
+
   async function handleUnpinSnapshot(snapId, title) {
     if (!snapId || busy) return;
     setBusy(true);
@@ -181,6 +183,61 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
       setError(err.message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleReorderPinnedSnapshots(orderedIds) {
+    if (busy || !orderedIds?.length) return;
+    setBusy(true);
+    setError("");
+    try {
+      const updatedAd = await apiJson(
+        `/api/projects/${pid}/design/pin-snapshot/reorder`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ordered_ids: orderedIds }),
+        }
+      );
+      setFullProject((prev) => (prev ? { ...prev, analysis_design: updatedAd } : prev));
+      setNotice("Updated OBO Report pinned figure order.");
+      if (onUpdated) await onUpdated();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleMovePinnedSnapshot(idx, delta) {
+    const list = ad?.pinned_design_views || [];
+    const target = idx + delta;
+    if (target < 0 || target >= list.length) return;
+    const next = [...list];
+    const [moved] = next.splice(idx, 1);
+    next.splice(target, 0, moved);
+    const ids = next.map((s) => s.id).filter(Boolean);
+    if (ids.length === next.length) {
+      handleReorderPinnedSnapshots(ids);
+    }
+  }
+
+  function handleDropPinnedSnapshot(targetSnapId) {
+    if (!dragSnapId || dragSnapId === targetSnapId) {
+      setDragSnapId(null);
+      return;
+    }
+    const list = ad?.pinned_design_views || [];
+    const fromIdx = list.findIndex((s) => s.id === dragSnapId);
+    const toIdx = list.findIndex((s) => s.id === targetSnapId);
+    setDragSnapId(null);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const next = [...list];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    const ids = next.map((s) => s.id).filter(Boolean);
+    if (ids.length === next.length) {
+      handleReorderPinnedSnapshots(ids);
     }
   }
 
@@ -899,6 +956,16 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                       <div
                         key={snap.id || `snap-${idx}`}
                         className="report-pinned-item"
+                        draggable={Boolean(snap.id) && !busy && ad.pinned_design_views.length > 1}
+                        onDragStart={() => snap.id && setDragSnapId(snap.id)}
+                        onDragOver={(e) => {
+                          if (dragSnapId) e.preventDefault();
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (snap.id) handleDropPinnedSnapshot(snap.id);
+                        }}
+                        onDragEnd={() => setDragSnapId(null)}
                         style={{
                           display: "flex",
                           alignItems: "center",
@@ -906,7 +973,8 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                           gap: 10,
                           padding: "6px 10px",
                           borderRadius: 6,
-                          background: "rgba(15,23,42,0.35)",
+                          background: dragSnapId === snap.id ? "rgba(56,189,248,0.18)" : "rgba(15,23,42,0.35)",
+                          cursor: ad.pinned_design_views.length > 1 ? "grab" : undefined,
                         }}
                       >
                         <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
@@ -927,7 +995,9 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                             />
                           )}
                           <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: 12, fontWeight: 600 }}>{snap.title || "Pinned View"}</div>
+                            <div style={{ fontSize: 12, fontWeight: 600 }}>
+                              {idx + 1}. {snap.title || "Pinned View"}
+                            </div>
                             {snap.caption && (
                               <div className="pdf-muted" style={{ fontSize: 11 }}>
                                 {snap.caption}
@@ -936,14 +1006,40 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                           </div>
                         </div>
                         {snap.id && (
-                          <button
-                            type="button"
-                            className="secondary mini"
-                            disabled={busy}
-                            onClick={() => handleUnpinSnapshot(snap.id, snap.title)}
-                          >
-                            Unpin
-                          </button>
+                          <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                            {ad.pinned_design_views.length > 1 && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="secondary mini"
+                                  title="Move up in OBO Report"
+                                  aria-label={`Move ${snap.title || "pinned view"} up`}
+                                  disabled={busy || idx === 0}
+                                  onClick={() => handleMovePinnedSnapshot(idx, -1)}
+                                >
+                                  ↑
+                                </button>
+                                <button
+                                  type="button"
+                                  className="secondary mini"
+                                  title="Move down in OBO Report"
+                                  aria-label={`Move ${snap.title || "pinned view"} down`}
+                                  disabled={busy || idx === ad.pinned_design_views.length - 1}
+                                  onClick={() => handleMovePinnedSnapshot(idx, 1)}
+                                >
+                                  ↓
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              className="secondary mini"
+                              disabled={busy}
+                              onClick={() => handleUnpinSnapshot(snap.id, snap.title)}
+                            >
+                              Unpin
+                            </button>
+                          </div>
                         )}
                       </div>
                     ))}

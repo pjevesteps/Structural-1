@@ -318,6 +318,35 @@ def post_pin_snapshot(project_id: str, payload: PinDesignSnapshotRequest):
     return ad
 
 
+class ReorderPinnedSnapshotsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ordered_ids: list[str] = Field(default_factory=list)
+
+
+@router.put("/pin-snapshot/reorder", response_model=AnalysisDesignState)
+def reorder_pinned_snapshots(project_id: str, payload: ReorderPinnedSnapshotsRequest):
+    project = _load_or_404(project_id)
+    ad = project.analysis_design
+    by_id = {s.get("id"): s for s in ad.pinned_design_views if s.get("id")}
+    seen: set[str] = set()
+    reordered: list[dict[str, str]] = []
+    for sid in payload.ordered_ids:
+        if sid in seen:
+            continue
+        if sid not in by_id:
+            raise HTTPException(status_code=400, detail=f"Pinned snapshot '{sid}' not found.")
+        reordered.append(by_id[sid])
+        seen.add(sid)
+    # Append any remaining or legacy un-ID'd entries in original relative order
+    for s in ad.pinned_design_views:
+        sid = s.get("id")
+        if not sid or sid not in seen:
+            reordered.append(s)
+    ad.pinned_design_views = reordered
+    storage.save_project(project)
+    return ad
+
+
 @router.delete("/pin-snapshot/{snap_id}", response_model=AnalysisDesignState)
 def delete_pin_snapshot(project_id: str, snap_id: str):
     project = _load_or_404(project_id)
