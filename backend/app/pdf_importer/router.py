@@ -9,6 +9,7 @@ from .schemas import (
     AuditEntry,
     BulkReviewRequest,
     CandidateReviewUpdate,
+    ChbWallCreateRequest,
     CopyOpeningsRequest,
     CopyOpeningsResponse,
     ExtractLevelsRequest,
@@ -408,6 +409,26 @@ def create_polygon_opening(
 def delete_polygon_opening(project_id: str, doc_id: str, opening_id: str):
     try:
         return service.delete_opening(project_id, doc_id, opening_id)
+    except Exception as exc:
+        raise _handle_error(exc)
+
+
+@router.post("/{doc_id}/chb-walls", response_model=ImportDocumentState)
+def create_chb_wall_line(
+    project_id: str,
+    doc_id: str,
+    payload: ChbWallCreateRequest,
+):
+    try:
+        return service.create_chb_wall(project_id, doc_id, payload)
+    except Exception as exc:
+        raise _handle_error(exc)
+
+
+@router.delete("/{doc_id}/chb-walls/{wall_id}", response_model=ImportDocumentState)
+def delete_chb_wall_line(project_id: str, doc_id: str, wall_id: str):
+    try:
+        return service.delete_chb_wall(project_id, doc_id, wall_id)
     except Exception as exc:
         raise _handle_error(exc)
 

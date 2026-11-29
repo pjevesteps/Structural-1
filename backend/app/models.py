@@ -985,6 +985,20 @@ class ProjectRevisionSnapshot(BaseModel):
     frozen_state: dict[str, Any] = Field(default_factory=dict)
 
 
+class ChbWallLine(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    wall_id: str = Field(min_length=1)
+    floor_level: str = ""
+    start_m: list[float] = Field(min_length=2, max_length=2)
+    end_m: list[float] = Field(min_length=2, max_length=2)
+    thickness_mm: Literal[100, 150, 200] = 150
+    height_m: float = Field(default=2.8, gt=0.2, le=12.0)
+    plastered: bool = True
+    opening_deduction_ratio: float = Field(default=0.0, ge=0.0, le=0.8)
+    label: str = ""
+    source_doc_id: str = ""
+
+
 class ProjectState(BaseModel):
     model_config = ConfigDict(extra="forbid")
     project_info: ProjectInfo
@@ -993,6 +1007,7 @@ class ProjectState(BaseModel):
     columns: list[Column]
     beams: list[Beam] = Field(default_factory=list)
     openings: list[FloorOpening] = Field(default_factory=list)
+    chb_walls: list[ChbWallLine] = Field(default_factory=list)
     structural_model: StructuralModelState = Field(default_factory=StructuralModelState)
     member_sizing: MemberSizingState = Field(default_factory=MemberSizingState)
     load_generation: LoadGenerationState = Field(default_factory=LoadGenerationState)

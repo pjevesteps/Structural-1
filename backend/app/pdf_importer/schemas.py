@@ -339,6 +339,40 @@ class CopyOpeningsRequest(BaseModel):
     source_region_id: str
 
 
+class DetectedChbWall(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    wall_id: str
+    page_number: int = Field(ge=1)
+    region_id: str | None = None
+    floor_level: str = ""
+    start_px: Point2D
+    end_px: Point2D
+    thickness_mm: Literal[100, 150, 200] = 150
+    height_m: float = Field(default=2.8, gt=0.2, le=12.0)
+    plastered: bool = True
+    opening_deduction_ratio: float = Field(default=0.0, ge=0.0, le=0.8)
+    label: str = ""
+    review_status: ReviewStatus = ReviewStatus.APPROVED
+    engineer_approved: bool = True
+    transferred: bool = False
+
+
+class ChbWallCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    page_number: int = Field(ge=1)
+    region_id: str | None = None
+    floor_level: str = ""
+    start_px: Point2D
+    end_px: Point2D
+    thickness_mm: Literal[100, 150, 200] = 150
+    height_m: float = Field(default=2.8, gt=0.2, le=12.0)
+    plastered: bool = True
+    opening_deduction_ratio: float = Field(default=0.0, ge=0.0, le=0.8)
+    label: str = ""
+    review_status: ReviewStatus = ReviewStatus.APPROVED
+    engineer_approved: bool = True
+
+
 class ExtractionOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
     border_margin_ratio: float = Field(default=0.04, ge=0.0, lt=0.45)
@@ -599,6 +633,7 @@ class ImportDocumentState(BaseModel):
     beam_candidates: list[BeamCandidate] = Field(default_factory=list)
     detected_levels: list[DetectedLevel] = Field(default_factory=list)
     openings: list[DetectedOpening] = Field(default_factory=list)
+    chb_walls: list[DetectedChbWall] = Field(default_factory=list)
     transfers: list[TransferRecord] = Field(default_factory=list)
     cad_layers: list[CadLayerInfo] = Field(default_factory=list)
     detected_cad_unit: LengthUnit | None = None
@@ -672,8 +707,10 @@ class TransferResponse(BaseModel):
     transferred_y_grids: int
     transferred_columns: int
     transferred_openings: int = 0
+    transferred_chb_walls: int = 0
     total_project_columns: int
     total_project_openings: int = 0
+    total_project_chb_walls: int = 0
     notice: str
     project: ProjectState
     document: ImportDocumentState

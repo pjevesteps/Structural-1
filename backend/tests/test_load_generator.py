@@ -550,3 +550,77 @@ def test_trap_load_distances_clamped_strictly_below_staad_member_length_and_prin
         assert cmd in std
         assert std.index("PERFORM ANALYSIS PRINT STATICS CHECK") < std.index(cmd)
         assert std.index(cmd) < std.index("START CONCRETE DESIGN")
+
+
+def test_chb_wall_line_tagging_module02_transfer_and_module05_beam_loads(isolated_env):
+    """
+    Verify:
+      1. Explicit 150 mm & 100 mm ChbWallLine entries on 2F apply exact NSCP 2015 CHB line loads
+         (2.73 * H and 2.11 * H kN/m) onto their supporting beams without double-counting ext_chb_wall.
+      2. Untagged levels (e.g. 3F) retain the uniform ext_chb_wall fallback.
+      3. Legacy ProjectState JSON without chb_walls loads cleanly under extra='forbid'.
+    """
+    from backend.app.models import ChbWallLine, ProjectState
+
+    client, _ = isolated_env
+    pid = "P5-CHB-TAGGED"
+    _setup_sized_project(client, pid)
+
+    # Add explicit 150mm exterior wall and 100mm interior wall on 2F only
+    proj = storage.load_project(pid)
+    # Find 2F x-span and z-span from actual nodes
+    n2 = [n for n in proj.structural_model.nodes if n.floor_level == "2F"]
+    xs = sorted({round(n.x_m, 3) for n in n2})
+    zs = sorted({round(n.z_m, 3) for n in n2})
+    assert len(xs) >= 2 and len(zs) >= 2
+
+    proj.chb_walls = [
+        ChbWallLine(
+            wall_id="chb-ext-150",
+            floor_level="2F",
+            start_m=[xs[0], zs[0]],
+            end_m=[xs[1], zs[0]],
+            thickness_mm=150,
+            height_m=2.8,
+            plastered=True,
+            label="150mm Exterior CHB",
+        ),
+        ChbWallLine(
+            wall_id="chb-int-100",
+            floor_level="2F",
+            start_m=[xs[0], zs[0]],
+            end_m=[xs[0], zs[1]],
+            thickness_mm=100,
+            height_m=2.6,
+            plastered=True,
+            label="100mm Interior CHB",
+        ),
+    ]
+    storage.save_project(proj)
+
+    r = client.post(f"/api/projects/{pid}/loads/generate", json={})
+    assert r.status_code == 200, r.text
+    lg = r.json()
+    beam_loads = lg["beam_loads"]
+
+    # Map member_id -> floor_level
+    lvl_by_mid = {m.member_id: m.floor_level for m in proj.structural_model.members}
+
+    loads_150 = [b for b in beam_loads if b["source"] == "chb_wall_150mm:chb-ext-150"]
+    loads_100 = [b for b in beam_loads if b["source"] == "chb_wall_100mm:chb-int-100"]
+    assert len(loads_150) == 1
+    assert len(loads_100) == 1
+    assert loads_150[0]["w1_kn_m"] == pytest.approx(-(2.73 * 2.8), abs=0.01)
+    assert loads_100[0]["w1_kn_m"] == pytest.approx(-(2.11 * 2.6), abs=0.01)
+
+    # 2F must NOT have generic ext_chb_wall (no double counting), while 3F still keeps uniform ext_chb_wall
+    ext_2f = [b for b in beam_loads if b["source"] == "ext_chb_wall" and lvl_by_mid.get(b["member_id"]) == "2F"]
+    ext_3f = [b for b in beam_loads if b["source"] == "ext_chb_wall" and lvl_by_mid.get(b["member_id"]) == "3F"]
+    assert ext_2f == []
+    assert len(ext_3f) > 0
+
+    # Legacy JSON compatibility check (no chb_walls key)
+    raw = proj.model_dump()
+    raw.pop("chb_walls", None)
+    reloaded = ProjectState.model_validate(raw)
+    assert reloaded.chb_walls == []

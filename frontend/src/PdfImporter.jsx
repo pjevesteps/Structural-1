@@ -150,9 +150,12 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
   const [requireNearGrid, setRequireNearGrid] = useState(false);
   const [detectDiagonalBeams, setDetectDiagonalBeams] = useState(true);
 
-  // Diagonal beam drawing, Snap & Clean, and Pre-Flight Diagnostics
+  // Diagonal beam drawing, CHB wall tagging, Snap & Clean, and Pre-Flight Diagnostics
   const [beamStartPt, setBeamStartPt] = useState(null);
   const [newBeamType, setNewBeamType] = useState("primary_beam");
+  const [chbStartPt, setChbStartPt] = useState(null);
+  const [chbThicknessMm, setChbThicknessMm] = useState(150);
+  const [chbHeightM, setChbHeightM] = useState("2.8");
   const [snapTolMm, setSnapTolMm] = useState("120");
   const [diagnostics, setDiagnostics] = useState(null);
   const [highlightedCandIds, setHighlightedCandIds] = useState([]);
@@ -277,6 +280,11 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
 
   const pageOpenings = useMemo(
     () => (doc ? (doc.openings || []).filter((o) => o.page_number === pageNum) : []),
+    [doc, pageNum]
+  );
+
+  const pageChbWalls = useMemo(
+    () => (doc ? (doc.chb_walls || []).filter((w) => w.page_number === pageNum) : []),
     [doc, pageNum]
   );
 
@@ -519,6 +527,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
         setOpeningVertices([]);
         setRegionCorner1(null);
         setBeamStartPt(null);
+        setChbStartPt(null);
         setHighlightedCandIds([]);
         setNotice("Cancelled active draft.");
       } else if (e.key === "Backspace" && mode === "trace_opening" && openingVertices.length > 0) {
@@ -1023,6 +1032,53 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
         setNotice(
           `Added diagonal beam ${newest?.beam_id || ""} (${newest?.length_m != null ? `${newest.length_m.toFixed(2)} m` : `${newest?.angle_deg || 0}°`}).`
         );
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (mode === "trace_chb_wall") {
+      const clickPt = snappedIntersection
+        ? { x_px: snappedIntersection.x_px, y_px: snappedIntersection.y_px }
+        : { x_px: pt.x_px, y_px: pt.y_px };
+      setError("");
+      if (!chbStartPt) {
+        setChbStartPt(clickPt);
+        setNotice(`CHB Wall (${chbThicknessMm} mm) start set — click end point to save (Esc cancels).`);
+        return;
+      }
+      if (Math.hypot(clickPt.x_px - chbStartPt.x_px, clickPt.y_px - chbStartPt.y_px) < 4) {
+        setError("CHB wall end point must differ from start point.");
+        return;
+      }
+      setBusy(true);
+      try {
+        const reg = pageRegions.find((r) => r.region_id === activeRegionId);
+        const hVal = Math.max(0.5, Math.min(12.0, Number(chbHeightM) || 2.8));
+        const updated = await apiJson(
+          `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/chb-walls`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              page_number: activePage.page_number,
+              region_id: activeRegionId || null,
+              floor_level: reg?.floor_level || "",
+              start_px: { x_px: chbStartPt.x_px, y_px: chbStartPt.y_px },
+              end_px: { x_px: clickPt.x_px, y_px: clickPt.y_px },
+              thickness_mm: Number(chbThicknessMm),
+              height_m: hVal,
+              plastered: true,
+              label: `${chbThicknessMm}mm CHB`,
+            }),
+          }
+        );
+        setDoc(updated);
+        setChbStartPt(null);
+        setNotice(`Tagged ${chbThicknessMm} mm CHB wall line (H=${hVal.toFixed(2)} m).`);
       } catch (err) {
         setError(err.message);
       } finally {
@@ -2263,12 +2319,28 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                         setMode("trace_opening");
                         setRegionCorner1(null);
                         setOpeningVertices([]);
+                        setChbStartPt(null);
                         setNotice(
                           "Trace Opening: click vertices around the opening. Click first vertex, double-click, or press Enter to close (Backspace=undo, Esc=cancel)."
                         );
                       }}
                     >
                       Trace Opening (Polygon)
+                    </button>
+                    <button
+                      className={`secondary ${mode === "trace_chb_wall" ? "active" : ""}`}
+                      onClick={() => {
+                        setMode("trace_chb_wall");
+                        setRegionCorner1(null);
+                        setOpeningVertices([]);
+                        setBeamStartPt(null);
+                        setChbStartPt(null);
+                        setNotice(
+                          `Trace CHB Wall (${chbThicknessMm} mm): click start and end points along a wall line (Esc cancels).`
+                        );
+                      }}
+                    >
+                      Trace CHB Wall
                     </button>
                     {mode !== "trace_grid_x" && mode !== "trace_grid_y" && (
                       <div className="pdf-history-group">
@@ -2409,6 +2481,50 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                           : newBeamType === "cantilever_beam"
                           ? "Click a column/grid intersection as the cantilever support, then click freely at the overhang tip."
                           : "Click 2 points to draw a diagonal, edge, or cantilever beam. Snaps to columns & grid intersections (hold Shift for freehand)."}
+                      </small>
+                    </div>
+                  )}
+
+                  {mode === "trace_chb_wall" && (
+                    <div className="pdf-mode-subbar">
+                      <label className="pdf-field-chip">
+                        <span>CHB Thickness</span>
+                        <select
+                          className="pdf-select"
+                          aria-label="CHB wall thickness"
+                          value={chbThicknessMm}
+                          onChange={(e) => setChbThicknessMm(Number(e.target.value))}
+                        >
+                          <option value={100}>100 mm CHB (4&quot; Interior · 2.11 kPa)</option>
+                          <option value={150}>150 mm CHB (6&quot; Exterior · 2.73 kPa)</option>
+                          <option value={200}>200 mm CHB (8&quot; Firewall · 3.16 kPa)</option>
+                        </select>
+                      </label>
+                      <label className="pdf-field-chip">
+                        <span>Height (m)</span>
+                        <input
+                          type="number"
+                          min="0.5"
+                          max="12"
+                          step="0.1"
+                          value={chbHeightM}
+                          onChange={(e) => setChbHeightM(e.target.value)}
+                          style={{ width: 68 }}
+                        />
+                      </label>
+                      {chbStartPt && (
+                        <button
+                          type="button"
+                          className="mini-btn on-reject"
+                          onClick={() => setChbStartPt(null)}
+                        >
+                          Cancel Start
+                        </button>
+                      )}
+                      <small className="pdf-hint">
+                        {chbStartPt
+                          ? "Start set — click end point to save CHB wall line."
+                          : "Click 2 points to tag a 100 / 150 / 200 mm CHB wall for Module 05 beam loads."}
                       </small>
                     </div>
                   )}
@@ -3365,6 +3481,59 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                         </g>
                       );
                     })}
+
+                    {/* Saved Tagged CHB Wall Lines */}
+                    {pageChbWalls.map((w) => {
+                      const col =
+                        w.thickness_mm === 200
+                          ? "#fb7185"
+                          : w.thickness_mm === 150
+                          ? "#f59e0b"
+                          : "#38bdf8";
+                      const strokeW = Math.max(activePage.width_px * 0.0032, 2.6) * invZ;
+                      const fontSize = Math.max(activePage.width_px * 0.0095, 10) * invZ;
+                      const mx = 0.5 * (w.start_px.x_px + w.end_px.x_px);
+                      const my = 0.5 * (w.start_px.y_px + w.end_px.y_px);
+                      return (
+                        <g key={w.wall_id} pointerEvents="none">
+                          <line
+                            x1={w.start_px.x_px}
+                            y1={w.start_px.y_px}
+                            x2={w.end_px.x_px}
+                            y2={w.end_px.y_px}
+                            stroke={col}
+                            strokeWidth={strokeW}
+                            strokeLinecap="round"
+                          />
+                          <text
+                            x={mx}
+                            y={my - strokeW * 1.4}
+                            textAnchor="middle"
+                            fill={col}
+                            fontSize={fontSize}
+                            fontWeight="800"
+                            stroke="#0b1220"
+                            strokeWidth={strokeW * 1.1}
+                            paintOrder="stroke"
+                          >
+                            {w.thickness_mm}mm CHB
+                          </text>
+                        </g>
+                      );
+                    })}
+                    {mode === "trace_chb_wall" && chbStartPt && hoverPt && (
+                      <g pointerEvents="none">
+                        <line
+                          x1={chbStartPt.x_px}
+                          y1={chbStartPt.y_px}
+                          x2={(snappedIntersection || hoverPt).x_px}
+                          y2={(snappedIntersection || hoverPt).y_px}
+                          stroke="#f59e0b"
+                          strokeWidth={Math.max(activePage.width_px * 0.003, 2.4) * invZ}
+                          strokeDasharray={`${6 * invZ} ${4 * invZ}`}
+                        />
+                      </g>
+                    )}
 
                     {/* Saved Polygon Floor Openings */}
                     {pageOpenings.map((op) => {
@@ -4341,6 +4510,58 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                               disabled={busy}
                               title="Delete opening"
                               onClick={() => handleDeleteOpening(op.opening_id)}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+
+                    <h4>CHB Wall Lines ({pageChbWalls.length})</h4>
+                    {pageChbWalls.length === 0 ? (
+                      <p className="pdf-muted">
+                        No tagged CHB walls yet. Use <strong>Trace CHB Wall</strong> to tag 100 / 150 / 200 mm walls.
+                      </p>
+                    ) : (
+                      pageChbWalls.map((w) => (
+                        <div
+                          key={w.wall_id}
+                          className="pdf-cand-row"
+                          style={{
+                            borderLeftColor:
+                              w.thickness_mm === 200 ? "#fb7185" : w.thickness_mm === 150 ? "#f59e0b" : "#38bdf8",
+                          }}
+                        >
+                          <div className="pdf-cand-info">
+                            <strong>{w.label || `${w.thickness_mm}mm CHB`}</strong>
+                            <small>
+                              {w.thickness_mm} mm · H={w.height_m.toFixed(2)} m
+                              {w.floor_level ? ` · ${w.floor_level}` : ""}
+                              {w.transferred ? " · Transferred" : ""}
+                            </small>
+                          </div>
+                          <div className="pdf-cand-actions">
+                            <button
+                              className="mini-btn on-reject"
+                              disabled={busy}
+                              title="Delete CHB wall"
+                              onClick={async () => {
+                                setBusy(true);
+                                setError("");
+                                try {
+                                  const updated = await apiJson(
+                                    `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/chb-walls/${encodeURIComponent(w.wall_id)}`,
+                                    { method: "DELETE" }
+                                  );
+                                  setDoc(updated);
+                                  setNotice(`Deleted CHB wall ${w.label || w.wall_id}.`);
+                                } catch (err) {
+                                  setError(err.message);
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
                             >
                               ×
                             </button>

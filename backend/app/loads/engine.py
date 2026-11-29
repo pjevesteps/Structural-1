@@ -912,11 +912,85 @@ def generate_loads(
         if not fl_cfg.is_roof:
             slab_ll_by_level[panel.floor_level] = slab_ll_by_level.get(panel.floor_level, 0.0) + p_ll
 
-    # CHB Wall Line Loads on primary beams
+    # CHB Wall Line Loads: explicit Module 02 tagged CHB walls (100/150/200mm) take precedence
+    # on any floor level where they are defined; untagged levels fall back to uniform perimeter/interior rates.
+    # NSCP 2015 Table 204-2 unit weights (kPa): (plastered both faces, unplastered)
+    chb_pressure_kpa: dict[int, tuple[float, float]] = {
+        100: (2.11, 1.50),
+        150: (2.73, 2.12),
+        200: (3.16, 2.55),
+    }
+    chb_by_level_upper: dict[str, list] = {}
+    for w in project.chb_walls:
+        key_u = (w.floor_level or "").strip().upper()
+        chb_by_level_upper.setdefault(key_u, []).append(w)
+
     for fl_cfg in active_floor_loads:
         lvl = fl_cfg.floor_level
+        lvl_beams_all = beams_by_level.get(lvl, [])
+        explicit_walls = chb_by_level_upper.get(lvl.strip().upper(), [])
+        if explicit_walls and lvl_beams_all:
+            for w in explicit_walls:
+                p_plast, p_raw = chb_pressure_kpa.get(w.thickness_mm, (2.73, 2.12))
+                q_kpa = p_plast if w.plastered else p_raw
+                w_line = q_kpa * float(w.height_m) * (1.0 - float(w.opening_deduction_ratio))
+                if w_line <= 1e-6:
+                    continue
+                wx1, wz1 = float(w.start_m[0]), float(w.start_m[1])
+                wx2, wz2 = float(w.end_m[0]), float(w.end_m[1])
+                w_len = math.hypot(wx2 - wx1, wz2 - wz1)
+                if w_len < 0.10:
+                    continue
+                wux, wuz = (wx2 - wx1) / w_len, (wz2 - wz1) / w_len
+                wmx, wmz = 0.5 * (wx1 + wx2), 0.5 * (wz1 + wz2)
+
+                for m in lvl_beams_all:
+                    na = node_by_id.get(m.start_node)
+                    nb = node_by_id.get(m.end_node)
+                    if na is None or nb is None:
+                        continue
+                    bx, bz = nb.x_m - na.x_m, nb.z_m - na.z_m
+                    b_len = math.hypot(bx, bz)
+                    if b_len < 0.10:
+                        continue
+                    bux, buz = bx / b_len, bz / b_len
+                    # Must be parallel/collinear within ~25 deg and within 0.45 m transverse offset
+                    if abs(wux * bux + wuz * buz) < 0.90:
+                        continue
+                    perp_d = abs((wmx - na.x_m) * (-buz) + (wmz - na.z_m) * bux)
+                    if perp_d > 0.45:
+                        continue
+                    t1 = (wx1 - na.x_m) * bux + (wz1 - na.z_m) * buz
+                    t2 = (wx2 - na.x_m) * bux + (wz2 - na.z_m) * buz
+                    ov0 = max(0.0, min(t1, t2))
+                    ov1 = min(b_len, max(t1, t2))
+                    if ov1 - ov0 < 0.20:
+                        continue
+                    l_actual = _staad_member_length_3dp(m, node_by_id)
+                    if ov0 <= 0.05 and (b_len - ov1) <= 0.05:
+                        d1_m, d2_m = 0.0, 0.0
+                    else:
+                        clamped = _clamp_segment_to_member(ov0, ov1, l_actual)
+                        if clamped is None:
+                            continue
+                        d1_m, d2_m = clamped
+                    beam_loads.append(
+                        BeamDistributedLoad(
+                            member_id=m.member_id,
+                            load_case="DL",
+                            load_shape="UNI",
+                            w1_kn_m=round(-w_line, 4),
+                            w2_kn_m=0.0,
+                            d1_m=d1_m,
+                            d2_m=d2_m,
+                            source=f"chb_wall_{w.thickness_mm}mm:{w.wall_id}",
+                        )
+                    )
+                    wall_dl_by_level[lvl] = wall_dl_by_level.get(lvl, 0.0) + w_line * (ov1 - ov0)
+            continue
+
         lvl_primary = [
-            m for m in beams_by_level.get(lvl, []) if m.member_type == "primary_beam"
+            m for m in lvl_beams_all if m.member_type == "primary_beam"
         ]
         if not lvl_primary:
             continue

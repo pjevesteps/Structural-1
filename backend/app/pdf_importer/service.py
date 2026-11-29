@@ -10,7 +10,7 @@ from uuid import uuid4
 import pymupdf
 
 from .. import storage
-from ..models import Column, FloorOpening, GridLine, Level, ManualBeamOverride, ProjectState
+from ..models import ChbWallLine, Column, FloorOpening, GridLine, Level, ManualBeamOverride, ProjectState
 from .detector import (
     extract_levels_from_elevation_or_section,
     probe_columns_at_grid_intersections,
@@ -34,9 +34,11 @@ from .schemas import (
     BeamCandidate,
     BulkReviewRequest,
     CandidateReviewUpdate,
+    ChbWallCreateRequest,
     ColumnCandidate,
     CopyOpeningsRequest,
     CopyOpeningsResponse,
+    DetectedChbWall,
     DetectedLevel,
     DetectedOpening,
     DiagnosticIssue,
@@ -1856,6 +1858,66 @@ def delete_opening(
     return state
 
 
+def create_chb_wall(
+    project_id: str,
+    doc_id: str,
+    req: ChbWallCreateRequest,
+) -> ImportDocumentState:
+    state = get_import(project_id, doc_id)
+    _get_page(state, req.page_number)
+    region = _get_region(state, req.region_id) if req.region_id else None
+
+    if math.hypot(req.end_px.x_px - req.start_px.x_px, req.end_px.y_px - req.start_px.y_px) < 2.0:
+        raise ValueError("CHB wall endpoints must be at least 2 px apart.")
+
+    floor_level = req.floor_level.strip() or (region.floor_level if region else "")
+    approved = req.engineer_approved or req.review_status == ReviewStatus.APPROVED
+    wall = DetectedChbWall(
+        wall_id=f"chb-{uuid4().hex[:8]}",
+        page_number=req.page_number,
+        region_id=req.region_id,
+        floor_level=floor_level,
+        start_px=PointPx(x_px=round(req.start_px.x_px, 2), y_px=round(req.start_px.y_px, 2)),
+        end_px=PointPx(x_px=round(req.end_px.x_px, 2), y_px=round(req.end_px.y_px, 2)),
+        thickness_mm=req.thickness_mm,
+        height_m=req.height_m,
+        plastered=req.plastered,
+        opening_deduction_ratio=req.opening_deduction_ratio,
+        label=req.label.strip() or f"{req.thickness_mm}mm CHB",
+        review_status=ReviewStatus.APPROVED if approved else req.review_status,
+        engineer_approved=approved,
+    )
+    state.chb_walls.append(wall)
+    _save_state(state)
+    _append_audit(
+        project_id,
+        doc_id,
+        "chb_wall_created",
+        {
+            "wall_id": wall.wall_id,
+            "page_number": wall.page_number,
+            "floor_level": wall.floor_level,
+            "thickness_mm": wall.thickness_mm,
+        },
+    )
+    return state
+
+
+def delete_chb_wall(
+    project_id: str,
+    doc_id: str,
+    wall_id: str,
+) -> ImportDocumentState:
+    state = get_import(project_id, doc_id)
+    before = len(state.chb_walls)
+    state.chb_walls = [w for w in state.chb_walls if w.wall_id != wall_id]
+    if len(state.chb_walls) == before:
+        raise KeyError(f"CHB wall '{wall_id}' not found.")
+    _save_state(state)
+    _append_audit(project_id, doc_id, "chb_wall_deleted", {"wall_id": wall_id})
+    return state
+
+
 def copy_openings(
     project_id: str,
     doc_id: str,
@@ -2896,10 +2958,18 @@ def transfer_approved(
         and (req.page_number is None or b.page_number == req.page_number)
         and (req.region_id is None or b.region_id == req.region_id)
     ]
+    approved_chb_walls = [
+        w
+        for w in state.chb_walls
+        if (w.engineer_approved or w.review_status == ReviewStatus.APPROVED)
+        and (w.region_id not in elevation_region_ids)
+        and (req.page_number is None or w.page_number == req.page_number)
+        and (req.region_id is None or w.region_id == req.region_id)
+    ]
 
-    if not approved_grids and not approved_cols and not approved_openings and not approved_beams:
+    if not approved_grids and not approved_cols and not approved_openings and not approved_beams and not approved_chb_walls:
         raise ValueError(
-            "No engineer-approved grids, columns, beams, or openings are ready to transfer. "
+            "No engineer-approved grids, columns, beams, openings, or CHB walls are ready to transfer. "
             "Approve at least one element before transferring."
         )
 
@@ -2908,6 +2978,7 @@ def transfer_approved(
         | {c.page_number for c in approved_cols}
         | {o.page_number for o in approved_openings}
         | {b.page_number for b in approved_beams}
+        | {w.page_number for w in approved_chb_walls}
     )
 
     # Verify scale confirmation for every involved page and recompute coordinates cleanly
@@ -2941,11 +3012,13 @@ def transfer_approved(
         y_map: dict[str, GridLine] = {}
         col_map: dict[str, Column] = {}
         opening_map: dict[str, FloorOpening] = {}
+        chb_wall_map: dict[str, ChbWallLine] = {}
     else:
         x_map = {g.label: g for g in project.grids.x_grids}
         y_map = {g.label: g for g in project.grids.y_grids}
         col_map = {c.id: c for c in project.columns}
         opening_map = {o.id: o for o in project.openings}
+        chb_wall_map = {w.wall_id: w for w in project.chb_walls}
 
     x_count = 0
     y_count = 0
@@ -3029,10 +3102,34 @@ def transfer_approved(
         )
         openings_transferred += 1
 
+    chb_walls_transferred = 0
+    for w in approved_chb_walls:
+        ppm, origin = _resolve_scale_and_origin(state, w.page_number, w.region_id, require_confirmed=True)
+        sx_m, sz_m = _px_to_m_with_origin(w.start_px.x_px, w.start_px.y_px, ppm, origin)
+        ex_m, ez_m = _px_to_m_with_origin(w.end_px.x_px, w.end_px.y_px, ppm, origin)
+        if math.hypot(ex_m - sx_m, ez_m - sz_m) < 0.10:
+            continue
+        reg = _find_region(state, w.region_id)
+        floor_lbl = w.floor_level or (reg.floor_level if reg else "")
+        chb_wall_map[w.wall_id] = ChbWallLine(
+            wall_id=w.wall_id,
+            floor_level=floor_lbl,
+            start_m=[round(sx_m, 4), round(sz_m, 4)],
+            end_m=[round(ex_m, 4), round(ez_m, 4)],
+            thickness_mm=w.thickness_mm,
+            height_m=w.height_m,
+            plastered=w.plastered,
+            opening_deduction_ratio=w.opening_deduction_ratio,
+            label=w.label or f"{w.thickness_mm}mm CHB",
+            source_doc_id=doc_id,
+        )
+        chb_walls_transferred += 1
+
     new_x_grids = sorted(x_map.values(), key=lambda g: g.coord_m)
     new_y_grids = sorted(y_map.values(), key=lambda g: g.coord_m)
     new_columns = list(col_map.values())
     new_openings = list(opening_map.values())
+    new_chb_walls = list(chb_wall_map.values())
     valid_col_ids = {c.id for c in new_columns}
     new_beams = [
         b for b in project.beams if b.start_col in valid_col_ids and b.end_col in valid_col_ids
@@ -3046,6 +3143,7 @@ def transfer_approved(
     updated_payload["columns"] = [c.model_dump() for c in new_columns]
     updated_payload["beams"] = [b.model_dump() for b in new_beams]
     updated_payload["openings"] = [o.model_dump() for o in new_openings]
+    updated_payload["chb_walls"] = [w.model_dump() for w in new_chb_walls]
 
     roof_note = ""
     if req.auto_add_roof_level:
@@ -3135,6 +3233,8 @@ def transfer_approved(
         o.transferred = True
     for b in approved_beams:
         b.transferred = True
+    for w in approved_chb_walls:
+        w.transferred = True
 
     record = TransferRecord(
         transferred_at=_utc_now(),
@@ -3164,7 +3264,8 @@ def transfer_approved(
         },
     )
 
-    beam_note = f", and {beams_transferred} diagonal beam(s)" if beams_transferred else ""
+    beam_note = f", {beams_transferred} diagonal beam(s)" if beams_transferred else ""
+    wall_note = f", and {chb_walls_transferred} CHB wall(s)" if chb_walls_transferred else ""
     return TransferResponse(
         project_id=project_id,
         doc_id=doc_id,
@@ -3172,11 +3273,13 @@ def transfer_approved(
         transferred_y_grids=y_count,
         transferred_columns=len(approved_cols),
         transferred_openings=openings_transferred,
+        transferred_chb_walls=chb_walls_transferred,
         total_project_columns=len(updated_project.columns),
         total_project_openings=len(updated_project.openings),
+        total_project_chb_walls=len(updated_project.chb_walls),
         notice=(
             f"Transferred {x_count} X-grid(s), {y_count} Y-grid(s), "
-            f"{len(approved_cols)} column(s), {openings_transferred} opening(s){beam_note} "
+            f"{len(approved_cols)} column(s), {openings_transferred} opening(s){beam_note}{wall_note} "
             f"into project '{project_id}'.{roof_note} Independent structural review remains required."
         ),
         project=updated_project,
