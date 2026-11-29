@@ -815,6 +815,77 @@ def test_deleting_t_junction_beam_rejoins_collinear_host_beam_and_persists(isola
     )
 
 
+def test_deleting_beam_does_not_rejoin_when_third_member_or_column_at_mid(isolated_env):
+    """
+    Negative guard for _try_rejoin_collinear_host_beam:
+      1. When a 3rd beam still connects to mid, deleting one T-junction beam must NOT merge the host segments.
+      2. When a column sits at an interior collinear node (e.g., B-2), deleting a perpendicular beam must NOT merge.
+    """
+    client = isolated_env
+    pid = "TEST-TJUNC-NO-REJOIN"
+    payload = _make_2x2_project(pid)
+    # Add a 3rd column line C at x=10.0 so B-2 is an interior collinear node with a column
+    payload["grids"]["x_grids"].append({"label": "C", "coord_m": 10.0})
+    payload["columns"].extend(
+        [
+            {"id": "C-C1", "grid": "C-1", "x_m": 10.0, "y_m": 0.0, "width_mm": 350.0, "depth_mm": 350.0},
+            {"id": "C-C2", "grid": "C-2", "x_m": 10.0, "y_m": 4.0, "width_mm": 350.0, "depth_mm": 350.0},
+        ]
+    )
+    storage.save_project(ProjectState.model_validate(payload))
+
+    r0 = client.post(f"/api/projects/{pid}/geometry/generate", json={})
+    assert r0.status_code == 200, r0.text
+    g0 = r0.json()
+
+    n_a1 = next(n for n in g0["nodes"] if n["floor_level"] == "2F" and abs(n["x_m"] - 0.0) < 0.01 and abs(n["z_m"] - 0.0) < 0.01)
+    n_b1 = next(n for n in g0["nodes"] if n["floor_level"] == "2F" and abs(n["x_m"] - 5.0) < 0.01 and abs(n["z_m"] - 0.0) < 0.01)
+    n_a2 = next(n for n in g0["nodes"] if n["floor_level"] == "2F" and abs(n["x_m"] - 0.0) < 0.01 and abs(n["z_m"] - 4.0) < 0.01)
+    n_b2 = next(n for n in g0["nodes"] if n["floor_level"] == "2F" and abs(n["x_m"] - 5.0) < 0.01 and abs(n["z_m"] - 4.0) < 0.01)
+    n_c2 = next(n for n in g0["nodes"] if n["floor_level"] == "2F" and abs(n["x_m"] - 10.0) < 0.01 and abs(n["z_m"] - 4.0) < 0.01)
+
+    # Case 1: Two secondary beams meet at the same mid node (2.5, y, 4.0) on host beam A2-B2
+    r1 = client.post(
+        f"/api/projects/{pid}/geometry/members",
+        json={"start_node": n_a1["node_id"], "end_xyz_m": [2.5, n_a1["y_m"], 4.0], "member_type": "secondary_beam", "floor_level": "2F", "grid_ref": "TJ-A"},
+    )
+    assert r1.status_code == 200, r1.text
+    g1 = r1.json()
+    mid_node = next(n for n in g1["nodes"] if n["floor_level"] == "2F" and abs(n["x_m"] - 2.5) < 0.05 and abs(n["z_m"] - 4.0) < 0.05)
+
+    r2 = client.post(
+        f"/api/projects/{pid}/geometry/members",
+        json={"start_node": n_b1["node_id"], "end_node": mid_node["node_id"], "member_type": "secondary_beam", "floor_level": "2F", "grid_ref": "TJ-B"},
+    )
+    assert r2.status_code == 200, r2.text
+    g2 = r2.json()
+    tj_a = next(m for m in g2["members"] if m["grid_ref"] == "TJ-A")
+
+    # Delete TJ-A: TJ-B still connects to mid_node -> mid_node and both host segments must remain unmerged
+    r_del_a = client.delete(f"/api/projects/{pid}/geometry/members/{tj_a['member_id']}")
+    assert r_del_a.status_code == 200, r_del_a.text
+    g_after_a = r_del_a.json()
+    assert any(n["node_id"] == mid_node["node_id"] for n in g_after_a["nodes"])
+    assert any({m["start_node"], m["end_node"]} == {n_a2["node_id"], mid_node["node_id"]} for m in g_after_a["members"])
+    assert any({m["start_node"], m["end_node"]} == {mid_node["node_id"], n_b2["node_id"]} for m in g_after_a["members"])
+    assert not any({m["start_node"], m["end_node"]} == {n_a2["node_id"], n_b2["node_id"]} for m in g_after_a["members"])
+
+    # Case 2: Delete perpendicular beam B1-B2 meeting at column node B-2 -> A2-B2 and B2-C2 must NOT merge
+    perp_beam = next(
+        m
+        for m in g_after_a["members"]
+        if m["floor_level"] == "2F"
+        and m["member_type"] != "column"
+        and {m["start_node"], m["end_node"]} == {n_b1["node_id"], n_b2["node_id"]}
+    )
+    r_del_p = client.delete(f"/api/projects/{pid}/geometry/members/{perp_beam['member_id']}")
+    assert r_del_p.status_code == 200, r_del_p.text
+    g_after_p = r_del_p.json()
+    assert any(n["node_id"] == n_b2["node_id"] for n in g_after_p["nodes"])
+    assert any({m["start_node"], m["end_node"]} == {n_b2["node_id"], n_c2["node_id"]} for m in g_after_p["members"])
+    assert not any({m["start_node"], m["end_node"]} == {n_a2["node_id"], n_c2["node_id"]} for m in g_after_p["members"])
+
+
 
 
 
