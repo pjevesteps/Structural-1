@@ -23,6 +23,7 @@ from .inspector import (
     auto_assign_region_floor_levels,
     build_floor_plan_regions,
     compute_scale_metrics,
+    detect_scale_callout_from_page,
     inspect_and_render_pdf,
     px_to_plan_m,
     validate_pdf_bytes,
@@ -62,12 +63,16 @@ from .schemas import (
     PlanRegion,
     PointPx,
     PreflightDiagnosticsResponse,
+    PropagateMasterGridAllRequest,
+    PropagateMasterGridAllResponse,
     QuickUnitScaleRequest,
     RegionCreateRequest,
     RegionUpdateRequest,
     ReviewStatus,
     ScaleCalibration,
     ScaleCalibrationRequest,
+    SmartScanRequest,
+    SmartScanResponse,
     SnapAndCleanRequest,
     StampMasterGridRequest,
     TransferLevelsRequest,
@@ -997,6 +1002,19 @@ def extract_page(
         state.column_candidates.extend(output.columns)
     if options.detect_diagonal_beams:
         state.beam_candidates.extend(output.beams)
+    if options.detect_openings:
+        if req.replace_unreviewed:
+            state.openings = [
+                o
+                for o in state.openings
+                if not (
+                    o.page_number == page_number
+                    and not o.engineer_approved
+                    and o.review_status != ReviewStatus.APPROVED
+                    and (req.region_id is None or o.region_id == req.region_id)
+                )
+            ]
+        state.openings.extend(output.openings)
     _recalculate_page_coordinates(state, page_number)
     _save_state(state)
 
@@ -1013,6 +1031,7 @@ def extract_page(
             "grids_detected": len(output.grids) if options.detect_grids else 0,
             "columns_detected": len(output.columns) if options.detect_columns else 0,
             "beams_detected": len(output.beams) if options.detect_diagonal_beams else 0,
+            "openings_detected": len(output.openings) if options.detect_openings else 0,
         },
     )
 
@@ -1023,7 +1042,202 @@ def extract_page(
         method_used=output.method_used,
         grids_detected=len(output.grids) if options.detect_grids else 0,
         columns_detected=len(output.columns) if options.detect_columns else 0,
+        openings_detected=len(output.openings) if options.detect_openings else 0,
         notice=output.notice,
+    )
+
+
+def infer_levels_from_plan_sheets(
+    state: ImportDocumentState,
+    default_story_height_m: float = 3.0,
+) -> list[DetectedLevel]:
+    """
+    When a PDF set has floor/roof plan sheets but no elevation sheet (or no extracted levels),
+    infer ordered structural floor levels (GF, 2F, 3F, ..., ROOF) from sheet & region titles.
+    """
+    ordered_patterns: list[tuple[str, str, int]] = [
+        (r"\b(BASEMENT|BSMT|SUB[\s-]?FLOOR)\b", "BSMT", -1),
+        (r"\b(GROUND\s*FLOOR|FIRST\s*FLOOR|1ST\s*FLOOR|GF|1F|FOUNDATION)\b", "GF", 0),
+        (r"\b(MEZZANINE|MEZZ)\b", "MEZZ", 1),
+        (r"\b(SECOND\s*FLOOR|2ND\s*FLOOR|2F)\b", "2F", 2),
+        (r"\b(THIRD\s*FLOOR|3RD\s*FLOOR|3F)\b", "3F", 3),
+        (r"\b(FOURTH\s*FLOOR|4TH\s*FLOOR|4F)\b", "4F", 4),
+        (r"\b(FIFTH\s*FLOOR|5TH\s*FLOOR|5F)\b", "5F", 5),
+        (r"\b(SIXTH\s*FLOOR|6TH\s*FLOOR|6F)\b", "6F", 6),
+        (r"\b(ROOF\s*DECK|ROOF\s*BEAM|ROOF\s*FRAMING|ROOF\s*PLAN|ROOF)\b", "ROOF", 99),
+    ]
+    found: dict[str, tuple[int, int]] = {}  # canonical_name -> (rank, page_number)
+    for pg in state.pages:
+        if pg.sheet_type not in ("floor_plan", "structural_plan", "roof_plan"):
+            continue
+        texts = [pg.sheet_title or ""] + [
+            r.name for r in state.regions if r.page_number == pg.page_number and r.region_type == "plan"
+        ]
+        joined = " ".join(texts).upper()
+        for pat, canon, rank in ordered_patterns:
+            if re.search(pat, joined) and canon not in found:
+                found[canon] = (rank, pg.page_number)
+
+    if not found:
+        return []
+
+    sorted_items = sorted(found.items(), key=lambda kv: kv[1][0])
+    out: list[DetectedLevel] = []
+    cur_elev = 0.0
+    for idx, (canon, (_, pg_no)) in enumerate(sorted_items):
+        if idx > 0:
+            cur_elev = round(cur_elev + default_story_height_m, 2)
+        out.append(
+            DetectedLevel(
+                level_id=f"lvl-{uuid4().hex[:8]}",
+                page_number=pg_no,
+                name=canon,
+                elevation_m=cur_elev,
+                story_height_m=round(default_story_height_m, 2) if idx > 0 else None,
+                y_px=0.0,
+                confidence=0.60,
+                review_status=ReviewStatus.PENDING,
+                engineer_approved=False,
+            )
+        )
+    return out
+
+
+def smart_scan_page(
+    project_id: str,
+    doc_id: str,
+    page_number: int,
+    req: SmartScanRequest | None = None,
+) -> SmartScanResponse:
+    """
+    1-Click Smart Auto-Scan orchestrator for Module 02:
+      1. Auto-detects metric scale from page callout (e.g. 'SCALE: 1:100M') if uncalibrated.
+      2. On elevation/section sheets: extracts floor-to-floor levels (including calibrated SHX fallback).
+      3. On plan sheets: infers levels from plan titles if none exist, extracts grids + columns +
+         diagonal beams + stairs/openings, and runs Snap & Clean automatically.
+    """
+    opts = req if req is not None else SmartScanRequest()
+    state = get_import(project_id, doc_id)
+    page = _get_page(state, page_number)
+    region = _get_region(state, opts.region_id) if opts.region_id else None
+    pdf_path = _original_pdf_path(project_id, doc_id)
+
+    scale_auto_detected = False
+    scale_label = ""
+    if opts.auto_calibrate and str(page_number) not in state.calibrations:
+        detected = detect_scale_callout_from_page(pdf_path, page, region=region)
+        if detected is not None:
+            denom, ppm, matched = detected
+            scale_auto_detected = True
+            scale_label = f"1:{denom}M ({matched})"
+            ox = region.x_px if region is not None else 0.0
+            oy = (region.y_px + region.height_px) if region is not None else float(page.height_px)
+            cal = ScaleCalibration(
+                page_number=page_number,
+                p1=PointPx(x_px=round(ox, 2), y_px=round(oy, 2)),
+                p2=PointPx(x_px=round(ox + ppm, 2), y_px=round(oy, 2)),
+                known_distance=1.0,
+                unit="m",
+                real_distance_m=1.0,
+                pixel_distance=round(ppm, 4),
+                meters_per_px=round(1.0 / ppm, 8),
+                pixels_per_m=round(ppm, 4),
+                origin_px=PointPx(x_px=round(ox, 2), y_px=round(oy, 2)),
+                confirmed=False,
+                calibrated_at=_utc_now(),
+            )
+            state.calibrations[str(page_number)] = cal
+            _save_state(state)
+
+    if page.sheet_type in ("elevation", "section"):
+        lvl_res = extract_levels(project_id, doc_id, page_number, region_id=opts.region_id)
+        parts = [f"Smart Scan (Elevation P{page_number}): {lvl_res.levels_detected} floor level(s) proposed."]
+        if scale_auto_detected:
+            parts.insert(0, f"Auto-scale {scale_label} detected (review & confirm).")
+        return SmartScanResponse(
+            document=lvl_res.document,
+            page_number=page_number,
+            sheet_type=page.sheet_type,
+            scale_auto_detected=scale_auto_detected,
+            scale_label=scale_label,
+            levels_detected=lvl_res.levels_detected,
+            notice=" ".join(parts),
+        )
+
+    levels_inferred = 0
+    if opts.infer_levels_if_empty and not state.detected_levels:
+        inferred = infer_levels_from_plan_sheets(state, default_story_height_m=opts.default_story_height_m)
+        if inferred:
+            state.detected_levels.extend(inferred)
+            levels_inferred = len(inferred)
+            _save_state(state)
+
+    ext_res = extract_page(
+        project_id,
+        doc_id,
+        page_number,
+        ExtractRequest(
+            method="auto",
+            replace_unreviewed=True,
+            region_id=opts.region_id,
+            detect_grids=True,
+            detect_columns=True,
+            detect_diagonal_beams=True,
+            detect_openings=opts.detect_openings,
+        ),
+    )
+    final_doc = ext_res.document
+    beams_cnt = sum(
+        1
+        for b in final_doc.beam_candidates
+        if b.page_number == page_number
+        and (opts.region_id is None or b.region_id == opts.region_id)
+    )
+
+    if (
+        opts.auto_snap_and_clean
+        and str(page_number) in final_doc.calibrations
+        and (ext_res.grids_detected > 0 or ext_res.columns_detected > 0)
+    ):
+        try:
+            final_doc = snap_and_clean(
+                project_id,
+                doc_id,
+                SnapAndCleanRequest(
+                    page_number=page_number,
+                    region_id=opts.region_id,
+                    snap_tolerance_mm=120.0,
+                    merge_grid_tolerance_mm=120.0,
+                    merge_column_tolerance_mm=150.0,
+                    snap_columns=True,
+                    merge_duplicates=True,
+                ),
+            )
+        except Exception:
+            pass
+
+    summary_bits: list[str] = []
+    if scale_auto_detected:
+        summary_bits.append(f"scale {scale_label} (confirm to transfer)")
+    if levels_inferred:
+        summary_bits.append(f"{levels_inferred} inferred level(s)")
+    summary_bits.append(
+        f"{ext_res.grids_detected} grid(s), {ext_res.columns_detected} column(s), "
+        f"{beams_cnt} beam(s), {ext_res.openings_detected} stair/opening(s)"
+    )
+    notice = f"Smart Auto-Scan (P{page_number}): " + "; ".join(summary_bits) + "."
+    return SmartScanResponse(
+        document=final_doc,
+        page_number=page_number,
+        sheet_type=page.sheet_type,
+        scale_auto_detected=scale_auto_detected,
+        scale_label=scale_label,
+        levels_detected=levels_inferred,
+        grids_detected=ext_res.grids_detected,
+        columns_detected=ext_res.columns_detected,
+        beams_detected=beams_cnt,
+        openings_detected=ext_res.openings_detected,
+        notice=notice,
     )
 
 
@@ -1798,6 +2012,78 @@ def apply_master_grid(
         notice=(
             f"Copied {len(copied_grids)} master grid line(s) from '{source_region.name}' into "
             f"'{target_region.name}' and probed {len(probed_cols)} intersection column(s)."
+        ),
+    )
+
+
+def propagate_master_grid_all(
+    project_id: str,
+    doc_id: str,
+    req: PropagateMasterGridAllRequest,
+) -> PropagateMasterGridAllResponse:
+    """
+    1-Click Multi-Floor Propagation: copies approved grids from `req.source_region_id`
+    into every other 'plan' region in the document (auto-aligning relative origin_px if
+    a target region does not have an explicit origin yet) and optionally probes columns.
+    """
+    state = get_import(project_id, doc_id)
+    source_region = _get_region(state, req.source_region_id)
+    if source_region.region_type != "plan":
+        raise ValueError("Source region for multi-floor propagation must be a 'plan' region.")
+    src_origin = _resolve_region_origin(state, source_region)
+    if src_origin is None:
+        raise ValueError(
+            f"Source region '{source_region.name}' requires a calibrated or explicit origin_px before propagating."
+        )
+
+    other_plans = [
+        r for r in state.regions
+        if r.region_type == "plan" and r.region_id != source_region.region_id
+    ]
+    if not other_plans:
+        raise ValueError("No other floor plan regions found in this document to propagate to.")
+
+    # Auto-align origin_px on target plan regions that don't have one yet
+    rel_ox = src_origin.x_px - source_region.x_px
+    rel_oy = src_origin.y_px - source_region.y_px
+    mutated_origin = False
+    for tgt in other_plans:
+        if tgt.origin_px is None:
+            tgt.origin_px = PointPx(
+                x_px=round(tgt.x_px + rel_ox, 2),
+                y_px=round(tgt.y_px + rel_oy, 2),
+            )
+            mutated_origin = True
+    if mutated_origin:
+        _save_state(state)
+
+    regions_updated = 0
+    total_grids = 0
+    total_cols = 0
+    latest_doc = state
+    for tgt in other_plans:
+        res = apply_master_grid(
+            project_id,
+            doc_id,
+            tgt.region_id,
+            ApplyMasterGridRequest(
+                source_region_id=source_region.region_id,
+            ),
+        )
+        latest_doc = res.document
+        regions_updated += 1
+        total_grids += res.copied_grids
+        total_cols += res.probed_columns
+
+    return PropagateMasterGridAllResponse(
+        document=latest_doc,
+        source_region_id=source_region.region_id,
+        regions_updated=regions_updated,
+        total_grids_copied=total_grids,
+        total_columns_probed=total_cols,
+        notice=(
+            f"Propagated Master Grid from '{source_region.name}' to {regions_updated} floor region(s): "
+            f"{total_grids} grid line(s) copied, {total_cols} column(s) probed."
         ),
     )
 

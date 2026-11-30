@@ -384,6 +384,7 @@ class ExtractionOptions(BaseModel):
     detect_grids: bool = True
     detect_columns: bool = True
     detect_diagonal_beams: bool = True
+    detect_openings: bool = False
     column_fill_mode: ColumnFillMode = "shaded_or_hatched"
     min_column_size_m: float = Field(default=0.18, gt=0.0, le=5.0)
     max_column_size_m: float = Field(default=1.10, gt=0.0, le=10.0)
@@ -410,6 +411,7 @@ class ExtractRequest(BaseModel):
     detect_grids: bool | None = None
     detect_columns: bool | None = None
     detect_diagonal_beams: bool | None = None
+    detect_openings: bool | None = None
     column_fill_mode: ColumnFillMode | None = None
     min_column_size_m: float | None = Field(default=None, gt=0.0, le=5.0)
     max_column_size_m: float | None = Field(default=None, gt=0.0, le=10.0)
@@ -432,6 +434,7 @@ class ExtractRequest(BaseModel):
             "detect_grids",
             "detect_columns",
             "detect_diagonal_beams",
+            "detect_openings",
             "column_fill_mode",
             "min_column_size_m",
             "max_column_size_m",
@@ -668,7 +671,33 @@ class ExtractionResponse(BaseModel):
     method_used: str
     grids_detected: int
     columns_detected: int
+    openings_detected: int = 0
     notice: str | None = None
+
+
+class SmartScanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    region_id: str | None = None
+    auto_calibrate: bool = True
+    detect_openings: bool = True
+    auto_snap_and_clean: bool = True
+    infer_levels_if_empty: bool = True
+    default_story_height_m: float = Field(default=3.0, ge=2.0, le=6.0)
+
+
+class SmartScanResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    document: ImportDocumentState
+    page_number: int
+    sheet_type: SheetType
+    scale_auto_detected: bool = False
+    scale_label: str = ""
+    levels_detected: int = 0
+    grids_detected: int = 0
+    columns_detected: int = 0
+    beams_detected: int = 0
+    openings_detected: int = 0
+    notice: str
 
 
 class LevelExtractionResponse(BaseModel):
@@ -687,6 +716,22 @@ class ApplyMasterGridResponse(BaseModel):
     target_region_id: str
     copied_grids: int
     probed_columns: int
+    notice: str
+
+
+class PropagateMasterGridAllRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_region_id: str
+    probe_columns: bool = True
+
+
+class PropagateMasterGridAllResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    document: ImportDocumentState
+    source_region_id: str
+    regions_updated: int
+    total_grids_copied: int
+    total_columns_probed: int
     notice: str
 
 

@@ -882,3 +882,62 @@ def px_to_plan_m(
     x_m = round((x_px - calibration.origin_px.x_px) * calibration.meters_per_px, 4)
     y_m = round((calibration.origin_px.y_px - y_px) * calibration.meters_per_px, 4)
     return x_m, y_m
+
+
+_SCALE_CALLOUT_RE = re.compile(
+    r"(?:SCALE\s*[:=]?\s*)?\b1\s*[:/]\s*(\d{2,3})\s*M?\b",
+    re.IGNORECASE,
+)
+
+
+def detect_scale_callout_from_page(
+    pdf_path: Path,
+    page_info: PageInfo,
+    region: PlanRegion | None = None,
+) -> tuple[int, float, str] | None:
+    """
+    Parse metric architectural/structural scale callouts (e.g. 'SCALE: 1:100M', '1:75', '1:50')
+    from embedded PDF text on `page_info` (or `region`) and return:
+      (scale_denominator, pixels_per_m, matched_text)
+    Returns None if no valid metric scale callout (1:20 .. 1:500) is found.
+    """
+    if not pdf_path.is_file():
+        return None
+    doc = pymupdf.open(str(pdf_path))
+    try:
+        if page_info.page_number < 1 or page_info.page_number > len(doc):
+            return None
+        page = doc[page_info.page_number - 1]
+        blocks = _extract_text_blocks_px(page, page_info.width_px, page_info.height_px)
+        # Prefer matches inside active region first, then full page
+        candidates: list[tuple[int, int, str]] = []
+        for blk in blocks:
+            txt = blk.get("norm") or normalize_spaced_text(blk.get("raw", ""))
+            if not txt:
+                continue
+            in_reg = True
+            if region is not None:
+                cx = float(blk.get("cx", 0.0))
+                cy = float(blk.get("cy", 0.0))
+                in_reg = (
+                    region.x_px <= cx <= (region.x_px + region.width_px)
+                    and region.y_px <= cy <= (region.y_px + region.height_px)
+                )
+            for m in _SCALE_CALLOUT_RE.finditer(txt):
+                denom = int(m.group(1))
+                if denom < 20 or denom > 500:
+                    continue
+                # Priority: explicit "SCALE" keyword + inside region
+                score = (2 if "SCALE" in txt.upper() else 1) + (2 if in_reg else 0)
+                candidates.append((score, denom, m.group(0).strip()))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: (-item[0], item[1]))
+        _, denom, matched = candidates[0]
+        # Exact theoretical pixels per real meter at rendered DPI:
+        # 1 real meter = (1000 / denom) mm on paper = ((1000 / denom) / 25.4) in * dpi px
+        dpi = max(float(page_info.dpi or DEFAULT_RENDER_DPI), 72.0)
+        pixels_per_m = round(((1000.0 / float(denom)) / 25.4) * dpi, 4)
+        return denom, pixels_per_m, matched
+    finally:
+        doc.close()

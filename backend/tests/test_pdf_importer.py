@@ -3141,3 +3141,266 @@ def test_auto_map_region_floor_levels_on_inspection_and_level_transfer(isolated_
     assert reg2_by_page[4]["floor_level"] == "2F"
 
 
+def test_smart_auto_scan_scale_callout_stair_openings_and_inferred_levels(tmp_path, monkeypatch):
+    """
+    Verify Scan Upgrade Batch 1:
+      1. 1-click POST /pages/1/smart-scan auto-detects SCALE: 1:100M, infers floor levels
+         (GF, 2F) from plan titles when no elevation sheet exists, and auto-proposes
+         stairwell + airwell DetectedOpening polygons alongside grids & columns.
+      2. Calibrated stroked SHX elevation (zero selectable text) derives floor levels from
+         horizontal datum line spacing.
+    """
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path / "projects")
+    client = TestClient(app)
+    pid = "SMART-SCAN-01"
+    assert client.post("/api/projects", json=_make_sample_project(pid)).status_code == 200
+
+    pdf_doc = pymupdf.open()
+    # Page 1: GROUND FLOOR PLAN with SCALE: 1:100M, 2x2 grids, shaded columns, stairwell treads, and airwell X-cross
+    p1 = pdf_doc.new_page(width=840, height=600)
+    p1.insert_text((280, 565), "GROUND FLOOR PLAN", fontsize=14)
+    p1.insert_text((480, 565), "SCALE: 1:100M", fontsize=11)
+    # Grids A (x=180), B (x=480), 1 (y=160), 2 (y=420)
+    for gx, lbl in ((180, "A"), (480, "B")):
+        p1.draw_line((gx, 90), (gx, 490), color=(0.3, 0.3, 0.3), width=0.8, dashes="[6 3] 0")
+        p1.insert_text((gx - 4, 80), lbl, fontsize=11)
+    for gy, lbl in ((160, "1"), (420, "2")):
+        p1.draw_line((110, gy), (550, gy), color=(0.3, 0.3, 0.3), width=0.8, dashes="[6 3] 0")
+        p1.insert_text((95, gy + 4), lbl, fontsize=11)
+    # 4 shaded columns (14x14 pt) at intersections
+    for cx in (180, 480):
+        for cy in (160, 420):
+            p1.draw_rect(pymupdf.Rect(cx - 7, cy - 7, cx + 7, cy + 7), color=(0, 0, 0), fill=(0.5, 0.5, 0.5))
+    # Stairwell box with 6 parallel treads + STAIR label
+    st_rect = pymupdf.Rect(210, 190, 290, 310)
+    p1.draw_rect(st_rect, color=(0, 0, 0), width=1.0)
+    for ty in range(205, 305, 16):
+        p1.draw_line((212, ty), (288, ty), color=(0, 0, 0), width=0.6)
+    p1.insert_text((232, 255), "STAIR", fontsize=10)
+    # Airwell box with diagonal X-cross + AIRWELL label
+    aw_rect = pymupdf.Rect(350, 210, 440, 300)
+    p1.draw_rect(aw_rect, color=(0, 0, 0), width=1.0)
+    p1.draw_line((350, 210), (440, 300), color=(0, 0, 0), width=0.7)
+    p1.draw_line((350, 300), (440, 210), color=(0, 0, 0), width=0.7)
+    p1.insert_text((365, 258), "AIRWELL", fontsize=9)
+
+    # Page 2: SECOND FLOOR PLAN (for level inference)
+    p2 = pdf_doc.new_page(width=840, height=600)
+    p2.insert_text((280, 565), "SECOND FLOOR PLAN", fontsize=14)
+    p2.insert_text((480, 565), "SCALE: 1:100M", fontsize=11)
+
+    # Page 3: Stroked SHX elevation (zero text, 3 horizontal datum lines spaced 90 pt apart)
+    p3 = pdf_doc.new_page(width=840, height=600)
+    for y in (450, 360, 270):
+        p3.draw_line((100, y), (740, y), color=(0, 0, 0), width=1.0)
+
+    pdf_bytes = pdf_doc.tobytes()
+    pdf_doc.close()
+
+    up = client.post(
+        f"/api/projects/{pid}/pdf-imports",
+        files={"file": ("smart_scan_test.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert up.status_code == 200, up.text
+    doc_id = up.json()["doc_id"]
+
+    # 1. Run 1-click Smart Auto-Scan on Page 1
+    scan = client.post(f"/api/projects/{pid}/pdf-imports/{doc_id}/pages/1/smart-scan", json={})
+    assert scan.status_code == 200, scan.text
+    sdata = scan.json()
+    assert sdata["scale_auto_detected"] is True
+    assert "1:100M" in sdata["scale_label"]
+    assert sdata["levels_detected"] >= 2
+    assert sdata["openings_detected"] >= 2
+    op_cats = {o["category"] for o in sdata["document"]["openings"]}
+    assert "stairwell" in op_cats
+    assert "airwell" in op_cats
+    assert all(o["review_status"] == "pending" for o in sdata["document"]["openings"])
+
+    # Verify calibration was pre-populated at 1:100M (unconfirmed so engineer reviews)
+    cal1 = sdata["document"]["calibrations"]["1"]
+    assert cal1["confirmed"] is False
+    assert cal1["pixels_per_m"] == pytest.approx(((1000.0 / 100.0) / 25.4) * 150.0, rel=0.02)
+
+    # 2. Calibrate Page 3 (stroked SHX elevation: 30 px/m -> 90 pt at 150 DPI = 187.5 px -> ~3.0 m spacing)
+    # Page height 600 pt -> at 150 DPI, scale = 150/72 = 2.0833 px/pt, so 90 pt = 187.5 px -> 3.0 m = 62.5 px/m
+    c3 = client.post(
+        f"/api/projects/{pid}/pdf-imports/{doc_id}/pages/3/calibrate",
+        json={
+            "p1": {"x_px": 100.0, "y_px": 450.0},
+            "p2": {"x_px": 100.0, "y_px": 262.5},
+            "known_distance": 3.0,
+            "unit": "m",
+            "confirmed": True,
+        },
+    )
+    assert c3.status_code == 200, c3.text
+    lvl3 = client.post(f"/api/projects/{pid}/pdf-imports/{doc_id}/pages/3/extract-levels", json={})
+    assert lvl3.status_code == 200, lvl3.text
+    assert lvl3.json()["levels_detected"] == 3
+    elevs = [lv["elevation_m"] for lv in lvl3.json()["document"]["detected_levels"] if lv["page_number"] == 3]
+    assert elevs == pytest.approx([0.0, 3.0, 6.0], abs=0.15)
+
+
+def test_batch2_bubble_grids_hollow_columns_double_line_beams_and_propagate_all(tmp_path, monkeypatch):
+    """
+    Verify Scan Upgrade Batch 2:
+      1. Bubble-first grid detection projects X/Y gridlines from perimeter circular bubbles
+         even when dashed gridlines are absent.
+      2. Hollow/outlined rectangular columns at grid intersections are detected even without solid fill.
+      3. Parallel double-line skewed beams (e.g. 250 mm wide firewall/lot-line beams) are detected
+         as centerline diagonal BeamCandidates snapped to column intersections.
+      4. POST /propagate-master-grid-all copies approved grids from Page 1 into Page 2 in 1 click.
+    """
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path / "projects")
+    client = TestClient(app)
+    pid = "BATCH2-SCAN-01"
+    assert client.post("/api/projects", json=_make_sample_project(pid)).status_code == 200
+
+    pdf_doc = pymupdf.open()
+    # Page 1: GROUND FLOOR PLAN with ONLY perimeter grid bubbles (no dashed lines),
+    #         4 hollow (unfilled) columns at A-1, B-1, A-2, B-2,
+    #         and a parallel double-line skewed beam from A-1 (180, 180) to B-2 (480, 400)
+    p1 = pdf_doc.new_page(width=840, height=600)
+    p1.insert_text((280, 570), "GROUND FLOOR PLAN", fontsize=14)
+    p1.insert_text((500, 570), "SCALE: 1:100M", fontsize=11)
+    # Top bubbles A (x=180) and B (x=480) at y=60
+    for gx, lbl in ((180, "A"), (480, "B")):
+        p1.draw_circle((gx, 60), 12, color=(0, 0, 0), width=0.9)
+        p1.insert_text((gx - 4, 64), lbl, fontsize=10)
+    # Left bubbles 1 (y=180) and 2 (y=400) at x=70
+    for gy, lbl in ((180, "1"), (400, "2")):
+        p1.draw_circle((70, gy), 12, color=(0, 0, 0), width=0.9)
+        p1.insert_text((66, gy + 4), lbl, fontsize=10)
+    # 4 HOLLOW (unfilled, stroke-only) columns (14x14 pt) at intersections
+    for cx in (180, 480):
+        for cy in (180, 400):
+            p1.draw_rect(pymupdf.Rect(cx - 7, cy - 7, cx + 7, cy + 7), color=(0, 0, 0), width=1.1)
+    # Parallel double-line skewed beam connecting A-1 (180, 180) -> B-2 (480, 400), offset +/- 4 pt
+    p1.draw_line((180 - 2.4, 180 + 3.2), (480 - 2.4, 400 + 3.2), color=(0, 0, 0), width=0.9)
+    p1.draw_line((180 + 2.4, 180 - 3.2), (480 + 2.4, 400 - 3.2), color=(0, 0, 0), width=0.9)
+
+    # Page 2: SECOND FLOOR PLAN with 4 shaded columns at same positions (for 1-click propagation)
+    p2 = pdf_doc.new_page(width=840, height=600)
+    p2.insert_text((280, 570), "SECOND FLOOR PLAN", fontsize=14)
+    p2.insert_text((500, 570), "SCALE: 1:100M", fontsize=11)
+    for cx in (180, 480):
+        for cy in (180, 400):
+            p2.draw_rect(pymupdf.Rect(cx - 7, cy - 7, cx + 7, cy + 7), color=(0, 0, 0), fill=(0.5, 0.5, 0.5))
+
+    pdf_bytes = pdf_doc.tobytes()
+    pdf_doc.close()
+
+    up = client.post(
+        f"/api/projects/{pid}/pdf-imports",
+        files={"file": ("batch2_scan.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert up.status_code == 200, up.text
+    doc_state = up.json()
+    doc_id = doc_state["doc_id"]
+    p1_region_id = next(r["region_id"] for r in doc_state["regions"] if r["page_number"] == 1)
+
+    # 1. Run Smart Auto-Scan on Page 1 -> must find bubble grids A, B, 1, 2 + hollow columns + double-line skewed beam
+    scan = client.post(
+        f"/api/projects/{pid}/pdf-imports/{doc_id}/pages/1/smart-scan",
+        json={"region_id": p1_region_id},
+    )
+    assert scan.status_code == 200, scan.text
+    sd = scan.json()
+    p1_grids = [g for g in sd["document"]["grid_candidates"] if g["page_number"] == 1]
+    assert {g["label"] for g in p1_grids} >= {"A", "B", "1", "2"}
+    p1_cols = [c for c in sd["document"]["column_candidates"] if c["page_number"] == 1]
+    assert len(p1_cols) >= 4
+    p1_beams = [b for b in sd["document"]["beam_candidates"] if b["page_number"] == 1]
+    assert len(p1_beams) >= 1
+
+    # 2. Approve Page 1 grids, then 1-click Propagate Master Grid to All Floors -> Page 2 receives grids
+    grid_ids = [g["id"] for g in p1_grids]
+    br = client.post(
+        f"/api/projects/{pid}/pdf-imports/{doc_id}/candidates/bulk-review",
+        json={"candidate_ids": grid_ids, "status": "approved"},
+    )
+    assert br.status_code == 200, br.text
+
+    prop = client.post(
+        f"/api/projects/{pid}/pdf-imports/{doc_id}/propagate-master-grid-all",
+        json={"source_region_id": p1_region_id, "probe_columns": True},
+    )
+    assert prop.status_code == 200, prop.text
+    pdata = prop.json()
+    assert pdata["regions_updated"] >= 1
+    assert pdata["total_grids_copied"] >= 4
+    p2_grids = [g for g in pdata["document"]["grid_candidates"] if g["page_number"] == 2]
+    assert {g["label"] for g in p2_grids} >= {"A", "B", "1", "2"}
+
+
+def test_sog_slab_x_cross_not_tagged_as_airwell_or_diagonal_beam(tmp_path, monkeypatch):
+    """
+    Regression test for Philippine structural framing plans:
+      - SOG / two-way slab panels drawn with corner-to-corner X-cross lines must NOT be
+        proposed as VOID/AIRWELL openings and must NOT be detected as diagonal DB* beams.
+      - An explicitly labeled AIRWELL box (even with 90-degree vertically rotated text)
+        MUST still be detected as an airwell opening.
+    """
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path / "projects")
+    client = TestClient(app)
+    pid = "SOG-XCROSS-01"
+    assert client.post("/api/projects", json=_make_sample_project(pid)).status_code == 200
+
+    pdf_doc = pymupdf.open()
+    p1 = pdf_doc.new_page(width=840, height=600)
+    p1.insert_text((250, 570), "GROUND FLOOR FRAMING PLAN", fontsize=14)
+    p1.insert_text((520, 570), "SCALE: 1:100M", fontsize=11)
+
+    # Grids A (160), B (360), C (560) and 1 (150), 2 (350)
+    for gx, lbl in ((160, "A"), (360, "B"), (560, "C")):
+        p1.draw_line((gx, 80), (gx, 460), color=(0.3, 0.3, 0.3), width=0.8, dashes="[6 3] 0")
+        p1.insert_text((gx - 4, 70), lbl, fontsize=11)
+    for gy, lbl in ((150, "1"), (350, "2")):
+        p1.draw_line((100, gy), (640, gy), color=(0.3, 0.3, 0.3), width=0.8, dashes="[6 3] 0")
+        p1.insert_text((85, gy + 4), lbl, fontsize=11)
+
+    # 6 shaded columns at grid intersections
+    for cx in (160, 360, 560):
+        for cy in (150, 350):
+            p1.draw_rect(pymupdf.Rect(cx - 7, cy - 7, cx + 7, cy + 7), color=(0, 0, 0), fill=(0.5, 0.5, 0.5))
+
+    # Bay 1 (A-B, 1-2): SOG slab with corner-to-corner X-cross (must NOT be opening or DB beam)
+    p1.draw_rect(pymupdf.Rect(160, 150, 360, 350), color=(0, 0, 0), width=0.9)
+    p1.draw_line((160, 150), (360, 350), color=(0.4, 0.4, 0.4), width=0.6)
+    p1.draw_line((160, 350), (360, 150), color=(0.4, 0.4, 0.4), width=0.6)
+    p1.insert_text((248, 254), "SOG", fontsize=10)
+
+    # Bay 2 (B-C, 1-2): Unlabeled X-cross slab panel (must NOT be opening or DB beam)
+    p1.draw_rect(pymupdf.Rect(360, 150, 560, 350), color=(0, 0, 0), width=0.9)
+    p1.draw_line((360, 150), (560, 350), color=(0.4, 0.4, 0.4), width=0.6)
+    p1.draw_line((360, 350), (560, 150), color=(0.4, 0.4, 0.4), width=0.6)
+
+    # Real AIRWELL box to the right with 90-degree vertically rotated 'AIRWELL' label
+    p1.draw_rect(pymupdf.Rect(580, 190, 645, 310), color=(0, 0, 0), width=1.0)
+    p1.insert_text((612, 280), "AIRWELL", fontsize=9, rotate=90)
+
+    pdf_bytes = pdf_doc.tobytes()
+    pdf_doc.close()
+
+    up = client.post(
+        f"/api/projects/{pid}/pdf-imports",
+        files={"file": ("sog_framing.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert up.status_code == 200, up.text
+    doc_id = up.json()["doc_id"]
+
+    scan = client.post(f"/api/projects/{pid}/pdf-imports/{doc_id}/pages/1/smart-scan", json={})
+    assert scan.status_code == 200, scan.text
+    sd = scan.json()
+
+    # Zero false diagonal beams from slab X-crosses
+    assert len(sd["document"]["beam_candidates"]) == 0
+    # Only the 1 real labeled AIRWELL box should be proposed (zero false SOG/unlabeled openings)
+    openings = sd["document"]["openings"]
+    assert len(openings) == 1
+    assert openings[0]["category"] == "airwell"
+    assert "AIRWELL" in openings[0]["label"].upper()
+
+
+

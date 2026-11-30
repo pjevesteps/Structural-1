@@ -105,6 +105,7 @@ class DetectionOutput:
     grids: list[GridCandidate]
     columns: list[ColumnCandidate]
     beams: list[BeamCandidate] = field(default_factory=list)
+    openings: list[DetectedOpening] = field(default_factory=list)
     notice: str | None = None
 
 
@@ -1494,6 +1495,280 @@ def _point_in_polygon_px(px: float, py: float, poly: list[PointPx]) -> bool:
     return inside
 
 
+_BUBBLE_GRID_LABEL_RE = re.compile(r"^(?:[A-Z]{1,2}|[0-9]{1,2})'?$")
+
+
+def _detect_grid_bubbles_and_project(
+    pdf_path: Path,
+    page_info: PageInfo,
+    existing_grids: list[GridCandidate],
+    calibration: ScaleCalibration | None = None,
+    region: PlanRegion | None = None,
+    exclude_regions: list[PlanRegion] | None = None,
+) -> list[GridCandidate]:
+    """
+    Bubble-first gridline projection:
+    Detects vector circular/polygonal grid bubbles (12..68 px diameter) near the plan
+    perimeter containing valid short grid labels (e.g. A, B, 1, 1', 2) and projects any
+    missing X (vertical) or Y (horizontal) gridlines inward across the plan bounds.
+    """
+    if not pdf_path.is_file():
+        return []
+    bx0, by0, bx1, by1 = _region_bounds(page_info, region)
+    bw = max(bx1 - bx0, 1.0)
+    bh = max(by1 - by0, 1.0)
+    excl_boxes = _exclude_region_boxes(exclude_regions)
+    region_id = region.region_id if region is not None else None
+
+    existing_x = [g.coord_px for g in existing_grids if g.axis == "x"]
+    existing_y = [g.coord_px for g in existing_grids if g.axis == "y"]
+
+    doc = pymupdf.open(str(pdf_path))
+    try:
+        if page_info.page_number < 1 or page_info.page_number > len(doc):
+            return []
+        page = doc[page_info.page_number - 1]
+        sx = page_info.width_px / max(page.rect.width, 1e-6)
+        sy = page_info.height_px / max(page.rect.height, 1e-6)
+
+        words = page.get_text("words") or []
+        label_words: list[tuple[str, float, float]] = []
+        for w in words:
+            txt = str(w[4]).strip().upper()
+            if not txt or len(txt) > 4 or not _BUBBLE_GRID_LABEL_RE.match(txt):
+                continue
+            wx0, wy0, wx1, wy1 = float(w[0]) * sx, float(w[1]) * sy, float(w[2]) * sx, float(w[3]) * sy
+            cx, cy = 0.5 * (wx0 + wx1), 0.5 * (wy0 + wy1)
+            if bx0 <= cx <= bx1 and by0 <= cy <= by1 and not _point_in_any_box(cx, cy, excl_boxes):
+                label_words.append((txt, cx, cy))
+
+        if not label_words:
+            return []
+
+        dpi_scale = max(float(page_info.dpi or 150.0) / 150.0, 0.5)
+        min_b = 11.0 * dpi_scale
+        max_b = 68.0 * dpi_scale
+        margin_x = bw * 0.24
+        margin_y = bh * 0.24
+
+        bubble_x: list[tuple[float, str]] = []
+        bubble_y: list[tuple[float, str]] = []
+        for drawing in page.get_drawings():
+            drect = drawing.get("rect")
+            if drect is None:
+                continue
+            rx0, ry0 = float(drect.x0) * sx, float(drect.y0) * sy
+            rx1, ry1 = float(drect.x1) * sx, float(drect.y1) * sy
+            rw, rh = rx1 - rx0, ry1 - ry0
+            if not (min_b <= rw <= max_b and min_b <= rh <= max_b):
+                continue
+            if not (0.68 <= (rw / max(rh, 1e-3)) <= 1.48):
+                continue
+            cx, cy = 0.5 * (rx0 + rx1), 0.5 * (ry0 + ry1)
+            if not (bx0 <= cx <= bx1 and by0 <= cy <= by1) or _point_in_any_box(cx, cy, excl_boxes):
+                continue
+
+            # Match a short grid label centered inside this bubble
+            matched_lbl = None
+            for txt, lx, ly in label_words:
+                if abs(lx - cx) <= rw * 0.55 and abs(ly - cy) <= rh * 0.55:
+                    matched_lbl = txt
+                    break
+            if not matched_lbl:
+                continue
+
+            near_top_or_bot = (cy - by0) <= margin_y or (by1 - cy) <= margin_y
+            near_left_or_right = (cx - bx0) <= margin_x or (bx1 - cx) <= margin_x
+            if near_top_or_bot and not near_left_or_right:
+                bubble_x.append((cx, matched_lbl))
+            elif near_left_or_right and not near_top_or_bot:
+                bubble_y.append((cy, matched_lbl))
+            elif near_top_or_bot and near_left_or_right:
+                # Corner bubble: letters -> X (vertical), digits -> Y (horizontal)
+                if matched_lbl[0].isalpha():
+                    bubble_x.append((cx, matched_lbl))
+                else:
+                    bubble_y.append((cy, matched_lbl))
+
+        projected: list[GridCandidate] = []
+        dedup_tol = 14.0 * dpi_scale
+
+        # Deduplicate bubble projections against existing grids and each other
+        for cx, lbl in sorted(bubble_x, key=lambda t: t[0]):
+            if any(abs(cx - ex) <= dedup_tol for ex in existing_x):
+                continue
+            existing_x.append(cx)
+            coord_m = px_to_plan_m(cx, by0, calibration)[0] if calibration is not None else None
+            projected.append(
+                GridCandidate(
+                    id=_new_id("grid"),
+                    page_number=page_info.page_number,
+                    region_id=region_id,
+                    axis="x",
+                    label=lbl,
+                    coord_px=round(cx, 2),
+                    x1_px=round(cx, 2),
+                    y1_px=round(by0 + bh * 0.08, 2),
+                    x2_px=round(cx, 2),
+                    y2_px=round(by1 - bh * 0.08, 2),
+                    coord_m=coord_m,
+                    confidence=0.80,
+                    source="vector",
+                    status=ReviewStatus.PENDING,
+                    notes=f"Projected from grid bubble '{lbl}'",
+                )
+            )
+
+        for cy, lbl in sorted(bubble_y, key=lambda t: t[0]):
+            if any(abs(cy - ey) <= dedup_tol for ey in existing_y):
+                continue
+            existing_y.append(cy)
+            coord_m = px_to_plan_m(bx0, cy, calibration)[1] if calibration is not None else None
+            projected.append(
+                GridCandidate(
+                    id=_new_id("grid"),
+                    page_number=page_info.page_number,
+                    region_id=region_id,
+                    axis="y",
+                    label=lbl,
+                    coord_px=round(cy, 2),
+                    x1_px=round(bx0 + bw * 0.08, 2),
+                    y1_px=round(cy, 2),
+                    x2_px=round(bx1 - bw * 0.08, 2),
+                    y2_px=round(cy, 2),
+                    coord_m=coord_m,
+                    confidence=0.80,
+                    source="vector",
+                    status=ReviewStatus.PENDING,
+                    notes=f"Projected from grid bubble '{lbl}'",
+                )
+            )
+        return projected
+    finally:
+        doc.close()
+
+
+def _detect_hollow_columns_at_grid_intersections(
+    pdf_path: Path,
+    page_info: PageInfo,
+    grids: list[GridCandidate],
+    existing_columns: list[ColumnCandidate],
+    calibration: ScaleCalibration | None = None,
+    options: ExtractionOptions | None = None,
+    region: PlanRegion | None = None,
+    pixels_per_meter: float | None = None,
+    origin_px: PointPx | None = None,
+    exclude_regions: list[PlanRegion] | None = None,
+) -> list[ColumnCandidate]:
+    """
+    Detect hollow/outlined rectangular RC columns (0.18..1.05 m) centered near grid
+    intersections (common on structural framing plans where columns are drawn as
+    unfilled rectangles rather than solid/hatched blobs).
+    """
+    if not pdf_path.is_file() or not grids:
+        return []
+    x_grids = [g for g in grids if g.axis == "x" and g.status != ReviewStatus.REJECTED]
+    y_grids = [g for g in grids if g.axis == "y" and g.status != ReviewStatus.REJECTED]
+    if not x_grids or not y_grids:
+        return []
+
+    opts = options if options is not None else ExtractionOptions()
+    bx0, by0, bx1, by1 = _region_bounds(page_info, region)
+    excl_boxes = _exclude_region_boxes(exclude_regions)
+    region_id = region.region_id if region is not None else None
+    effective_ppm = (
+        pixels_per_meter
+        if (pixels_per_meter is not None and pixels_per_meter > 0)
+        else (calibration.pixels_per_m if calibration is not None else None)
+    )
+    effective_origin = (
+        origin_px
+        if origin_px is not None
+        else (
+            region.origin_px
+            if (region is not None and region.origin_px is not None)
+            else (calibration.origin_px if calibration is not None else None)
+        )
+    )
+
+    dpi_scale = max(float(page_info.dpi or 150.0) / 150.0, 0.5)
+    min_px = max(effective_ppm * opts.min_column_size_m, 6.0) if effective_ppm else 7.0 * dpi_scale
+    max_px = min(effective_ppm * opts.max_column_size_m, 64.0 * dpi_scale) if effective_ppm else 36.0 * dpi_scale
+    probe_r = max(effective_ppm * 0.35, 14.0 * dpi_scale) if effective_ppm else 18.0 * dpi_scale
+
+    intersections = [(xg.coord_px, yg.coord_px, _format_grid_ref(xg.label, yg.label)) for xg in x_grids for yg in y_grids]
+    existing_pts = [(c.x_px, c.y_px) for c in existing_columns]
+
+    doc = pymupdf.open(str(pdf_path))
+    try:
+        if page_info.page_number < 1 or page_info.page_number > len(doc):
+            return []
+        page = doc[page_info.page_number - 1]
+        sx = page_info.width_px / max(page.rect.width, 1e-6)
+        sy = page_info.height_px / max(page.rect.height, 1e-6)
+
+        found_boxes: list[tuple[float, float, float, float, str]] = []
+        for drawing in page.get_drawings():
+            drect = drawing.get("rect")
+            if drect is None:
+                continue
+            rx0, ry0 = float(drect.x0) * sx, float(drect.y0) * sy
+            rx1, ry1 = float(drect.x1) * sx, float(drect.y1) * sy
+            rw, rh = rx1 - rx0, ry1 - ry0
+            if not (min_px <= rw <= max_px and min_px <= rh <= max_px):
+                continue
+            aspect = max(rw, rh) / max(min(rw, rh), 1e-3)
+            if aspect > opts.column_max_aspect_ratio:
+                continue
+            cx, cy = 0.5 * (rx0 + rx1), 0.5 * (ry0 + ry1)
+            if not (bx0 <= cx <= bx1 and by0 <= cy <= by1) or _point_in_any_box(cx, cy, excl_boxes):
+                continue
+            # Must sit right on a grid intersection
+            best_int = min(intersections, key=lambda p: hypot(p[0] - cx, p[1] - cy))
+            if hypot(best_int[0] - cx, best_int[1] - cy) > probe_r:
+                continue
+            # Skip if already detected by shaded/hatched scanner or prior hollow match
+            if any(hypot(ex - cx, ey - cy) <= max(min_px, 12.0 * dpi_scale) for ex, ey in existing_pts):
+                continue
+            existing_pts.append((cx, cy))
+            found_boxes.append((best_int[0], best_int[1], rw, rh, best_int[2]))
+
+        out_cols: list[ColumnCandidate] = []
+        base_idx = len(existing_columns)
+        for i, (cx, cy, rw, rh, gref) in enumerate(found_boxes, start=1):
+            w_mm, d_mm = _estimate_column_dims_mm(rw, rh, calibration, effective_ppm)
+            x_m = y_m = None
+            if effective_ppm is not None and effective_ppm > 0 and effective_origin is not None:
+                x_m = round((cx - effective_origin.x_px) / effective_ppm, 4)
+                y_m = round((effective_origin.y_px - cy) / effective_ppm, 4)
+            elif calibration is not None:
+                x_m, y_m = px_to_plan_m(cx, cy, calibration)
+            out_cols.append(
+                ColumnCandidate(
+                    id=_new_id("col"),
+                    page_number=page_info.page_number,
+                    region_id=region_id,
+                    column_id=f"C{base_idx + i}",
+                    grid=gref,
+                    x_px=round(cx, 2),
+                    y_px=round(cy, 2),
+                    width_px=round(rw, 2),
+                    height_px=round(rh, 2),
+                    x_m=x_m,
+                    y_m=y_m,
+                    width_mm=w_mm,
+                    depth_mm=d_mm,
+                    confidence=0.82,
+                    source="vector",
+                    status=ReviewStatus.PENDING,
+                    notes="Hollow/outlined column detected at grid intersection",
+                )
+            )
+        return out_cols
+    finally:
+        doc.close()
+
+
 def detect_diagonal_beams(
     pdf_path: Path,
     page_info: PageInfo,
@@ -1572,7 +1847,28 @@ def detect_diagonal_beams(
         return best_idx, ax, ay, lbl
 
     active_openings = [o for o in (openings or []) if len(o.polygon_px) >= 3]
-    seen_pairs: dict[tuple[int, int], tuple[float, tuple[float, float, float, float, str, float]]] = {}
+    # Track single-line vs double-line detections separately so X-cross slab symbols
+    # (two crossing diagonals in a rectangular bay) are rejected while true skewed beams survive.
+    single_pairs: dict[tuple[int, int], tuple[float, tuple[float, float, float, float, str, float]]] = {}
+    double_pairs: dict[tuple[int, int], tuple[float, tuple[float, float, float, float, str, float]]] = {}
+
+    def _segments_cross_interior(
+        ax1: float, ay1: float, ax2: float, ay2: float,
+        bx1_: float, by1_: float, bx2_: float, by2_: float,
+    ) -> bool:
+        """Return True if two segments have opposite slopes and intersect in their middle 50%."""
+        sa = (ay2 - ay1) * (ax2 - ax1)
+        sb = (by2_ - by1_) * (bx2_ - bx1_)
+        if sa * sb >= 0:
+            return False
+        dax, day = ax2 - ax1, ay2 - ay1
+        dbx, dby = bx2_ - bx1_, by2_ - by1_
+        denom = dax * dby - day * dbx
+        if abs(denom) < 1e-6:
+            return False
+        t = ((bx1_ - ax1) * dby - (by1_ - ay1) * dbx) / denom
+        u = ((bx1_ - ax1) * day - (by1_ - ay1) * dax) / denom
+        return (0.20 <= t <= 0.80) and (0.20 <= u <= 0.80)
 
     doc = pymupdf.open(pdf_path)
     try:
@@ -1583,6 +1879,22 @@ def detect_diagonal_beams(
         sx = float(page_info.width_px) / max(float(page.rect.width), 1.0)
         sy = float(page_info.height_px) / max(float(page.rect.height), 1.0)
 
+        # Collect slab-mark text positions (SOG, S1, S2, SLAB, etc.) to reject slab X-symbols
+        slab_pts: list[tuple[float, float]] = []
+        beam_pts: list[tuple[float, float]] = []
+        for w in page.get_text("words") or []:
+            wr = pymupdf.Rect(w[:4]) * rot_mat
+            wcx = (0.5 * (float(wr.x0) + float(wr.x1)) - ox) * sx
+            wcy = (0.5 * (float(wr.y0) + float(wr.y1)) - oy) * sy
+            if not (bx0 <= wcx <= bx1 and by0 <= wcy <= by1):
+                continue
+            wtxt = str(w[4]).strip()
+            if _SLAB_LABEL_RE.match(wtxt):
+                slab_pts.append((wcx, wcy))
+            elif _BEAM_TAG_RE.match(wtxt):
+                beam_pts.append((wcx, wcy))
+
+        raw_single_segs: list[tuple[float, float, float, float, float]] = []
         for drawing in page.get_drawings():
             _, line_segs = _extract_rect_from_drawing(drawing, rot_mat, ox, oy, sx, sy)
             for x1, y1, x2, y2 in line_segs:
@@ -1605,13 +1917,116 @@ def detect_diagonal_beams(
                     continue
                 if any(_point_in_polygon_px(mx, my, op.polygon_px) for op in active_openings):
                     continue
+                raw_single_segs.append((x1, y1, x2, y2, seg_len))
 
-                a1 = _nearest_anchor(x1, y1)
-                a2 = _nearest_anchor(x2, y2)
-                if a1 is None or a2 is None or a1[0] == a2[0]:
+        # Identify X-cross pairs among raw single-line diagonals (slab / opening X-symbols)
+        x_cross_raw: set[int] = set()
+        for i in range(len(raw_single_segs)):
+            x1a, y1a, x2a, y2a, _ = raw_single_segs[i]
+            for j in range(i + 1, len(raw_single_segs)):
+                x1b, y1b, x2b, y2b, _ = raw_single_segs[j]
+                if _segments_cross_interior(x1a, y1a, x2a, y2a, x1b, y1b, x2b, y2b):
+                    x_cross_raw.add(i)
+                    x_cross_raw.add(j)
+
+        for idx_s, (x1, y1, x2, y2, seg_len) in enumerate(raw_single_segs):
+            if idx_s in x_cross_raw:
+                continue
+            mx, my = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
+            # Reject single-line diagonal sitting over a slab mark (SOG/S1/S2) without a beam tag
+            near_slab = any(hypot(mx - spx, my - spy) <= max(24.0, 0.22 * seg_len) for spx, spy in slab_pts)
+            near_beam = any(hypot(mx - bpx, my - bpy) <= max(24.0, 0.18 * seg_len) for bpx, bpy in beam_pts)
+            if near_slab and not near_beam:
+                continue
+
+            a1 = _nearest_anchor(x1, y1)
+            a2 = _nearest_anchor(x2, y2)
+            if a1 is None or a2 is None or a1[0] == a2[0]:
+                continue
+            i1, sx1, sy1, lbl1 = a1
+            i2, sx2, sy2, lbl2 = a2
+            snapped_len = hypot(sx2 - sx1, sy2 - sy1)
+            if snapped_len < min_len_px:
+                continue
+            pair_key = (min(i1, i2), max(i1, i2))
+            if i1 > i2:
+                sx1, sy1, lbl1, sx2, sy2, lbl2 = sx2, sy2, lbl2, sx1, sy1, lbl1
+            gref = f"{lbl1}-{lbl2}".strip("-") if (lbl1 or lbl2) else ""
+            snapped_angle = round(abs(math.degrees(math.atan2(abs(sy2 - sy1), abs(sx2 - sx1)))), 2)
+            prev = single_pairs.get(pair_key)
+            if prev is None or snapped_len > prev[0]:
+                single_pairs[pair_key] = (snapped_len, (sx1, sy1, sx2, sy2, gref, snapped_angle))
+
+        # Second-pass X-cross guard on snapped single-line pairs (catches slightly segmented X-lines)
+        single_keys = list(single_pairs.keys())
+        cross_keys: set[tuple[int, int]] = set()
+        for i in range(len(single_keys)):
+            k1 = single_keys[i]
+            ax1, ay1, ax2, ay2, _, _ = single_pairs[k1][1]
+            for j in range(i + 1, len(single_keys)):
+                k2 = single_keys[j]
+                bx1_, by1_, bx2_, by2_, _, _ = single_pairs[k2][1]
+                if _segments_cross_interior(ax1, ay1, ax2, ay2, bx1_, by1_, bx2_, by2_):
+                    cross_keys.add(k1)
+                    cross_keys.add(k2)
+        for ck in cross_keys:
+            single_pairs.pop(ck, None)
+
+        # Parallel double-line skewed beam pair detection (120..450 mm apart -> centerline)
+        min_sep = max(effective_ppm * 0.12, 3.5) if effective_ppm else 4.0
+        max_sep = min(effective_ppm * 0.48, 38.0) if effective_ppm else 26.0
+        raw_diags: list[tuple[float, float, float, float, float, float]] = []
+        for drawing in page.get_drawings():
+            for item in drawing.get("items", []):
+                if item[0] != "l":
                     continue
-                i1, sx1, sy1, lbl1 = a1
-                i2, sx2, sy2, lbl2 = a2
+                p1, p2 = item[1], item[2]
+                x1, y1 = float(p1.x) * sx, float(p1.y) * sy
+                x2, y2 = float(p2.x) * sx, float(p2.y) * sy
+                if x2 < x1 or (abs(x2 - x1) < 1e-3 and y2 < y1):
+                    x1, y1, x2, y2 = x2, y2, x1, y1
+                dx, dy = x2 - x1, y2 - y1
+                seg_len = hypot(dx, dy)
+                if seg_len < min_len_px:
+                    continue
+                ang = abs(math.degrees(math.atan2(abs(dy), abs(dx))))
+                if ang < 5.0 or ang > 85.0:
+                    continue
+                mx, my = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
+                if not (bx0 <= mx <= bx1 and by0 <= my <= by1):
+                    continue
+                if _point_in_any_box(mx, my, exclude_boxes):
+                    continue
+                if any(_point_in_polygon_px(mx, my, op.polygon_px) for op in active_openings):
+                    continue
+                raw_diags.append((x1, y1, x2, y2, seg_len, math.atan2(dy, dx)))
+
+        for i in range(len(raw_diags)):
+            x1a, y1a, x2a, y2a, la, theta_a = raw_diags[i]
+            ux, uy = (x2a - x1a) / la, (y2a - y1a) / la
+            for j in range(i + 1, len(raw_diags)):
+                x1b, y1b, x2b, y2b, lb, theta_b = raw_diags[j]
+                if abs(math.degrees(theta_a - theta_b)) > 4.0:
+                    continue
+                # Transverse distance from midpoint of B to line A
+                mxb, myb = 0.5 * (x1b + x2b), 0.5 * (y1b + y2b)
+                perp = abs((mxb - x1a) * (-uy) + (myb - y1a) * ux)
+                if not (min_sep <= perp <= max_sep):
+                    continue
+                # Longitudinal overlap check
+                t1 = (x1b - x1a) * ux + (y1b - y1a) * uy
+                t2 = (x2b - x1a) * ux + (y2b - y1a) * uy
+                ov = min(la, max(t1, t2)) - max(0.0, min(t1, t2))
+                if ov < 0.65 * min(la, lb):
+                    continue
+                cx1, cy1 = 0.5 * (x1a + x1b), 0.5 * (y1a + y1b)
+                cx2, cy2 = 0.5 * (x2a + x2b), 0.5 * (y2a + y2b)
+                s1 = _nearest_anchor(cx1, cy1)
+                s2 = _nearest_anchor(cx2, cy2)
+                if s1 is None or s2 is None or s1[0] == s2[0]:
+                    continue
+                i1, sx1, sy1, lbl1 = s1
+                i2, sx2, sy2, lbl2 = s2
                 snapped_len = hypot(sx2 - sx1, sy2 - sy1)
                 if snapped_len < min_len_px:
                     continue
@@ -1620,9 +2035,13 @@ def detect_diagonal_beams(
                     sx1, sy1, lbl1, sx2, sy2, lbl2 = sx2, sy2, lbl2, sx1, sy1, lbl1
                 gref = f"{lbl1}-{lbl2}".strip("-") if (lbl1 or lbl2) else ""
                 snapped_angle = round(abs(math.degrees(math.atan2(abs(sy2 - sy1), abs(sx2 - sx1)))), 2)
-                prev = seen_pairs.get(pair_key)
+                prev = double_pairs.get(pair_key)
                 if prev is None or snapped_len > prev[0]:
-                    seen_pairs[pair_key] = (snapped_len, (sx1, sy1, sx2, sy2, gref, snapped_angle))
+                    double_pairs[pair_key] = (snapped_len, (sx1, sy1, sx2, sy2, gref, snapped_angle))
+
+        seen_pairs: dict[tuple[int, int], tuple[float, tuple[float, float, float, float, str, float]]] = {}
+        seen_pairs.update(single_pairs)
+        seen_pairs.update(double_pairs)
     finally:
         doc.close()
 
@@ -1890,6 +2309,19 @@ def detect_vector_elements(
         finally:
             doc.close()
 
+        # Bubble-first fallback: project any missing gridlines from perimeter grid bubbles
+        bubble_grids = _detect_grid_bubbles_and_project(
+            pdf_path=pdf_path,
+            page_info=page_info,
+            existing_grids=grids,
+            calibration=calibration,
+            region=region,
+            exclude_regions=exclude_regions,
+        )
+        if bubble_grids:
+            grids.extend(bubble_grids)
+            grids.sort(key=lambda g: (0 if g.axis == "x" else 1, g.coord_px if g.axis == "x" else -g.coord_px))
+
     snap_grids = grids if opts.detect_grids and grids else (existing_grids or [])
     columns: list[ColumnCandidate] = []
     if opts.detect_columns:
@@ -1906,6 +2338,21 @@ def detect_vector_elements(
             use_vector=True,
             exclude_regions=exclude_regions,
         )
+        if snap_grids and (not columns or opts.column_fill_mode == "any"):
+            hollow_cols = _detect_hollow_columns_at_grid_intersections(
+                pdf_path=pdf_path,
+                page_info=page_info,
+                grids=snap_grids,
+                existing_columns=columns,
+                calibration=calibration,
+                options=opts,
+                region=region,
+                pixels_per_meter=pixels_per_meter,
+                origin_px=origin_px,
+                exclude_regions=exclude_regions,
+            )
+            if hollow_cols:
+                columns.extend(hollow_cols)
 
     beams: list[BeamCandidate] = []
     if opts.detect_diagonal_beams and (region is None or region.region_type == "plan"):
@@ -2373,6 +2820,69 @@ def extract_levels_from_elevation_or_section(
     # Detect stroked AutoCAD SHX fonts / scanned elevations with too few selectable PDF words
     total_selectable_words = sum(len(t["text"].split()) for t in text_lines)
     if total_selectable_words < 3:
+        # If page has a known scale (calibration), fall back to horizontal datum line spacing
+        if calibration is not None and calibration.pixels_per_m > 1.0:
+            datum_clusters_shx = [
+                cl for cl in _cluster_1d(horiz_segs, tol=6.0) if cl["span"] >= min_datum_span
+            ]
+            if not datum_clusters_shx and png_path.exists():
+                img_shx = cv2.imread(str(png_path), cv2.IMREAD_GRAYSCALE)
+                if img_shx is not None and img_shx.size > 0:
+                    edges_s = cv2.Canny(cv2.GaussianBlur(img_shx, (3, 3), 0), 50, 150)
+                    raw_s = cv2.HoughLinesP(
+                        edges_s, 1, np.pi / 180.0, threshold=30,
+                        minLineLength=max(int(min_datum_span * 0.6), 24), maxLineGap=14,
+                    )
+                    if raw_s is not None:
+                        h_s: list[tuple[float, float, float]] = []
+                        for ln in raw_s[:, 0]:
+                            lx1, ly1, lx2, ly2 = map(float, ln)
+                            if abs(ly2 - ly1) <= 4.0 and abs(lx2 - lx1) >= min_datum_span * 0.55:
+                                h_s.append((0.5 * (ly1 + ly2), min(lx1, lx2), max(lx1, lx2)))
+                        datum_clusters_shx = [
+                            cl for cl in _cluster_1d(h_s, tol=8.0) if cl["span"] >= min_datum_span * 0.7
+                        ]
+            # Sort bottom-to-top (descending y_px) and keep lines separated by >= 1.8 m
+            datum_clusters_shx.sort(key=lambda cl: -cl["coord"])
+            kept_shx: list[dict] = []
+            for cl in datum_clusters_shx:
+                if not kept_shx:
+                    kept_shx.append(cl)
+                else:
+                    gap_m = (kept_shx[-1]["coord"] - cl["coord"]) / calibration.pixels_per_m
+                    if 1.8 <= gap_m <= 6.5:
+                        kept_shx.append(cl)
+            if len(kept_shx) >= 2:
+                base_y = kept_shx[0]["coord"]
+                shx_levels: list[DetectedLevel] = []
+                for idx, cl in enumerate(kept_shx):
+                    elev = round((base_y - cl["coord"]) / calibration.pixels_per_m, 2) if idx > 0 else 0.0
+                    prev_e = shx_levels[-1].elevation_m if shx_levels else 0.0
+                    sh_m = round(elev - prev_e, 2) if idx > 0 else None
+                    if idx == 0:
+                        nm = "GF"
+                    elif idx == len(kept_shx) - 1:
+                        nm = "ROOF"
+                    else:
+                        nm = f"{idx + 1}F"
+                    shx_levels.append(
+                        DetectedLevel(
+                            level_id=_new_id("lvl"),
+                            page_number=page_info.page_number,
+                            region_id=region.region_id if region is not None else None,
+                            name=nm,
+                            elevation_m=elev,
+                            story_height_m=sh_m,
+                            y_px=round(cl["coord"], 2),
+                            confidence=0.65,
+                            review_status=ReviewStatus.PENDING,
+                            engineer_approved=False,
+                        )
+                    )
+                return shx_levels, [
+                    "Stroked AutoCAD SHX / raster elevation: auto-derived levels from calibrated datum line spacing — verify labels & elevations."
+                ]
+
         return [], [
             "No selectable PDF text found (stroked AutoCAD SHX font) — add levels manually below or upload the .dxf file."
         ]
@@ -2667,6 +3177,283 @@ class ExperimentalVLMDetector:
         )
 
 
+_OPENING_STAIR_RE = re.compile(r"\b(STAIR(?:S|WELL|WAY)?|UP|DN|DOWN)\b", re.IGNORECASE)
+_OPENING_AIRWELL_RE = re.compile(r"\b(AIR\s*WELL|AIRWELL|LIGHT\s*WELL)\b", re.IGNORECASE)
+_OPENING_SHAFT_RE = re.compile(r"\b(OPEN(?:ING)?(?:\s+(?:TO\s+)?BELOW)?|VOID|SHAFT|ATRIUM|ELEVATOR|LIFT)\b", re.IGNORECASE)
+_SLAB_LABEL_RE = re.compile(
+    r"^(?:SOG|S\s*-?\s*\d+[A-Z]?|SLAB(?:\s*ON\s*GRADE)?|FS\s*-?\s*\d*|2WS|1WS|CS\s*-?\s*\d*|RS\s*-?\s*\d*)$",
+    re.IGNORECASE,
+)
+_BEAM_TAG_RE = re.compile(r"^(?:B|DB|GB|TB|CB|RB|FB|IB|SB)\s*-?\s*\d+[A-Z]?$", re.IGNORECASE)
+
+
+def detect_openings_and_stairs(
+    pdf_path: Path,
+    page_info: PageInfo,
+    calibration: ScaleCalibration | None = None,
+    region: PlanRegion | None = None,
+    pixels_per_meter: float | None = None,
+    exclude_regions: list[PlanRegion] | None = None,
+) -> list[DetectedOpening]:
+    """
+    Automatically detect floor openings (stairwells, airwells, shafts/voids) on vector PDF plans:
+      1. Text-anchored openings ('STAIR', 'UP'/'DN', 'AIRWELL', 'OPEN BELOW', 'VOID', 'SHAFT')
+         matched to enclosing rectangular/polygonal boundaries or synthesized around the label.
+      2. Diagonal X-cross pairs (classic architectural void/airwell symbol) even without text.
+      3. Parallel evenly-spaced stair-tread line clusters (4+ parallel strokes = stairwell).
+    Proposed openings default to PENDING (engineer_approved=False) for quick 1-click review.
+    """
+    if not pdf_path.is_file():
+        return []
+    bx0, by0, bx1, by1 = _region_bounds(page_info, region)
+    bw = max(bx1 - bx0, 1.0)
+    bh = max(by1 - by0, 1.0)
+    excl_boxes = _exclude_region_boxes(exclude_regions)
+
+    ppm = (
+        pixels_per_meter
+        if (pixels_per_meter is not None and pixels_per_meter > 1.0)
+        else (calibration.pixels_per_m if calibration is not None else None)
+    )
+    min_dim_px = max(ppm * 0.75, 16.0) if ppm else max(min(bw, bh) * 0.03, 18.0)
+    max_dim_px = min(ppm * 9.0, max(bw, bh) * 0.45) if ppm else max(bw, bh) * 0.35
+
+    doc = pymupdf.open(str(pdf_path))
+    try:
+        if page_info.page_number < 1 or page_info.page_number > len(doc):
+            return []
+        page = doc[page_info.page_number - 1]
+        sx = page_info.width_px / max(page.rect.width, 1e-6)
+        sy = page_info.height_px / max(page.rect.height, 1e-6)
+
+        # Collect vector rectangles, diagonal segments, and short orthogonal segments
+        rect_boxes: list[tuple[float, float, float, float]] = []
+        diag_segs: list[tuple[float, float, float, float]] = []
+        h_treads: list[tuple[float, float, float]] = []  # (y, x0, x1)
+        v_treads: list[tuple[float, float, float]] = []  # (x, y0, y1)
+
+        for drawing in page.get_drawings():
+            drect = drawing.get("rect")
+            if drect is not None:
+                rx0, ry0 = float(drect.x0) * sx, float(drect.y0) * sy
+                rx1, ry1 = float(drect.x1) * sx, float(drect.y1) * sy
+                rw, rh = rx1 - rx0, ry1 - ry0
+                if (
+                    rx0 >= bx0 - 4 and rx1 <= bx1 + 4 and ry0 >= by0 - 4 and ry1 <= by1 + 4
+                    and min_dim_px <= rw <= max_dim_px and min_dim_px <= rh <= max_dim_px
+                    and not _point_in_any_box(0.5 * (rx0 + rx1), 0.5 * (ry0 + ry1), excl_boxes)
+                ):
+                    rect_boxes.append((rx0, ry0, rx1, ry1))
+
+            for item in drawing.get("items", []):
+                op = item[0]
+                if op == "l":
+                    p1, p2 = item[1], item[2]
+                    x1, y1 = float(p1.x) * sx, float(p1.y) * sy
+                    x2, y2 = float(p2.x) * sx, float(p2.y) * sy
+                    mx, my = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
+                    if not (bx0 <= mx <= bx1 and by0 <= my <= by1):
+                        continue
+                    if _point_in_any_box(mx, my, excl_boxes):
+                        continue
+                    dx, dy = abs(x2 - x1), abs(y2 - y1)
+                    seg_l = hypot(dx, dy)
+                    if seg_l < min_dim_px * 0.65 or seg_l > max_dim_px * 1.4:
+                        continue
+                    if dx > 6.0 and dy > 6.0 and 0.25 <= (dy / dx) <= 4.0:
+                        diag_segs.append((x1, y1, x2, y2))
+                    elif dy <= 2.0 and min_dim_px * 0.7 <= dx <= (ppm * 2.5 if ppm else bw * 0.18):
+                        h_treads.append((my, min(x1, x2), max(x1, x2)))
+                    elif dx <= 2.0 and min_dim_px * 0.7 <= dy <= (ppm * 2.5 if ppm else bh * 0.18):
+                        v_treads.append((mx, min(y1, y2), max(y1, y2)))
+
+        # Collect text inside region (words + dict lines so rotated/spaced 'AIRWELL' is caught)
+        label_hits: list[tuple[str, str, float, float]] = []  # (category, label, cx, cy)
+        slab_hits: list[tuple[float, float]] = []
+        seen_label_pts: set[tuple[str, int, int]] = set()
+
+        def _classify_text_hit(raw_txt: str, cx: float, cy: float) -> None:
+            txt = raw_txt.strip()
+            if not txt:
+                return
+            collapsed = re.sub(r"\s+", "", txt)
+            if _SLAB_LABEL_RE.match(txt) or _SLAB_LABEL_RE.match(collapsed):
+                slab_hits.append((cx, cy))
+                return
+            hit: tuple[str, str] | None = None
+            if _OPENING_AIRWELL_RE.search(txt) or _OPENING_AIRWELL_RE.search(collapsed):
+                hit = ("airwell", "AIRWELL")
+            elif _OPENING_STAIR_RE.search(txt) or _OPENING_STAIR_RE.search(collapsed):
+                hit = ("stairwell", "STAIR")
+            elif _OPENING_SHAFT_RE.search(txt) or _OPENING_SHAFT_RE.search(collapsed):
+                hit = ("shaft_other", collapsed.upper()[:14])
+            if hit is not None:
+                key = (hit[0], round(cx / 12.0), round(cy / 12.0))
+                if key not in seen_label_pts:
+                    seen_label_pts.add(key)
+                    label_hits.append((hit[0], hit[1], cx, cy))
+
+        for w in page.get_text("words") or []:
+            wx0, wy0, wx1, wy1, wtxt = float(w[0]) * sx, float(w[1]) * sy, float(w[2]) * sx, float(w[3]) * sy, str(w[4])
+            cx, cy = 0.5 * (wx0 + wx1), 0.5 * (wy0 + wy1)
+            if not (bx0 <= cx <= bx1 and by0 <= cy <= by1):
+                continue
+            if _point_in_any_box(cx, cy, excl_boxes):
+                continue
+            _classify_text_hit(wtxt, cx, cy)
+
+        # Also inspect text dict lines (captures rotated 90/270 deg and letter-spaced CAD labels like 'A I R W E L L')
+        tdict = page.get_text("dict") or {}
+        for blk in tdict.get("blocks", []):
+            if blk.get("type") != 0:
+                continue
+            for ln in blk.get("lines", []):
+                bbox = ln.get("bbox")
+                if not bbox or len(bbox) != 4:
+                    continue
+                lx0, ly0, lx1, ly1 = float(bbox[0]) * sx, float(bbox[1]) * sy, float(bbox[2]) * sx, float(bbox[3]) * sy
+                cx, cy = 0.5 * (lx0 + lx1), 0.5 * (ly0 + ly1)
+                if not (bx0 <= cx <= bx1 and by0 <= cy <= by1):
+                    continue
+                if _point_in_any_box(cx, cy, excl_boxes):
+                    continue
+                ltxt = "".join(str(sp.get("text", "")) for sp in ln.get("spans", []))
+                _classify_text_hit(ltxt, cx, cy)
+
+        raw_proposals: list[tuple[str, str, tuple[float, float, float, float]]] = []
+
+        # Signal 1: Enclosing vector rectangle for each explicit opening keyword hit
+        for cat, lbl, cx, cy in label_hits:
+            enclosing = [
+                rb for rb in rect_boxes
+                if rb[0] <= cx <= rb[2] and rb[1] <= cy <= rb[3]
+            ]
+            if enclosing:
+                best = min(enclosing, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
+                raw_proposals.append((cat, lbl, best))
+
+        # Signal 2: Labeled Diagonal X-cross pairs ONLY (never tag unlabeled SOG/two-way slab X-symbols)
+        used_diag: set[int] = set()
+        for i in range(len(diag_segs)):
+            if i in used_diag:
+                continue
+            x1a, y1a, x2a, y2a = diag_segs[i]
+            sa = (y2a - y1a) * (x2a - x1a)
+            mxa, mya = 0.5 * (x1a + x2a), 0.5 * (y1a + y2a)
+            ba = (min(x1a, x2a), min(y1a, y2a), max(x1a, x2a), max(y1a, y2a))
+            if (ba[2] - ba[0]) < min_dim_px or (ba[3] - ba[1]) < min_dim_px:
+                continue
+            for j in range(i + 1, len(diag_segs)):
+                if j in used_diag:
+                    continue
+                x1b, y1b, x2b, y2b = diag_segs[j]
+                sb = (y2b - y1b) * (x2b - x1b)
+                if sa * sb >= 0:
+                    continue
+                mxb, myb = 0.5 * (x1b + x2b), 0.5 * (y1b + y2b)
+                if hypot(mxa - mxb, mya - myb) <= max(10.0, 0.12 * (ba[2] - ba[0])):
+                    bb = (min(x1b, x2b), min(y1b, y2b), max(x1b, x2b), max(y1b, y2b))
+                    u_box = (min(ba[0], bb[0]), min(ba[1], bb[1]), max(ba[2], bb[2]), max(ba[3], bb[3]))
+                    if (u_box[2] - u_box[0]) <= max_dim_px and (u_box[3] - u_box[1]) <= max_dim_px:
+                        matched_hit: tuple[str, str] | None = None
+                        for lcat, llbl, lcx, lcy in label_hits:
+                            if u_box[0] - 12 <= lcx <= u_box[2] + 12 and u_box[1] - 12 <= lcy <= u_box[3] + 12:
+                                matched_hit = (lcat, llbl)
+                                break
+                        if matched_hit is not None:
+                            raw_proposals.append((matched_hit[0], matched_hit[1], u_box))
+                        used_diag.add(i)
+                        used_diag.add(j)
+                        break
+
+        # Signal 3: Parallel evenly-spaced stair-tread clusters (4+ parallel strokes)
+        def _find_tread_boxes(treads: list[tuple[float, float, float]], horizontal: bool) -> list[tuple[float, float, float, float]]:
+            out_boxes: list[tuple[float, float, float, float]] = []
+            # Group treads with similar span [s0, s1]
+            treads_sorted = sorted(treads, key=lambda t: (round(t[1] / 12.0), t[0]))
+            used_t: set[int] = set()
+            for i in range(len(treads_sorted)):
+                if i in used_t:
+                    continue
+                c0, s0, s1 = treads_sorted[i]
+                span_w = s1 - s0
+                grp = [i]
+                for j in range(i + 1, len(treads_sorted)):
+                    if j in used_t:
+                        continue
+                    cj, sj0, sj1 = treads_sorted[j]
+                    if abs(sj0 - s0) <= max(8.0, span_w * 0.18) and abs(sj1 - s1) <= max(8.0, span_w * 0.18):
+                        gap = cj - treads_sorted[grp[-1]][0]
+                        min_gap = (ppm * 0.16) if ppm else 4.0
+                        max_gap = (ppm * 0.45) if ppm else 28.0
+                        if min_gap <= gap <= max_gap:
+                            grp.append(j)
+                if len(grp) >= 4:
+                    for idx_g in grp:
+                        used_t.add(idx_g)
+                    cs = [treads_sorted[k][0] for k in grp]
+                    ss0 = min(treads_sorted[k][1] for k in grp)
+                    ss1 = max(treads_sorted[k][2] for k in grp)
+                    box = (ss0, min(cs), ss1, max(cs)) if horizontal else (min(cs), ss0, max(cs), ss1)
+                    if (box[2] - box[0]) >= min_dim_px and (box[3] - box[1]) >= min_dim_px:
+                        out_boxes.append(box)
+            return out_boxes
+
+        for tb in _find_tread_boxes(h_treads, True) + _find_tread_boxes(v_treads, False):
+            raw_proposals.append(("stairwell", "STAIR", tb))
+
+        # Reject any proposal box that contains a slab label (SOG, S1, S2, SLAB) unless an
+        # explicit opening keyword is also strictly inside that box.
+        filtered_proposals: list[tuple[str, str, tuple[float, float, float, float]]] = []
+        for cat, lbl, box in raw_proposals:
+            has_slab = any(box[0] <= scx <= box[2] and box[1] <= scy <= box[3] for scx, scy in slab_hits)
+            has_opening_lbl = any(
+                box[0] <= lcx <= box[2] and box[1] <= lcy <= box[3]
+                for _, _, lcx, lcy in label_hits
+            )
+            if has_slab and not has_opening_lbl:
+                continue
+            filtered_proposals.append((cat, lbl, box))
+
+        # Deduplicate overlapping opening boxes via IoU
+        kept: list[tuple[str, str, tuple[float, float, float, float]]] = []
+        for cat, lbl, box in filtered_proposals:
+            dup = False
+            b_dict = {"x0": box[0], "y0": box[1], "x1": box[2], "y1": box[3]}
+            for _, _, kbox in kept:
+                k_dict = {"x0": kbox[0], "y0": kbox[1], "x1": kbox[2], "y1": kbox[3]}
+                if _box_iou(b_dict, k_dict) >= 0.40:
+                    dup = True
+                    break
+            if not dup:
+                kept.append((cat, lbl, box))
+
+        floor_lbl = region.floor_level if region is not None else ""
+        results: list[DetectedOpening] = []
+        for idx, (cat, lbl, (x0, y0, x1, y1)) in enumerate(kept, start=1):
+            results.append(
+                DetectedOpening(
+                    opening_id=_new_id("opn"),
+                    page_number=page_info.page_number,
+                    region_id=region.region_id if region is not None else None,
+                    floor_level=floor_lbl,
+                    category=cat,
+                    label=f"{lbl}-{idx}",
+                    polygon_px=[
+                        PointPx(x_px=round(x0, 2), y_px=round(y0, 2)),
+                        PointPx(x_px=round(x1, 2), y_px=round(y0, 2)),
+                        PointPx(x_px=round(x1, 2), y_px=round(y1, 2)),
+                        PointPx(x_px=round(x0, 2), y_px=round(y1, 2)),
+                    ],
+                    review_status=ReviewStatus.PENDING,
+                    engineer_approved=False,
+                )
+            )
+        return results
+    finally:
+        doc.close()
+
+
 def run_detection(
     pdf_path: Path,
     png_path: Path,
@@ -2687,7 +3474,7 @@ def run_detection(
     if method == "vlm":
         return ExperimentalVLMDetector().detect(png_path, page_info, calibration)
     if method == "vector":
-        return detect_vector_elements(
+        res = detect_vector_elements(
             pdf_path,
             page_info,
             calibration,
@@ -2701,6 +3488,12 @@ def run_detection(
             origin_px=origin_px,
             exclude_regions=exclude_regions,
         )
+        if opts.detect_openings:
+            res.openings = detect_openings_and_stairs(
+                pdf_path, page_info, calibration=calibration, region=region,
+                pixels_per_meter=pixels_per_meter, exclude_regions=exclude_regions,
+            )
+        return res
     if method == "raster":
         return detect_raster_elements(
             png_path,
@@ -2730,6 +3523,11 @@ def run_detection(
             exclude_regions=exclude_regions,
         )
         if result.grids or result.columns or result.beams:
+            if opts.detect_openings:
+                result.openings = detect_openings_and_stairs(
+                    pdf_path, page_info, calibration=calibration, region=region,
+                    pixels_per_meter=pixels_per_meter, exclude_regions=exclude_regions,
+                )
             return result
         fallback = detect_raster_elements(
             png_path,
@@ -2761,6 +3559,11 @@ def run_detection(
             exclude_regions=exclude_regions,
         )
         if vec.grids or vec.columns or vec.beams:
+            if opts.detect_openings:
+                vec.openings = detect_openings_and_stairs(
+                    pdf_path, page_info, calibration=calibration, region=region,
+                    pixels_per_meter=pixels_per_meter, exclude_regions=exclude_regions,
+                )
             return vec
         ras = detect_raster_elements(
             png_path,

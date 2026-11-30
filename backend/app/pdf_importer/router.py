@@ -30,10 +30,14 @@ from .schemas import (
     PageUpdateRequest,
     PdfTooLargeError,
     PreflightDiagnosticsResponse,
+    PropagateMasterGridAllRequest,
+    PropagateMasterGridAllResponse,
     QuickUnitScaleRequest,
     RegionCreateRequest,
     RegionUpdateRequest,
     ScaleCalibrationRequest,
+    SmartScanRequest,
+    SmartScanResponse,
     SnapAndCleanRequest,
     StampMasterGridRequest,
     TransferLevelsRequest,
@@ -220,6 +224,20 @@ def extract_pdf_page(
         raise _handle_error(exc)
 
 
+@router.post("/{doc_id}/pages/{page_number}/smart-scan", response_model=SmartScanResponse)
+def smart_scan_pdf_page(
+    project_id: str,
+    doc_id: str,
+    page_number: int,
+    payload: SmartScanRequest | None = Body(default=None),
+):
+    try:
+        req = payload if payload is not None else SmartScanRequest()
+        return service.smart_scan_page(project_id, doc_id, page_number, req)
+    except Exception as exc:
+        raise _handle_error(exc)
+
+
 @router.post("/{doc_id}/pages/{page_number}/extract-levels", response_model=LevelExtractionResponse)
 def extract_pdf_page_levels(
     project_id: str,
@@ -389,6 +407,21 @@ def apply_master_grid_to_region(
 ):
     try:
         return service.apply_master_grid(project_id, doc_id, target_region_id, payload)
+    except Exception as exc:
+        raise _handle_error(exc)
+
+
+@router.post(
+    "/{doc_id}/propagate-master-grid-all",
+    response_model=PropagateMasterGridAllResponse,
+)
+def propagate_master_grid_to_all_regions(
+    project_id: str,
+    doc_id: str,
+    payload: PropagateMasterGridAllRequest,
+):
+    try:
+        return service.propagate_master_grid_all(project_id, doc_id, payload)
     except Exception as exc:
         raise _handle_error(exc)
 

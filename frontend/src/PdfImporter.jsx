@@ -173,6 +173,33 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
   const [roofFramingStyle, setRoofFramingStyle] = useState("full_grid");
   const [defaultRoofHeightM, setDefaultRoofHeightM] = useState("3.00");
   const [selectedId, setSelectedId] = useState(null);
+  const [selectedIds, setSelectedIds] = useState([]);
+
+  function selectCandidate(id, ev = null) {
+    if (!id) {
+      setSelectedId(null);
+      setSelectedIds([]);
+      return;
+    }
+    const isMulti = Boolean(ev && (ev.ctrlKey || ev.metaKey || ev.shiftKey));
+    if (isMulti) {
+      setSelectedIds((prev) => {
+        const base = prev.length > 0 ? prev : selectedId ? [selectedId] : [];
+        const exists = base.includes(id);
+        const next = exists ? base.filter((x) => x !== id) : [...base, id];
+        setSelectedId(next.length > 0 ? next[next.length - 1] : null);
+        return next;
+      });
+    } else {
+      setSelectedIds([id]);
+      setSelectedId(id);
+    }
+  }
+
+  function clearSelection() {
+    setSelectedId(null);
+    setSelectedIds([]);
+  }
 
   // Plan Regions & Openings state
   const [activeRegionId, setActiveRegionId] = useState("");
@@ -529,13 +556,21 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
         setBeamStartPt(null);
         setChbStartPt(null);
         setHighlightedCandIds([]);
-        setNotice("Cancelled active draft.");
+        clearSelection();
+        setNotice("Cancelled active draft / cleared selection.");
       } else if (e.key === "Backspace" && mode === "trace_opening" && openingVertices.length > 0) {
         e.preventDefault();
         setOpeningVertices((prev) => prev.slice(0, -1));
       } else if (e.key === "Enter" && mode === "trace_opening" && openingVertices.length >= 3) {
         e.preventDefault();
         commitPolygonOpening(openingVertices);
+      } else if (
+        (e.key === "Delete" || e.key === "Backspace") &&
+        !busy &&
+        (selectedIds.length > 0 || selectedId)
+      ) {
+        e.preventDefault();
+        handleDeleteSelected();
       }
     }
     function onKeyUp(e) {
@@ -559,6 +594,8 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
     undoStack,
     redoStack,
     busy,
+    selectedId,
+    selectedIds,
   ]);
 
   function zoomBy(factor) {
@@ -1534,6 +1571,53 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
     }
   }
 
+  async function handleDeleteSelected() {
+    if (!doc || busy) return;
+    const ids = selectedIds.length > 0 ? [...selectedIds] : selectedId ? [selectedId] : [];
+    if (ids.length === 0) return;
+
+    const openingSet = new Set((doc.openings || []).map((o) => o.opening_id));
+    const wallSet = new Set((doc.chb_walls || []).map((w) => w.wall_id));
+    const levelSet = new Set((doc.levels || []).map((l) => l.level_id));
+    const elementSet = new Set([
+      ...(doc.grid_candidates || []).map((g) => g.id),
+      ...(doc.column_candidates || []).map((c) => c.id),
+      ...(doc.beam_candidates || []).map((b) => b.id),
+    ]);
+
+    setBusy(true);
+    setError("");
+    let latest = doc;
+    let deletedCount = 0;
+    try {
+      for (const id of ids) {
+        let url = null;
+        if (elementSet.has(id)) {
+          url = `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/elements/${encodeURIComponent(id)}`;
+        } else if (openingSet.has(id)) {
+          url = `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/openings/${encodeURIComponent(id)}`;
+        } else if (wallSet.has(id)) {
+          url = `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/chb-walls/${encodeURIComponent(id)}`;
+        } else if (levelSet.has(id)) {
+          url = `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/levels/${encodeURIComponent(id)}`;
+        }
+        if (!url) continue;
+        latest = await apiJson(url, { method: "DELETE" });
+        deletedCount += 1;
+      }
+      if (deletedCount > 0) {
+        setDoc(latest);
+        setNotice(`Deleted ${deletedCount} selected element(s).`);
+      }
+      clearSelection();
+    } catch (err) {
+      if (latest !== doc) setDoc(latest);
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleApplyCalibration(confirmImmediately = false) {
     if (!doc || !activePage || !calP1 || !calP2) {
       setError("Click two points on the plan image first.");
@@ -1696,6 +1780,61 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
       );
       setDoc(res.document);
       setNotice(res.notice || `Extracted ${res.levels_detected} floor level(s).`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSmartScanPage() {
+    if (!doc || !activePage) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await apiJson(
+        `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/pages/${activePage.page_number}/smart-scan`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            region_id: activeRegionId || null,
+            auto_calibrate: true,
+            detect_openings: true,
+            auto_snap_and_clean: true,
+            infer_levels_if_empty: true,
+          }),
+        }
+      );
+      setDoc(res.document);
+      setNotice(res.notice || "Smart Auto-Scan completed.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePropagateMasterGridAll() {
+    if (!doc || !activeRegionId) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await apiJson(
+        `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/propagate-master-grid-all`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source_region_id: activeRegionId,
+            probe_columns: true,
+          }),
+        }
+      );
+      setDoc(res.document);
+      setNotice(res.notice || "Propagated Master Grid to all floor regions.");
     } catch (err) {
       setError(err.message);
     } finally {
@@ -2287,6 +2426,15 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       }}
                     >
                       Stamp Master Grid
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy || !activeRegionId || (doc.regions || []).filter((r) => r.region_type === "plan").length < 2}
+                      title="1-click copy approved grids from this floor region to all other floor regions and probe columns"
+                      onClick={handlePropagateMasterGridAll}
+                    >
+                      Propagate to All Floors
                     </button>
                     <button
                       className={`secondary ${mode === "place_column" ? "active" : ""}`}
@@ -3049,6 +3197,15 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                         >
                           Scan Columns Only
                         </button>
+                        <button
+                          type="button"
+                          className="pdf-launch-btn"
+                          disabled={busy}
+                          onClick={handleSmartScanPage}
+                          title="1-click Smart Auto-Scan: auto-detect scale (1:100M), infer floor levels, extract grids, columns, diagonal beams, stairs/openings, and snap & clean"
+                        >
+                          Smart Auto-Scan Page
+                        </button>
                       </div>
                       <div
                         className="pdf-inline-form"
@@ -3484,25 +3641,35 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
 
                     {/* Saved Tagged CHB Wall Lines */}
                     {pageChbWalls.map((w) => {
-                      const col =
-                        w.thickness_mm === 200
-                          ? "#fb7185"
-                          : w.thickness_mm === 150
-                          ? "#f59e0b"
-                          : "#38bdf8";
+                      const isSel = selectedId === w.wall_id || selectedIds.includes(w.wall_id);
+                      const col = isSel
+                        ? "#f43f5e"
+                        : w.thickness_mm === 200
+                        ? "#fb7185"
+                        : w.thickness_mm === 150
+                        ? "#f59e0b"
+                        : "#38bdf8";
                       const strokeW = Math.max(activePage.width_px * 0.0032, 2.6) * invZ;
                       const fontSize = Math.max(activePage.width_px * 0.0095, 10) * invZ;
                       const mx = 0.5 * (w.start_px.x_px + w.end_px.x_px);
                       const my = 0.5 * (w.start_px.y_px + w.end_px.y_px);
                       return (
-                        <g key={w.wall_id} pointerEvents="none">
+                        <g
+                          key={w.wall_id}
+                          style={mode === "inspect" ? { cursor: "pointer" } : undefined}
+                          onClick={(ev) => {
+                            if (mode !== "inspect") return;
+                            ev.stopPropagation();
+                            selectCandidate(w.wall_id, ev);
+                          }}
+                        >
                           <line
                             x1={w.start_px.x_px}
                             y1={w.start_px.y_px}
                             x2={w.end_px.x_px}
                             y2={w.end_px.y_px}
                             stroke={col}
-                            strokeWidth={strokeW}
+                            strokeWidth={isSel ? strokeW * 1.9 : strokeW}
                             strokeLinecap="round"
                           />
                           <text
@@ -3537,7 +3704,8 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
 
                     {/* Saved Polygon Floor Openings */}
                     {pageOpenings.map((op) => {
-                      const col = openingColor(op.category);
+                      const isSel = selectedId === op.opening_id || selectedIds.includes(op.opening_id);
+                      const col = isSel ? "#f43f5e" : openingColor(op.category);
                       const strokeW = Math.max(activePage.width_px * 0.0022, 1.8) * invZ;
                       const fontSize = Math.max(activePage.width_px * 0.011, 11) * invZ;
                       const ptsStr = op.polygon_px.map((p) => `${p.x_px},${p.y_px}`).join(" ");
@@ -3548,13 +3716,21 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                         op.polygon_px.reduce((s, p) => s + p.y_px, 0) /
                         Math.max(op.polygon_px.length, 1);
                       return (
-                        <g key={op.opening_id}>
+                        <g
+                          key={op.opening_id}
+                          style={mode === "inspect" ? { cursor: "pointer" } : undefined}
+                          onClick={(ev) => {
+                            if (mode !== "inspect") return;
+                            ev.stopPropagation();
+                            selectCandidate(op.opening_id, ev);
+                          }}
+                        >
                           <polygon
                             points={ptsStr}
                             fill={col}
-                            fillOpacity={0.24}
+                            fillOpacity={isSel ? 0.36 : 0.24}
                             stroke={col}
-                            strokeWidth={strokeW}
+                            strokeWidth={isSel ? strokeW * 1.9 : strokeW}
                           />
                           <text
                             x={cx}
@@ -3657,13 +3833,20 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
 
                     {/* Elevation / Section Horizontal Structural Floor Levels */}
                     {pageLevels.map((lvl) => {
-                      const color = statusColor(lvl.review_status);
+                      const isSel = selectedId === lvl.level_id || selectedIds.includes(lvl.level_id);
+                      const color = isSel ? "#f43f5e" : statusColor(lvl.review_status);
                       const strokeW = Math.max(activePage.width_px * 0.0022, 1.8) * invZ;
                       const fontSize = Math.max(activePage.width_px * 0.012, 12) * invZ;
                       return (
                         <g
                           key={lvl.level_id}
                           opacity={lvl.review_status === "rejected" ? 0.3 : 0.95}
+                          style={mode === "inspect" ? { cursor: "pointer" } : undefined}
+                          onClick={(ev) => {
+                            if (mode !== "inspect") return;
+                            ev.stopPropagation();
+                            selectCandidate(lvl.level_id, ev);
+                          }}
                         >
                           <line
                             x1={0}
@@ -3671,7 +3854,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                             x2={activePage.width_px}
                             y2={lvl.y_px}
                             stroke={color}
-                            strokeWidth={strokeW}
+                            strokeWidth={isSel ? strokeW * 1.9 : strokeW}
                             strokeDasharray={`${strokeW * 6} ${strokeW * 3}`}
                           />
                           <text
@@ -3710,8 +3893,8 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                     {/* Grid Candidates */}
                     {pageGrids.map((g) => {
                       const isHi = highlightedCandIds.includes(g.id);
-                      const color = isHi ? "#f59e0b" : statusColor(g.status);
-                      const isSel = selectedId === g.id;
+                      const isSel = selectedId === g.id || selectedIds.includes(g.id);
+                      const color = isSel ? "#f43f5e" : isHi ? "#f59e0b" : statusColor(g.status);
                       const strokeW = Math.max(activePage.width_px * 0.002, 1.5) * invZ;
                       const bubbleR = Math.max(activePage.width_px * 0.013, 11) * invZ;
                       const topY = Math.min(g.y1_px, g.y2_px);
@@ -3728,10 +3911,11 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                         <g
                           key={g.id}
                           opacity={g.status === "rejected" ? 0.3 : 0.92}
+                          style={mode === "inspect" ? { cursor: "pointer" } : undefined}
                           onClick={(ev) => {
                             if (mode !== "inspect") return;
                             ev.stopPropagation();
-                            setSelectedId(g.id);
+                            selectCandidate(g.id, ev);
                           }}
                         >
                           <line
@@ -3768,8 +3952,10 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                     {/* Diagonal / Skewed Beam Candidates */}
                     {pageBeams.map((b) => {
                       const isHi = highlightedCandIds.includes(b.id);
-                      const isSel = selectedId === b.id;
-                      const color = isHi
+                      const isSel = selectedId === b.id || selectedIds.includes(b.id);
+                      const color = isSel
+                        ? "#f43f5e"
+                        : isHi
                         ? "#f59e0b"
                         : b.status === "approved"
                         ? "#a855f7"
@@ -3782,10 +3968,11 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                         <g
                           key={b.id}
                           opacity={b.status === "rejected" ? 0.25 : 0.95}
+                          style={mode === "inspect" ? { cursor: "pointer" } : undefined}
                           onClick={(ev) => {
                             if (mode !== "inspect") return;
                             ev.stopPropagation();
-                            setSelectedId(b.id);
+                            selectCandidate(b.id, ev);
                           }}
                         >
                           <line
@@ -3842,8 +4029,8 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                     {/* Column Candidates: outlined rect matching detected width_px × height_px + center crosshair + grid label */}
                     {pageCols.map((c) => {
                       const isHi = highlightedCandIds.includes(c.id);
-                      const color = isHi ? "#f59e0b" : statusColor(c.status);
-                      const isSel = selectedId === c.id;
+                      const isSel = selectedId === c.id || selectedIds.includes(c.id);
+                      const color = isSel ? "#f43f5e" : isHi ? "#f59e0b" : statusColor(c.status);
                       const rw = Math.max(c.width_px || 12, 4);
                       const rh = Math.max(c.height_px || 12, 4);
                       const strokeW = Math.max(activePage.width_px * 0.002, 1.6) * invZ;
@@ -3853,10 +4040,11 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                         <g
                           key={c.id}
                           opacity={c.status === "rejected" ? 0.28 : 0.96}
+                          style={mode === "inspect" ? { cursor: "pointer" } : undefined}
                           onClick={(ev) => {
                             if (mode !== "inspect") return;
                             ev.stopPropagation();
-                            setSelectedId(c.id);
+                            selectCandidate(c.id, ev);
                           }}
                         >
                           {isHi && (
@@ -4209,6 +4397,18 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       </h3>
                     </div>
                     <div className="pdf-bulk-actions">
+                      {selectedIds.length > 0 && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={busy}
+                          style={{ borderColor: "#f43f5e", color: "#fda4af" }}
+                          title="Delete selected item(s) — or press Delete on keyboard (Ctrl/Shift+Click for multi-select)"
+                          onClick={handleDeleteSelected}
+                        >
+                          Delete Selected ({selectedIds.length})
+                        </button>
+                      )}
                       <button
                         className="secondary"
                         disabled={busy || counts.total === 0}
@@ -4254,8 +4454,8 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       pageGrids.map((g) => (
                         <div
                           key={g.id}
-                          className={`pdf-cand-row status-${g.status} ${selectedId === g.id ? "selected" : ""}`}
-                          onClick={() => setSelectedId(g.id)}
+                          className={`pdf-cand-row status-${g.status} ${selectedId === g.id || selectedIds.includes(g.id) ? "selected" : ""}`}
+                          onClick={(ev) => selectCandidate(g.id, ev)}
                         >
                           <div className="pdf-cand-info">
                             <strong>
@@ -4340,8 +4540,8 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       pageCols.map((c) => (
                         <div
                           key={c.id}
-                          className={`pdf-cand-row status-${c.status} ${selectedId === c.id ? "selected" : ""}`}
-                          onClick={() => setSelectedId(c.id)}
+                          className={`pdf-cand-row status-${c.status} ${selectedId === c.id || selectedIds.includes(c.id) ? "selected" : ""}`}
+                          onClick={(ev) => selectCandidate(c.id, ev)}
                         >
                           <div className="pdf-cand-info">
                             <strong>
@@ -4415,9 +4615,9 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       pageBeams.map((b) => (
                         <div
                           key={b.id}
-                          className={`pdf-cand-row status-${b.status} ${selectedId === b.id ? "selected" : ""}`}
+                          className={`pdf-cand-row status-${b.status} ${selectedId === b.id || selectedIds.includes(b.id) ? "selected" : ""}`}
                           style={{ borderLeftColor: "#a855f7" }}
-                          onClick={() => setSelectedId(b.id)}
+                          onClick={(ev) => selectCandidate(b.id, ev)}
                         >
                           <div className="pdf-cand-info">
                             <strong>
@@ -4493,8 +4693,9 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       pageOpenings.map((op) => (
                         <div
                           key={op.opening_id}
-                          className="pdf-cand-row"
+                          className={`pdf-cand-row ${selectedId === op.opening_id || selectedIds.includes(op.opening_id) ? "selected" : ""}`}
                           style={{ borderLeftColor: openingColor(op.category) }}
+                          onClick={(ev) => selectCandidate(op.opening_id, ev)}
                         >
                           <div className="pdf-cand-info">
                             <strong>{op.label}</strong>
@@ -4509,7 +4710,10 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                               className="mini-btn on-reject"
                               disabled={busy}
                               title="Delete opening"
-                              onClick={() => handleDeleteOpening(op.opening_id)}
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                handleDeleteOpening(op.opening_id);
+                              }}
                             >
                               ×
                             </button>
@@ -4527,11 +4731,12 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       pageChbWalls.map((w) => (
                         <div
                           key={w.wall_id}
-                          className="pdf-cand-row"
+                          className={`pdf-cand-row ${selectedId === w.wall_id || selectedIds.includes(w.wall_id) ? "selected" : ""}`}
                           style={{
                             borderLeftColor:
                               w.thickness_mm === 200 ? "#fb7185" : w.thickness_mm === 150 ? "#f59e0b" : "#38bdf8",
                           }}
+                          onClick={(ev) => selectCandidate(w.wall_id, ev)}
                         >
                           <div className="pdf-cand-info">
                             <strong>{w.label || `${w.thickness_mm}mm CHB`}</strong>
@@ -4546,7 +4751,8 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                               className="mini-btn on-reject"
                               disabled={busy}
                               title="Delete CHB wall"
-                              onClick={async () => {
+                              onClick={async (ev) => {
+                                ev.stopPropagation();
                                 setBusy(true);
                                 setError("");
                                 try {

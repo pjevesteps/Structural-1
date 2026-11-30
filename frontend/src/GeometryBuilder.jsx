@@ -79,6 +79,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
   const [rwHeightM, setRwHeightM] = useState("2.8");
   const [rwBackfillSide, setRwBackfillSide] = useState("exterior");
   const [selectedEntity, setSelectedEntity] = useState(null);
+  const [selectedMemberIds, setSelectedMemberIds] = useState([]);
   const [selectedIssueIdx, setSelectedIssueIdx] = useState(null);
 
   // 3D Orbit camera state
@@ -546,10 +547,47 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
     }
   }
 
-  // Safe Delete/Backspace shortcut for selected beam (never fires inside input/textarea/select/contentEditable)
+  async function handleDeleteMembersBatch(memberIds) {
+    const ids = Array.from(new Set(memberIds || [])).filter((id) => id != null);
+    if (ids.length === 0 || busy) return;
+    if (ids.length === 1) {
+      await handleDeleteMember(ids[0]);
+      setSelectedMemberIds([]);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    let latest = null;
+    const deleted = [];
+    try {
+      for (const mid of ids) {
+        latest = await apiJson(`/api/projects/${pid}/geometry/members/${mid}`, {
+          method: "DELETE",
+        });
+        deleted.push(mid);
+      }
+      if (latest) {
+        await applyModelUpdate(
+          latest,
+          `Deleted ${deleted.length} member(s) (${deleted.map((m) => `M${m}`).join(", ")}).`
+        );
+      }
+      setSelectedEntity(null);
+      setSelectedMemberIds([]);
+      setStdPreview(null);
+    } catch (e) {
+      if (latest) {
+        await applyModelUpdate(latest, `Deleted ${deleted.length} member(s) before error.`);
+      }
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Safe Delete/Backspace shortcut for any selected member/retaining wall/duplicate (never fires inside input/textarea/select/contentEditable)
   useEffect(() => {
     function onKeyDown(e) {
-      if (e.key !== "Delete" && e.key !== "Backspace") return;
       const active = document.activeElement;
       const tag = active?.tagName?.toLowerCase();
       if (
@@ -560,18 +598,36 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
       ) {
         return;
       }
-      if (
-        !busy &&
-        selectedEntity?.type === "member" &&
-        selectedEntity.data?.member_type !== "column"
-      ) {
+      if (e.key === "Escape") {
+        setSelectedEntity(null);
+        setSelectedMemberIds([]);
+        setBeamStartNodeId(null);
+        setRwStartNodeId(null);
+        return;
+      }
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      if (busy) return;
+      if (selectedMemberIds.length > 0) {
+        e.preventDefault();
+        handleDeleteMembersBatch(selectedMemberIds);
+      } else if (selectedEntity?.type === "member") {
         e.preventDefault();
         handleDeleteMember(selectedEntity.data.member_id);
+      } else if (selectedEntity?.type === "retaining_wall") {
+        e.preventDefault();
+        handleDeleteRetainingWall(selectedEntity.data.wall_id);
+        setSelectedEntity(null);
+      } else if (selectedIssue?.duplicate_member_id != null) {
+        e.preventDefault();
+        handleDeleteDuplicateMember(
+          selectedIssue.primary_member_id,
+          selectedIssue.duplicate_member_id
+        );
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [busy, selectedEntity, pid]);
+  }, [busy, selectedEntity, selectedMemberIds, selectedIssue, pid]);
 
   async function handleToggleSupport(node) {
     const nextSupport =
@@ -1193,6 +1249,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
       }
       return;
     }
+    setSelectedMemberIds([]);
     setSelectedEntity({ type: "node", data: node });
   }
 
@@ -1218,6 +1275,23 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
     if (editorMode === "delete_member") {
       handleDeleteMember(member.member_id);
       return;
+    }
+    const isMulti = Boolean(e && (e.ctrlKey || e.metaKey || e.shiftKey));
+    if (isMulti) {
+      setSelectedMemberIds((prev) => {
+        const base =
+          prev.length > 0
+            ? prev
+            : selectedEntity?.type === "member"
+              ? [selectedEntity.data.member_id]
+              : [];
+        const exists = base.includes(member.member_id);
+        return exists
+          ? base.filter((id) => id !== member.member_id)
+          : [...base, member.member_id];
+      });
+    } else {
+      setSelectedMemberIds([member.member_id]);
     }
     setSelectedEntity({ type: "member", data: member });
   }
@@ -1766,29 +1840,36 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                     const p1 = toSvg2D(rw.start_xyz_m[0], rw.start_xyz_m[2]);
                     const p2 = toSvg2D(rw.end_xyz_m[0], rw.end_xyz_m[2]);
                     const isDeleteMode = editorMode === "delete_member";
+                    const isRwSel =
+                      selectedEntity?.type === "retaining_wall" &&
+                      selectedEntity.data?.wall_id === rw.wall_id;
                     return (
                       <g
                         key={`rw-2d-${rw.wall_id}`}
-                        style={isDeleteMode ? { cursor: "pointer" } : undefined}
+                        style={{ cursor: "pointer" }}
                         onClick={(e) => {
-                          if (!isDeleteMode) return;
                           e.stopPropagation();
-                          handleDeleteRetainingWall(rw.wall_id);
+                          if (isDeleteMode) {
+                            handleDeleteRetainingWall(rw.wall_id);
+                            return;
+                          }
+                          setSelectedMemberIds([]);
+                          setSelectedEntity({ type: "retaining_wall", data: rw });
                         }}
                       >
                         <title>
                           {isDeleteMode
                             ? `Click to delete retaining wall ${rw.wall_id}`
-                            : `Retaining wall ${rw.wall_id} (H=${Number(rw.retained_height_m || 0).toFixed(1)}m)`}
+                            : `Retaining wall ${rw.wall_id} (H=${Number(rw.retained_height_m || 0).toFixed(1)}m) — click to select, press Delete to remove`}
                         </title>
                         <line
                           x1={p1.x}
                           y1={p1.y}
                           x2={p2.x}
                           y2={p2.y}
-                          stroke={isDeleteMode ? "#f87171" : "#94a3b8"}
-                          strokeWidth={isDeleteMode ? "9" : "7"}
-                          strokeOpacity={isDeleteMode ? 0.72 : 0.55}
+                          stroke={isDeleteMode || isRwSel ? "#f87171" : "#94a3b8"}
+                          strokeWidth={isDeleteMode || isRwSel ? "9" : "7"}
+                          strokeOpacity={isDeleteMode || isRwSel ? 0.72 : 0.55}
                           strokeLinecap="round"
                         />
                         <line
@@ -1852,7 +1933,9 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                         : m.manual_override
                           ? "#c084fc"
                           : MEMBER_COLORS[m.member_type] || "#45c9a8";
-                  const isSel = selectedEntity?.type === "member" && selectedEntity.data.member_id === m.member_id;
+                  const isSel =
+                    selectedMemberIds.includes(m.member_id) ||
+                    (selectedEntity?.type === "member" && selectedEntity.data.member_id === m.member_id);
                   const isDupMem = issueHighlight.duplicateMembers.has(m.member_id);
                   const isPrimMem = issueHighlight.primaryMembers.has(m.member_id);
                   const isWarnMem = issueHighlight.warnMembers.has(m.member_id);
@@ -2054,29 +2137,52 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
             </div>
           </div>
 
-          {selectedEntity && (
+          {(selectedEntity || selectedMemberIds.length > 0) && (
             <div className="geom-selected-box">
               <strong>
-                {selectedEntity.type === "node"
-                  ? `Node N${selectedEntity.data.node_id} (${selectedEntity.data.floor_level})`
-                  : `Member M${selectedEntity.data.member_id} (${selectedEntity.data.member_type})`}
+                {selectedMemberIds.length > 1
+                  ? `${selectedMemberIds.length} Members Selected (${selectedMemberIds.map((id) => `M${id}`).join(", ")})`
+                  : selectedEntity?.type === "node"
+                    ? `Node N${selectedEntity.data.node_id} (${selectedEntity.data.floor_level})`
+                    : selectedEntity?.type === "retaining_wall"
+                      ? `Retaining Wall ${selectedEntity.data.wall_id}`
+                      : `Member M${selectedEntity?.data?.member_id} (${selectedEntity?.data?.member_type})`}
               </strong>
               <small>
-                {selectedEntity.type === "node"
-                  ? `X=${selectedEntity.data.x_m}m · Y=${selectedEntity.data.y_m}m · Z=${selectedEntity.data.z_m}m · Support: ${selectedEntity.data.support_type}`
-                  : `N${selectedEntity.data.start_node} → N${selectedEntity.data.end_node} · L=${selectedEntity.data.length_m}m`}
+                {selectedMemberIds.length > 1
+                  ? "Ctrl/Shift+Click more beams to toggle selection."
+                  : selectedEntity?.type === "node"
+                    ? `X=${selectedEntity.data.x_m}m · Y=${selectedEntity.data.y_m}m · Z=${selectedEntity.data.z_m}m · Support: ${selectedEntity.data.support_type}`
+                    : selectedEntity?.type === "retaining_wall"
+                      ? `H=${Number(selectedEntity.data.retained_height_m || 0).toFixed(2)}m · Floor: ${selectedEntity.data.floor_level || activeFloor}`
+                      : `N${selectedEntity?.data?.start_node} → N${selectedEntity?.data?.end_node} · L=${selectedEntity?.data?.length_m}m`}
               </small>
-              {selectedEntity.type === "member" && selectedEntity.data.member_type !== "column" && (
-                <div style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 8 }}>
+              {(selectedMemberIds.length > 0 ||
+                selectedEntity?.type === "member" ||
+                selectedEntity?.type === "retaining_wall") && (
+                <div style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <button
                     type="button"
                     className="mini-btn on-reject"
                     disabled={busy}
-                    onClick={() => handleDeleteMember(selectedEntity.data.member_id)}
+                    onClick={() => {
+                      if (selectedMemberIds.length > 0) {
+                        handleDeleteMembersBatch(selectedMemberIds);
+                      } else if (selectedEntity?.type === "member") {
+                        handleDeleteMember(selectedEntity.data.member_id);
+                      } else if (selectedEntity?.type === "retaining_wall") {
+                        handleDeleteRetainingWall(selectedEntity.data.wall_id);
+                        setSelectedEntity(null);
+                      }
+                    }}
                   >
-                    Delete Selected Beam
+                    {selectedMemberIds.length > 1
+                      ? `Delete Selected (${selectedMemberIds.length})`
+                      : selectedEntity?.type === "retaining_wall"
+                        ? "Delete Retaining Wall"
+                        : "Delete Selected Member"}
                   </button>
-                  <small className="pdf-hint">or press Delete</small>
+                  <small className="pdf-hint">or press Delete · Ctrl/Shift+Click to multi-select</small>
                 </div>
               )}
             </div>
