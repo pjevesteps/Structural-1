@@ -1009,6 +1009,8 @@ def _collect_design_issues(
     columns: list[ColumnDesignResult],
     footings: list[FootingDesignResult],
     smrf_joints: list[SmrfJointCheckResult] | None = None,
+    project: ProjectState | None = None,
+    results: AnalysisResults | None = None,
 ) -> list[DesignCheckIssue]:
     issues: list[DesignCheckIssue] = []
 
@@ -1028,6 +1030,41 @@ def _collect_design_issues(
         )
 
     soft_stories = [d for d in drifts if d.soft_story_flag]
+    # NSCP 2015 Table 208-10 Torsional Irregularity Check (Delta_max > 1.2 * Delta_avg)
+    if project is not None and results is not None:
+        disp_x_map = results.seismic_displacements_mm.get("EX+", {})
+        disp_z_map = results.seismic_displacements_mm.get("EZ+", {})
+        tor_floors: list[str] = []
+        max_ax_val = 1.0
+        for d in drifts:
+            lvl_nodes = [
+                n for n in project.structural_model.nodes
+                if not n.floor_level.startswith("FTG_") and abs(n.y_m - d.elevation_m) <= 0.15
+            ]
+            if len(lvl_nodes) < 4:
+                continue
+            dx_vals = [abs(disp_x_map[n.node_id][0]) for n in lvl_nodes if n.node_id in disp_x_map]
+            dz_vals = [abs(disp_z_map[n.node_id][2]) for n in lvl_nodes if n.node_id in disp_z_map]
+            rx = (max(dx_vals) / max(sum(dx_vals) / len(dx_vals), 1e-6)) if dx_vals else 1.0
+            rz = (max(dz_vals) / max(sum(dz_vals) / len(dz_vals), 1e-6)) if dz_vals else 1.0
+            rmax = max(rx, rz)
+            if rmax > 1.20:
+                ax = min(3.0, max(1.0, (rmax / 1.20) ** 2))
+                max_ax_val = max(max_ax_val, ax)
+                tor_floors.append(f"{d.floor_level} (ratio={rmax:.2f}, Ax={ax:.2f})")
+        if tor_floors:
+            issues.append(
+                DesignCheckIssue(
+                    severity="warning",
+                    code="TORSIONAL_IRREGULARITY",
+                    message=(
+                        f"Torsional irregularity detected (Delta_max > 1.2*Delta_avg, NSCP Table 208-10) at "
+                        f"{', '.join(tor_floors)}. Amplify accidental torsion by Ax = {max_ax_val:.2f} (NSCP Sec. 208.5.6)."
+                    ),
+                    entity_ids=[f.split(" ")[0] for f in tor_floors],
+                )
+            )
+
     if soft_stories:
         sorted_dr = sorted(drifts, key=lambda x: x.elevation_m)
         dr_idx = {d.floor_level: idx for idx, d in enumerate(sorted_dr)}
@@ -1186,7 +1223,14 @@ def _build_state_from_results(
     tr_designs = [design_roof_truss(project, tr) for tr in tr_inputs]
     strap_designs = list(prev_ad.strap_footing_designs)
     issues = _collect_design_issues(
-        drifts, results.support_reactions, beams, columns, footings, smrf_joints
+        drifts,
+        results.support_reactions,
+        beams,
+        columns,
+        footings,
+        smrf_joints,
+        project=project,
+        results=results,
     )
     if project.foundation_system == "isolated_combined" and coverage_ratio > 0.50:
         issues.append(

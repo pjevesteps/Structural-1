@@ -1,12 +1,16 @@
 from datetime import datetime, timezone
 import gc
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
 import stat
+import tempfile
 from .auth import current_user, is_valid_username
 from .models import ProjectState
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[2] / "data"
 _DEFAULT_PROJECTS_DIR = _DEFAULT_DATA_ROOT / "projects"
@@ -99,9 +103,95 @@ def project_path(project_id: str) -> Path:
     return target
 
 
+def _backups_dir(project_id: str) -> Path:
+    safe = validate_project_id(project_id)
+    bdir = get_active_data_dir() / "backups" / safe
+    bdir.mkdir(parents=True, exist_ok=True)
+    return bdir
+
+
+def _append_audit_event(action: str, project_id: str, details: dict | None = None) -> None:
+    """Append a structured JSONL audit event to <active_data_dir>/audit_log.jsonl."""
+    try:
+        log_path = get_active_data_dir() / "audit_log.jsonl"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        entry = {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "user": current_user.get() or "local",
+            "action": action,
+            "project_id": project_id,
+            "details": details or {},
+        }
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
+    except Exception as exc:
+        logger.debug("Audit log write skipped for %s: %s", project_id, exc)
+
+
+def _rotate_backup(target: Path, project_id: str, keep: int = 3) -> None:
+    """Copy existing valid project JSON to rolling timestamped backup before overwriting."""
+    if not target.is_file():
+        return
+    try:
+        bdir = _backups_dir(project_id)
+        ts_tag = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%f")
+        shutil.copy2(str(target), str(bdir / f"{ts_tag}.json"))
+        snaps = sorted(bdir.glob("*.json"), key=lambda p: p.name, reverse=True)
+        for old in snaps[keep:]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    except Exception as exc:
+        logger.debug("Backup rotation skipped for %s: %s", project_id, exc)
+
+
 def save_project(project: ProjectState):
-    project_path(project.project_info.project_id).write_text(
-        project.model_dump_json(indent=2), encoding="utf-8"
+    """
+    Atomically persist ProjectState JSON (temp file + fsync + os.replace) with rolling
+    backup rotation and structured JSONL audit logging.
+    """
+    pid = project.project_info.project_id
+    target = project_path(pid)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload_str = project.model_dump_json(indent=2)
+
+    _rotate_backup(target, pid, keep=3)
+
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=str(target.parent),
+            prefix=f".{pid}_",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(payload_str)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        os.replace(str(tmp_path), str(target))
+        tmp_path = None
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+    _append_audit_event(
+        "save_project",
+        pid,
+        {
+            "nodes": len(project.structural_model.nodes),
+            "members": len(project.structural_model.members),
+            "design_approved": bool(project.analysis_design.engineer_approved),
+        },
     )
 
 
@@ -109,7 +199,22 @@ def load_project(project_id: str):
     path = project_path(project_id)
     if not path.exists():
         raise FileNotFoundError(project_id)
-    return ProjectState.model_validate(json.loads(path.read_text(encoding="utf-8")))
+    try:
+        return ProjectState.model_validate(json.loads(path.read_text(encoding="utf-8")))
+    except Exception as primary_exc:
+        # Attempt automatic recovery from most recent valid rolling backup
+        try:
+            bdir = _backups_dir(project_id)
+            for snap in sorted(bdir.glob("*.json"), key=lambda p: p.name, reverse=True):
+                try:
+                    recovered = ProjectState.model_validate(json.loads(snap.read_text(encoding="utf-8")))
+                    logger.warning("Recovered project %s from backup %s after primary load error: %s", project_id, snap.name, primary_exc)
+                    return recovered
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        raise primary_exc
 
 
 def _derive_stage(phases_done: dict[str, bool]) -> tuple[str, str]:

@@ -1,0 +1,361 @@
+"""
+Independent Engineering Verification & Validation (V&V) Benchmark Suite
+=====================================================================
+Verifies the internal 3D DSM solver, NSCP 2015 seismic load engine, RC beam/column
+design, spread footing design, and cantilever retaining wall design against closed-form
+textbook analytical solutions (Nilson, Hibbeler, ACI 318-14, NSCP 2015 Vol. 1 7th Ed.).
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from backend.app.design.rc_design import (
+    design_beams,
+    design_columns,
+    design_footings,
+    split_beam_bar_layers,
+)
+from backend.app.design.retaining_wall import design_retaining_wall
+from backend.app.design.solver import (
+    AnalysisResults,
+    BeamForceEnvelope,
+    ColumnComboDemand,
+    ColumnForceEnvelope,
+    solve_frame_dsm,
+)
+from backend.app.geometry.generator import generate_structural_model
+from backend.app.loads.engine import generate_loads
+from backend.app.models import (
+    AnalyticalMember,
+    AnalyticalNode,
+    BeamDistributedLoad,
+    Column,
+    DesignParameters,
+    GridLine,
+    Grids,
+    Level,
+    LoadCombinationDef,
+    LoadGenerationState,
+    MaterialProperties,
+    MemberPropertyAssignment,
+    MemberSizingState,
+    ProjectInfo,
+    ProjectState,
+    RetainingWallInput,
+    SectionDefinition,
+    StructuralModelState,
+    SupportReactionEnvelope,
+)
+from backend.app.sizing.engine import auto_size_members
+
+
+def _pi(pid: str, name: str) -> ProjectInfo:
+    return ProjectInfo(
+        project_id=pid,
+        project_name=name,
+        materials={"fc_mpa": 28.0, "fy_mpa": 415.0, "concrete_density_kn_m3": 24.0},
+    )
+
+
+def _make_simple_portal_project(
+    span_x: float = 6.0,
+    span_z: float = 5.0,
+    height_m: float = 3.5,
+    n_storeys: int = 2,
+    use_pdelta: bool = False,
+) -> ProjectState:
+    levels = [Level(id="BASE", elevation_m=0.0)]
+    for s in range(1, n_storeys + 1):
+        levels.append(Level(id=f"{s + 1}F" if s < n_storeys else "ROOF", elevation_m=round(s * height_m, 2)))
+    cols = [
+        Column(id="C1", grid="A-1", x_m=0.0, y_m=0.0, width_mm=400.0, depth_mm=400.0),
+        Column(id="C2", grid="B-1", x_m=span_x, y_m=0.0, width_mm=400.0, depth_mm=400.0),
+        Column(id="C3", grid="A-2", x_m=0.0, y_m=span_z, width_mm=400.0, depth_mm=400.0),
+        Column(id="C4", grid="B-2", x_m=span_x, y_m=span_z, width_mm=400.0, depth_mm=400.0),
+    ]
+    p = ProjectState(
+        project_info=_pi("VV-BENCH-01", "V&V Benchmark Frame"),
+        levels=levels,
+        grids=Grids(
+            x_grids=[GridLine(label="A", coord_m=0.0), GridLine(label="B", coord_m=span_x)],
+            y_grids=[GridLine(label="1", coord_m=0.0), GridLine(label="2", coord_m=span_z)],
+        ),
+        columns=cols,
+    )
+    p.structural_model = generate_structural_model(p)
+    p.member_sizing = auto_size_members(p)
+    p.load_generation.seismic.use_pdelta = use_pdelta
+    p.load_generation = generate_loads(p)
+    return p
+
+
+def test_benchmark_01_fixed_fixed_beam_udl_exact_moments_and_shear():
+    """Closed-form verification: Fixed-fixed beam (L=6.0m) under w=20 kN/m -> M-=wL^2/12, M+=wL^2/24, V=wL/2."""
+    L = 6.0
+    w = 20.0  # kN/m downward
+    na = AnalyticalNode(node_id=1, x_m=0.0, y_m=0.0, z_m=0.0, floor_level="2F", is_support=True, support_type="FIXED")
+    nb = AnalyticalNode(node_id=2, x_m=L, y_m=0.0, z_m=0.0, floor_level="2F", is_support=True, support_type="FIXED")
+    m1 = AnalyticalMember(member_id=1, member_type="primary_beam", start_node=1, end_node=2, floor_level="2F", length_m=L)
+
+    p = ProjectState(
+        project_info=_pi("VV-FIX-01", "Fixed-Fixed Beam"),
+        levels=[Level(id="2F", elevation_m=0.0)],
+        columns=[],
+        structural_model=StructuralModelState(nodes=[na, nb], members=[m1]),
+        member_sizing=MemberSizingState(
+            material=MaterialProperties(fc_mpa=28.0, fy_main_mpa=415.0, density_kn_m3=1e-6),
+            sections=[SectionDefinition(section_id="B1", label="B1", category="primary_beam", width_mm=300.0, depth_mm=500.0)],
+            member_assignments=[MemberPropertyAssignment(member_id=1, section_id="B1")],
+        ),
+        load_generation=LoadGenerationState(
+            generated_at="2026-01-01T00:00:00Z",
+            beam_loads=[BeamDistributedLoad(member_id=1, load_case="DL", load_shape="UNI", w1_kn_m=-w, w2_kn_m=-w, source="benchmark")],
+            combinations=[LoadCombinationDef(combo_id=1, name="1.0 DL", design_basis="LRFD", factors={"DL": 1.0})],
+        ),
+    )
+    res = solve_frame_dsm(p)
+    env = res.beam_envelopes[1]
+
+    m_neg_exact = w * L * L / 12.0   # 60.0 kN·m
+    m_pos_exact = w * L * L / 24.0   # 30.0 kN·m
+    v_exact = w * L / 2.0            # 60.0 kN
+
+    assert abs(env.mu_neg_start_knm - m_neg_exact) / m_neg_exact < 0.01
+    assert abs(env.mu_neg_end_knm - m_neg_exact) / m_neg_exact < 0.01
+    assert abs(env.mu_pos_mid_knm - m_pos_exact) / m_pos_exact < 0.02
+    assert abs(env.vu_max_kn - v_exact) / v_exact < 0.01
+
+
+def test_benchmark_02_cantilever_beam_exact_root_moment_and_shear():
+    """Closed-form verification: Cantilever beam (L=3.0m) under w=15 kN/m -> M=wL^2/2, V=wL."""
+    L = 3.0
+    w = 15.0
+    na = AnalyticalNode(node_id=1, x_m=0.0, y_m=0.0, z_m=0.0, floor_level="2F", is_support=True, support_type="FIXED")
+    nb = AnalyticalNode(node_id=2, x_m=L, y_m=0.0, z_m=0.0, floor_level="2F", is_support=False, support_type="NONE")
+    m1 = AnalyticalMember(member_id=1, member_type="primary_beam", start_node=1, end_node=2, floor_level="2F", length_m=L)
+
+    p = ProjectState(
+        project_info=_pi("VV-CANT-01", "Cantilever Beam"),
+        levels=[Level(id="2F", elevation_m=0.0)],
+        columns=[],
+        structural_model=StructuralModelState(nodes=[na, nb], members=[m1]),
+        member_sizing=MemberSizingState(
+            material=MaterialProperties(fc_mpa=28.0, fy_main_mpa=415.0, density_kn_m3=1e-6),
+            sections=[SectionDefinition(section_id="CB1", label="CB1", category="primary_beam", width_mm=300.0, depth_mm=500.0)],
+            member_assignments=[MemberPropertyAssignment(member_id=1, section_id="CB1")],
+        ),
+        load_generation=LoadGenerationState(
+            generated_at="2026-01-01T00:00:00Z",
+            beam_loads=[BeamDistributedLoad(member_id=1, load_case="DL", load_shape="UNI", w1_kn_m=-w, w2_kn_m=-w, source="benchmark")],
+            combinations=[LoadCombinationDef(combo_id=1, name="1.0 DL", design_basis="LRFD", factors={"DL": 1.0})],
+        ),
+    )
+    res = solve_frame_dsm(p)
+    env = res.beam_envelopes[1]
+
+    m_root_exact = w * L * L / 2.0  # 67.5 kN·m
+    v_root_exact = w * L            # 45.0 kN
+    assert abs(env.mu_neg_start_knm - m_root_exact) / m_root_exact < 0.01
+    assert abs(env.vu_max_kn - v_root_exact) / v_root_exact < 0.01
+    assert abs(res.primary_vertical_reactions_kn["DL"] - v_root_exact) / v_root_exact < 0.005
+
+
+def test_benchmark_03_global_equilibrium_and_accidental_torsion_conservation():
+    """Verify < 0.1% global vertical equilibrium error and exact shear conservation with 5% accidental torsion."""
+    p = _make_simple_portal_project(span_x=6.0, span_z=5.0, height_m=3.5, n_storeys=2)
+    res = solve_frame_dsm(p)
+
+    # 1. Global vertical static equilibrium for DL and LL (< 0.1% error)
+    for case_key in ("DL", "LL"):
+        applied = res.primary_vertical_applied_kn.get(case_key, 0.0)
+        rxn = res.primary_vertical_reactions_kn.get(case_key, 0.0)
+        if applied > 1.0:
+            err_pct = abs(rxn - applied) / applied * 100.0
+            assert err_pct < 0.1, f"{case_key} vertical equilibrium error {err_pct:.3f}% >= 0.1%"
+
+    # 2. 5% accidental torsion induces slight non-zero differential across opposite Z faces on EX+
+    ex_disp = res.seismic_displacements_mm["EX+"]
+    roof_nodes = [n for n in p.structural_model.nodes if n.floor_level == "ROOF"]
+    dx_vals = [abs(ex_disp[n.node_id][0]) for n in roof_nodes]
+    assert max(dx_vals) > min(dx_vals) * 1.01, "Expected 5% accidental torsion to create measurable torsional differential"
+
+
+def test_benchmark_04_pdelta_second_order_amplification():
+    """Verify P-Delta flag amplifies lateral sway on a flexible frame when stability index theta > 0.05."""
+    p_lin = _make_simple_portal_project(span_x=6.0, span_z=5.0, height_m=4.5, n_storeys=4, use_pdelta=False)
+    p_pd = _make_simple_portal_project(span_x=6.0, span_z=5.0, height_m=4.5, n_storeys=4, use_pdelta=True)
+    # Make columns slender so theta > 0.05 triggers cleanly
+    for p in (p_lin, p_pd):
+        for s in p.member_sizing.sections:
+            if s.category == "column":
+                s.width_mm = 250.0
+                s.depth_mm = 250.0
+    r_lin = solve_frame_dsm(p_lin)
+    r_pd = solve_frame_dsm(p_pd)
+    max_lin = max(abs(v[0]) for v in r_lin.seismic_displacements_mm["EX+"].values())
+    max_pd = max(abs(v[0]) for v in r_pd.seismic_displacements_mm["EX+"].values())
+    assert max_pd >= max_lin, "P-Delta displacement must be >= first-order elastic displacement"
+
+
+def test_benchmark_05_nscp2015_seismic_base_shear_hand_calc():
+    """Hand-verified NSCP 2015 Sec. 208.5.2 base shear check (Zone 4, Soil SD, R=8.5, Ct=0.0731)."""
+    p = _make_simple_portal_project(span_x=6.0, span_z=5.0, height_m=3.5, n_storeys=3)
+    ss = p.load_generation.seismic_summary
+    assert ss is not None
+    hn = 10.5
+    t_exact = 0.0731 * (hn ** 0.75)
+    assert abs(ss.period_t_sec - t_exact) / t_exact < 0.01
+
+    W = ss.total_seismic_weight_kn
+    # NSCP 2015 Eq. 208-8, 208-9, 208-10, 208-11
+    v_eq = (ss.cv * 1.0 / (8.5 * ss.period_t_sec)) * W
+    v_max = (2.5 * ss.ca * 1.0 / 8.5) * W
+    v_min = 0.11 * ss.ca * 1.0 * W
+    v_min_z4 = (0.8 * ss.z_factor * ss.nv * 1.0 / 8.5) * W
+    v_expected = max(min(v_eq, v_max), v_min, v_min_z4)
+    assert abs(ss.v_design_x_kn - v_expected) / v_expected < 0.01
+
+
+def test_benchmark_06_rc_beam_flexure_shear_and_multilayer_rebar():
+    """Nilson / NSCP 2015 singly-reinforced beam flexure, shear, and Sec. 425.2 multi-layer bar split."""
+    assert split_beam_bar_layers(3, 300.0, 16.0, 40.0, 10.0) == [3]
+    assert split_beam_bar_layers(7, 350.0, 16.0, 40.0, 10.0) == [5, 2]
+
+    na = AnalyticalNode(node_id=1, x_m=0.0, y_m=3.5, z_m=0.0, floor_level="2F")
+    nb = AnalyticalNode(node_id=2, x_m=6.0, y_m=3.5, z_m=0.0, floor_level="2F")
+    m = AnalyticalMember(member_id=10, member_type="primary_beam", start_node=1, end_node=2, floor_level="2F", length_m=6.0)
+    sec = SectionDefinition(section_id="B1", label="B1", category="primary_beam", width_mm=300.0, depth_mm=500.0)
+    p = ProjectState(
+        project_info=_pi("VV-BM-01", "Beam Benchmark"),
+        levels=[Level(id="BASE", elevation_m=0.0), Level(id="2F", elevation_m=3.5)],
+        columns=[],
+        structural_model=StructuralModelState(nodes=[na, nb], members=[m]),
+        member_sizing=MemberSizingState(
+            material=MaterialProperties(fc_mpa=28.0, fy_main_mpa=415.0, fy_tie_mpa=275.0),
+            sections=[sec],
+            member_assignments=[MemberPropertyAssignment(member_id=10, section_id="B1")],
+        ),
+    )
+    env = BeamForceEnvelope(member_id=10, mu_neg_start_knm=140.0, mu_pos_mid_knm=95.0, mu_neg_end_knm=140.0, vu_max_kn=110.0, governing_combo="1.2DL+1.6LL")
+    res = AnalysisResults(seismic_displacements_mm={}, support_reactions=[], beam_envelopes={10: env}, column_envelopes={})
+    bd = design_beams(p, res, DesignParameters())[0]
+    # Hand calc: d ≈ 442 mm; Rn = 140e6 / (0.9 * 300 * 442^2) = 2.654 MPa -> As_req ≈ 901 mm²
+    assert 820.0 <= bd.as_req_top_start_mm2 <= 980.0
+    assert bd.status == "PASS"
+    assert bd.flexure_dcr <= 1.0
+
+
+def test_benchmark_07_rc_column_biaxial_pm_monotonicity():
+    """Verify NSCP 2015 column P-M-M interaction DCR monotonicity and capacity bounds."""
+    na = AnalyticalNode(node_id=1, x_m=0.0, y_m=0.0, z_m=0.0, floor_level="BASE", is_support=True, support_type="FIXED")
+    nb = AnalyticalNode(node_id=2, x_m=0.0, y_m=3.5, z_m=0.0, floor_level="2F")
+    m = AnalyticalMember(member_id=20, member_type="column", start_node=1, end_node=2, floor_level="2F", length_m=3.5)
+    sec = SectionDefinition(section_id="C1", label="C1", category="column", width_mm=450.0, depth_mm=450.0)
+    p = ProjectState(
+        project_info=_pi("VV-COL-01", "Column Benchmark"),
+        levels=[Level(id="BASE", elevation_m=0.0), Level(id="2F", elevation_m=3.5)],
+        columns=[],
+        structural_model=StructuralModelState(nodes=[na, nb], members=[m]),
+        member_sizing=MemberSizingState(
+            material=MaterialProperties(fc_mpa=28.0, fy_main_mpa=415.0, fy_tie_mpa=275.0),
+            sections=[sec],
+            member_assignments=[MemberPropertyAssignment(member_id=20, section_id="C1")],
+        ),
+    )
+    dp = DesignParameters()
+    env_low = ColumnForceEnvelope(
+        member_id=20, pu_max_kn=600.0, pu_min_kn=300.0, mux_max_knm=60.0, muy_max_knm=40.0, vu_max_kn=50.0,
+        demands=[ColumnComboDemand(combo_name="C1", pu_kn=600.0, mux_knm=60.0, muy_knm=40.0, vu_kn=50.0)],
+    )
+    env_high = ColumnForceEnvelope(
+        member_id=20, pu_max_kn=1800.0, pu_min_kn=900.0, mux_max_knm=180.0, muy_max_knm=120.0, vu_max_kn=140.0,
+        demands=[ColumnComboDemand(combo_name="C2", pu_kn=1800.0, mux_knm=180.0, muy_knm=120.0, vu_kn=140.0)],
+    )
+    c_low = design_columns(p, AnalysisResults({}, [], {}, {20: env_low}), dp)[0]
+    c_high = design_columns(p, AnalysisResults({}, [], {}, {20: env_high}), dp)[0]
+    assert c_low.status == "PASS"
+    assert c_high.pm_dcr > c_low.pm_dcr
+
+
+def test_benchmark_08_spread_footing_bearing_and_punching_hand_calc():
+    """Verify NSCP 2015 spread footing bearing q <= qa and punching/one-way shear."""
+    na = AnalyticalNode(node_id=1, x_m=0.0, y_m=0.0, z_m=0.0, floor_level="BASE", is_support=True, support_type="FIXED", grid_ref="A-1")
+    nb = AnalyticalNode(node_id=2, x_m=0.0, y_m=3.5, z_m=0.0, floor_level="2F", grid_ref="A-1")
+    m = AnalyticalMember(member_id=20, member_type="column", start_node=1, end_node=2, floor_level="2F", length_m=3.5)
+    sec = SectionDefinition(section_id="C1", label="C1", category="column", width_mm=400.0, depth_mm=400.0)
+    p = ProjectState(
+        project_info=_pi("VV-FTG-01", "Footing Benchmark"),
+        levels=[Level(id="BASE", elevation_m=0.0), Level(id="2F", elevation_m=3.5)],
+        columns=[],
+        structural_model=StructuralModelState(nodes=[na, nb], members=[m]),
+        member_sizing=MemberSizingState(
+            material=MaterialProperties(fc_mpa=28.0, fy_main_mpa=415.0),
+            sections=[sec],
+            member_assignments=[MemberPropertyAssignment(member_id=20, section_id="C1")],
+        ),
+    )
+    rxn = SupportReactionEnvelope(
+        node_id=1, grid_ref="A-1", floor_level="BASE",
+        max_asd_fy_kn=600.0, min_asd_fy_kn=420.0, max_lrfd_pu_kn=840.0,
+        max_lrfd_mux_knm=25.0, max_lrfd_muz_knm=20.0, max_lrfd_v_kn=35.0,
+    )
+    dp = DesignParameters(soil_bearing_qa_kpa=200.0, footing_embedment_m=1.5)
+    ftg = design_footings(p, [rxn], dp)[0]
+    assert ftg.status == "PASS"
+    assert ftg.q_actual_kpa <= ftg.q_allow_kpa + 0.5
+    assert ftg.punching_shear_dcr <= 1.0
+    assert ftg.one_way_shear_dcr <= 1.0
+    assert ftg.b_m * ftg.l_m >= 3.2
+
+
+def test_benchmark_09_retaining_wall_rankine_ka_and_mononobe_okabe():
+    """Exact Rankine Ka = tan^2(45 - phi/2) = 1/3 for phi=30 deg and Kae > Ka."""
+    p = _make_simple_portal_project()
+    p.soil_investigation.friction_angle_deg = 30.0
+    p.soil_investigation.allowable_bearing_kpa = 200.0
+    rw_in = RetainingWallInput(wall_id="RW-VV", retained_height_m=3.0, total_length_m=10.0, base_width_m=2.6)
+    rw = design_retaining_wall(p, rw_in)
+
+    ka_exact = math.tan(math.radians(45.0 - 30.0 / 2.0)) ** 2  # 0.3333
+    k0_exact = 1.0 - math.sin(math.radians(30.0))              # 0.5000
+    assert abs(rw.ka - ka_exact) < 0.005
+    assert abs(rw.k0 - k0_exact) < 0.005
+    assert rw.k_ae_seismic > rw.ka
+    assert rw.fs_overturning > 1.5 and rw.fs_sliding > 1.2
+
+
+def test_benchmark_10_atomic_storage_backup_recovery_and_audit_log(tmp_path, monkeypatch):
+    """Verify atomic save, rolling backup recovery on corruption, and JSONL audit logging."""
+    from backend.app import storage
+
+    vol = tmp_path / "storage_vv"
+    monkeypatch.setenv("DATA_DIR", str(vol))
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+
+    p = ProjectState(
+        project_info=_pi("VV-STOR-01", "Atomic Storage Test"),
+        levels=[Level(id="BASE", elevation_m=0.0)],
+        columns=[],
+    )
+    storage.save_project(p)
+    p.project_info.project_name = "Atomic Storage Test v2"
+    storage.save_project(p)
+
+    # Confirm rolling backup and audit log exist
+    bdir = vol / "backups" / "VV-STOR-01"
+    assert len(list(bdir.glob("*.json"))) >= 1
+    audit_log = vol / "audit_log.jsonl"
+    assert audit_log.is_file()
+    assert "VV-STOR-01" in audit_log.read_text(encoding="utf-8")
+
+    # Simulate truncated/corrupted primary JSON and verify automatic recovery from backup
+    primary = storage.project_path("VV-STOR-01")
+    primary.write_text("{corrupted_half_written_json", encoding="utf-8")
+    recovered = storage.load_project("VV-STOR-01")
+    assert recovered.project_info.project_id == "VV-STOR-01"

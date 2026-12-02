@@ -303,7 +303,7 @@ def _max_positive_span_moment(
       - load_segs_wy: list of (d1, d2, wy1, wy2) where wy < 0 is downward load.
     """
     max_pos = 0.0
-    n_pts = 11
+    n_pts = 20  # Even subdivision so exact midspan (x = 0.5*L) is always sampled
     for i in range(1, n_pts):
         x = length_m * (i / n_pts)
         m_sag = -m_start_hog + v_start * x
@@ -477,13 +477,28 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
             if not target_nodes:
                 continue
             fx_per = st.fx_kn / len(target_nodes)
-            fz_per = st.fz_kn / len(target_nodes)
+            # Apply NSCP 2015 Sec. 208.5.6 5% accidental torsion (M_ta = 0.05 * L_perp * F)
+            # distributed as a zero-net-sum force couple across diaphragm nodes
+            n_t = len(target_nodes)
+            fx_per = st.fx_kn / n_t
+            fz_per = st.fz_kn / n_t
+            zc = sum(n.z_m for n in target_nodes) / n_t
+            xc = sum(n.x_m for n in target_nodes) / n_t
+            lz_span = max(n.z_m for n in target_nodes) - min(n.z_m for n in target_nodes)
+            lx_span = max(n.x_m for n in target_nodes) - min(n.x_m for n in target_nodes)
+            sum_dz2 = sum((n.z_m - zc) ** 2 for n in target_nodes)
+            sum_dx2 = sum((n.x_m - xc) ** 2 for n in target_nodes)
+            m_ta_x = 0.05 * lz_span * st.fx_kn
+            m_ta_z = 0.05 * lx_span * st.fz_kn
+
             for n in target_nodes:
                 base_dof = node_idx[n.node_id] * 6
-                F_glob[base_dof + 0, PRIMARY_IDX["EX+"]] += fx_per
-                F_glob[base_dof + 0, PRIMARY_IDX["EX-"]] -= fx_per
-                F_glob[base_dof + 2, PRIMARY_IDX["EZ+"]] += fz_per
-                F_glob[base_dof + 2, PRIMARY_IDX["EZ-"]] -= fz_per
+                dfx_tor = (m_ta_x * (n.z_m - zc) / sum_dz2) if sum_dz2 > 1e-6 else 0.0
+                dfz_tor = (m_ta_z * (n.x_m - xc) / sum_dx2) if sum_dx2 > 1e-6 else 0.0
+                F_glob[base_dof + 0, PRIMARY_IDX["EX+"]] += fx_per + dfx_tor
+                F_glob[base_dof + 0, PRIMARY_IDX["EX-"]] -= fx_per - dfx_tor
+                F_glob[base_dof + 2, PRIMARY_IDX["EZ+"]] += fz_per + dfz_tor
+                F_glob[base_dof + 2, PRIMARY_IDX["EZ-"]] -= fz_per - dfz_tor
 
     # Apply Nodal Wind Story Forces (WX+, WX-, WZ+, WZ-) on windward face nodes — never buried FTG_* nodes
     if lg.wind_summary is not None:
@@ -549,11 +564,13 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
     U_glob = np.zeros((n_dof, n_prim), dtype=float)
     U_glob[free_dofs, :] = U_f
 
-    # Optional P-Delta second-order story stability amplification (NSCP 2015 Sec. 208.10.3)
+    # Optional P-Delta second-order story stability amplification (NSCP 2015 Sec. 208.10.3 / 406.6.4.4)
     if lg.seismic.use_pdelta and lg.seismic_summary is not None and lg.seismic_summary.stories:
+        from ..loads.engine import resolve_seismic_base_elevation
+
         sorted_stories = sorted(lg.seismic_summary.stories, key=lambda s: s.elevation_m)
         levels_sorted = sorted(project.levels, key=lambda lv: lv.elevation_m)
-        base_elev = levels_sorted[0].elevation_m if levels_sorted else 0.0
+        base_elev = resolve_seismic_base_elevation(levels_sorted) if levels_sorted else 0.0
 
         prev_elev = base_elev
         prev_dx_m = 0.0
@@ -585,11 +602,11 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
             prev_dx_m = avg_dx
             prev_dz_m = avg_dz
 
-        if max_theta_x > 0.10:
+        if max_theta_x > 0.05:
             amp_x = 1.0 / (1.0 - min(max_theta_x, 0.25))
             U_glob[:, PRIMARY_IDX["EX+"]] *= amp_x
             U_glob[:, PRIMARY_IDX["EX-"]] *= amp_x
-        if max_theta_z > 0.10:
+        if max_theta_z > 0.05:
             amp_z = 1.0 / (1.0 - min(max_theta_z, 0.25))
             U_glob[:, PRIMARY_IDX["EZ+"]] *= amp_z
             U_glob[:, PRIMARY_IDX["EZ-"]] *= amp_z
