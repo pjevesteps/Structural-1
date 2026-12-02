@@ -293,6 +293,7 @@ class SeismicParameters(BaseModel):
     computed_rayleigh_tz_sec: float | None = None
     use_pdelta: bool = False
     pdelta_iterations: int = Field(default=3, ge=1, le=20)
+    use_response_spectrum: bool = False
 
 
 class WindParameters(BaseModel):
@@ -781,6 +782,44 @@ class MatFoundationDesign(BaseModel):
     status: Literal["PASS", "FAIL"]
 
 
+class ModalModeResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode_no: int = Field(ge=1)
+    direction: Literal["X", "Z"]
+    period_sec: float = Field(ge=0.0)
+    frequency_hz: float = Field(ge=0.0)
+    sa_g: float = Field(ge=0.0)
+    mass_participation_pct: float = Field(ge=0.0, le=100.5)
+    cumulative_mass_pct: float = Field(ge=0.0, le=100.5)
+    modal_base_shear_kn: float = Field(ge=0.0)
+
+
+class ResponseSpectrumSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    active: bool = False
+    combination_method: Literal["CQC", "SRSS"] = "CQC"
+    damping_ratio: float = 0.05
+    t0_sec: float = 0.0
+    ts_sec: float = 0.0
+    ca: float = 0.0
+    cv: float = 0.0
+    v_static_x_kn: float = 0.0
+    v_static_z_kn: float = 0.0
+    v_rsa_unscaled_x_kn: float = 0.0
+    v_rsa_unscaled_z_kn: float = 0.0
+    scale_factor_x: float = 1.0
+    scale_factor_z: float = 1.0
+    v_rsa_scaled_x_kn: float = 0.0
+    v_rsa_scaled_z_kn: float = 0.0
+    min_scale_ratio_req: float = 0.90  # 0.90 regular, 1.00 irregular (NSCP Sec. 208.5.3.5)
+    total_mass_participation_x_pct: float = 0.0
+    total_mass_participation_z_pct: float = 0.0
+    modes_x: list[ModalModeResult] = Field(default_factory=list)
+    modes_z: list[ModalModeResult] = Field(default_factory=list)
+    story_shears_x_kn: dict[str, float] = Field(default_factory=dict)
+    story_shears_z_kn: dict[str, float] = Field(default_factory=dict)
+
+
 class AnalysisDesignState(BaseModel):
     model_config = ConfigDict(extra="forbid")
     generated_at: str | None = None
@@ -788,6 +827,7 @@ class AnalysisDesignState(BaseModel):
     source_filename: str = ""
     params: DesignParameters = Field(default_factory=DesignParameters)
     story_drifts: list[StoryDriftResult] = Field(default_factory=list)
+    response_spectrum_summary: ResponseSpectrumSummary | None = None
     nodal_displacements_mm: dict[str, dict[str, list[float]]] = Field(default_factory=dict)
     support_reactions: list[SupportReactionEnvelope] = Field(default_factory=list)
     beam_designs: list[BeamDesignResult] = Field(default_factory=list)

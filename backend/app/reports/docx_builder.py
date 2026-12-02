@@ -878,6 +878,36 @@ def build_calculation_report_docx(
             font_size=7.8,
         )
 
+    rsa = ad.response_spectrum_summary
+    if rsa is not None and (rsa.modes_x or rsa.modes_z):
+        _add_subheading(doc, "4.1b Dynamic Modal & Response Spectrum Analysis (NSCP 2015 Sec. 208.5.3 CQC)")
+        _add_body(
+            doc,
+            f"Method: {rsa.combination_method} (5% damping, T0={rsa.t0_sec:.3f}s, Ts={rsa.ts_sec:.3f}s) | "
+            f"Status: {'ACTIVE' if rsa.active else 'Modal Verification'} | "
+            f"X-Dir: V_RSA={rsa.v_rsa_unscaled_x_kn:,.1f} kN × SF {rsa.scale_factor_x:.2f} = {rsa.v_rsa_scaled_x_kn:,.1f} kN (V_static={rsa.v_static_x_kn:,.1f} kN) | "
+            f"Z-Dir: V_RSA={rsa.v_rsa_unscaled_z_kn:,.1f} kN × SF {rsa.scale_factor_z:.2f} = {rsa.v_rsa_scaled_z_kn:,.1f} kN.",
+        )
+        rsa_rows = [
+            [
+                f"{m.direction} · Mode {m.mode_no}",
+                f"{m.period_sec:.4f}",
+                f"{m.frequency_hz:.3f}",
+                f"{m.sa_g:.4f}",
+                f"{m.mass_participation_pct:.1f}%",
+                f"{m.cumulative_mass_pct:.1f}%",
+                f"{m.modal_base_shear_kn:,.1f}",
+            ]
+            for m in (rsa.modes_x[:6] + rsa.modes_z[:6])
+        ]
+        _add_styled_table(
+            doc,
+            ["Direction / Mode", "T (s)", "f (Hz)", "Sa (g)", "Mass %", "Cumul. %", "Modal V (kN)"],
+            rsa_rows,
+            right_align_cols={1, 2, 3, 4, 5, 6},
+            font_size=7.6,
+        )
+
     gov_demands = build_governing_demand_rows(project)
     if gov_demands:
         _add_subheading(doc, "4.2 Governing Member & Support Demand Envelopes")

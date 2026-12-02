@@ -1012,7 +1012,20 @@ export default function LoadGenerator({ project, onClose, onUpdated }) {
                     checked={Boolean(seismic.use_pdelta)}
                     onChange={(e) => setSeismic((s) => ({ ...s, use_pdelta: e.target.checked }))}
                   />
-                  P-Delta Second-Order Analysis
+                  P-Delta Second-Order Analysis ([K + K_G])
+                </label>
+                <label
+                  className="pdf-check loads-check-field"
+                  title="Solve Guyan-condensed lumped-mass eigenvalues, NSCP 2015 Fig. 208-3 spectrum Sa(T), CQC 5% damping combination, and Sec. 208.5.3.5 base-shear scaling"
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(seismic.use_response_spectrum)}
+                    onChange={(e) =>
+                      setSeismic((s) => ({ ...s, use_response_spectrum: e.target.checked }))
+                    }
+                  />
+                  Dynamic Response Spectrum Analysis (NSCP Sec. 208.5.3 CQC)
                 </label>
                 {seismic.use_pdelta && (
                   <label>

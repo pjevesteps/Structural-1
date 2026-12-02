@@ -105,9 +105,14 @@ def compute_story_drifts(
         dz_vals = [abs(disp_z_map[n.node_id][2]) for n in use_nodes if n.node_id in disp_z_map]
         avg_dx = sum(dx_vals) / len(dx_vals) if dx_vals else prev_dx
         avg_dz = sum(dz_vals) / len(dz_vals) if dz_vals else prev_dz
+        max_dx = max(dx_vals) if dx_vals else avg_dx
+        max_dz = max(dz_vals) if dz_vals else avg_dz
+        # NSCP 2015 Sec. 208.6.4: use extreme corner drift when torsional irregularity exists (Delta_max > 1.2*Delta_avg)
+        gov_dx = max_dx if (len(dx_vals) >= 4 and avg_dx > 1e-6 and max_dx > 1.20 * avg_dx) else avg_dx
+        gov_dz = max_dz if (len(dz_vals) >= 4 and avg_dz > 1e-6 and max_dz > 1.20 * avg_dz) else avg_dz
 
-        ds_x = abs(avg_dx - prev_dx)
-        ds_z = abs(avg_dz - prev_dz)
+        ds_x = abs(gov_dx - prev_dx)
+        ds_z = abs(gov_dz - prev_dz)
         dm_x = 0.7 * seis.r_factor_x * ds_x
         dm_z = 0.7 * seis.r_factor_z * ds_z
         allow_mm = drift_limit_factor * h_m * 1000.0
@@ -123,8 +128,8 @@ def compute_story_drifts(
                 "floor_level": lv.id,
                 "elevation_m": round(lv.elevation_m, 3),
                 "story_height_m": round(h_m, 3),
-                "elastic_disp_x_mm": round(avg_dx, 3),
-                "elastic_disp_z_mm": round(avg_dz, 3),
+                "elastic_disp_x_mm": round(gov_dx, 3),
+                "elastic_disp_z_mm": round(gov_dz, 3),
                 "delta_s_x_mm": round(ds_x, 3),
                 "delta_s_z_mm": round(ds_z, 3),
                 "delta_m_x_mm": round(dm_x, 3),
@@ -139,8 +144,8 @@ def compute_story_drifts(
             }
         )
         prev_elev = lv.elevation_m
-        prev_dx = avg_dx
-        prev_dz = avg_dz
+        prev_dx = gov_dx
+        prev_dz = gov_dz
 
     # Soft-story irregularity check (NSCP 2015 Table 208-9)
     n_st = len(raw_rows)
@@ -1283,6 +1288,7 @@ def _build_state_from_results(
         source_filename=source_filename,
         params=params,
         story_drifts=drifts,
+        response_spectrum_summary=results.response_spectrum_summary,
         nodal_displacements_mm=nodal_disps,
         support_reactions=results.support_reactions,
         beam_designs=beams,

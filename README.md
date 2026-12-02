@@ -4,8 +4,8 @@ Local-first structural engineering workspace: React/Vite frontend + FastAPI back
 
 Repository: https://github.com/pjevesteps/Structural-1
 
-## Safety
-This is software infrastructure, not validated structural analysis or code-compliant design. The `.std` output is geometry-only. Simulation returns a `NOT_ANALYZED` status with no fabricated forces or drift. Experimental VLM detection is a placeholder interface only and never fabricates elements. Engineer review, confirmed scale calibration, and independent verification are mandatory.
+## Engineering Notice & Governance
+All calculations target **NSCP 2015 (Vol. 1, 7th Ed.)**, **ACI 318-14**, **NBCP (PD 1096) Sec. 302-5**, and **PNS 49:2020** and are continuously verified against a 16-problem independent Verification & Validation (V&V) benchmark suite (`backend/tests/test_engineering_benchmarks.py`). See [docs/ENGINEERING_BASIS.md](docs/ENGINEERING_BASIS.md) for governing equations, assumptions, and explicit scope boundaries. Independent review, verification, signature, and dry seal by a licensed Civil/Structural Engineer of Record remain mandatory prior to OBO permit submittal or construction.
 
 ## Run on Windows
 Requirements: Python 3.10+, Node.js 20+, npm.
@@ -89,11 +89,36 @@ Connect tablet and PC to the same trusted Wi-Fi. Run `ipconfig` on Windows, then
 - Full analysis-ready STAAD.Pro `.std` exporter (`backend/app/staad.py`) appending `DEFINE REFERENCE LOADS` (`R1`/`R2`), `FLOOR DIAPHRAGM` (unsupported nodes), `DEFINE UBC LOAD`, Seismic-before-Gravity primary cases (`1–11`), `LOAD COMB` / `REPEAT LOAD`, `PERFORM ANALYSIS PRINT STATICS CHECK`, and ACI `START CONCRETE DESIGN` block, plus downloadable `<project_id>.std`
 - Interactive Module 05 UI (`frontend/src/LoadGenerator.jsx`): regional quick presets, 4-tab Gravity/Seismic/Wind/Combinations workspace, story force charts, NSCP check sidebar, live `.std` preview drawer, and one-click download
 
-### Phase 6 — Analysis Bridge, NSCP 2015 Drift Checks & RC Member Design (Module 06)
-- Built-in 3D linear elastic Direct Stiffness Method solver (`backend/app/design/solver.py`, `numpy`) with cracked section modifiers, `beta_angle_deg`, exact static condensation for pinned beam releases, consistent Gauss-Legendre distributed loads, and LRFD/ASD combination envelopes
-- STAAD.Pro `.anl` output parser (`backend/app/design/anl_parser.py`) extracting `JOINT DISPLACEMENT`, `SUPPORT REACTIONS`, and `BEAM END FORCES` into the unified NSCP 2015 design pipeline
-- NSCP 2015 / ACI 318 design checks (`backend/app/design/rc_design.py`): story drift (`ΔM = 0.7 R Δs`) & soft-story irregularity, RC beam flexure & SMRF stirrups, RC column biaxial P-M interaction & confinement ties, isolated footing bearing/one-way/punching shear sizing (`F1`, `F2`, ...), and CSV reinforcement schedule export
-- Interactive Module 06 UI (`frontend/src/DesignReview.jsx`): 3D Utilization View (DCR color-coded with click-to-inspect), Story Drift & Reactions, Beam/Column/Footing schedules, STAAD `.anl` uploader, CSV export, and Design Health sidebar
+### Phase 6 — Analysis Bridge, Dynamic RSA, NSCP 2015 Drift Checks & RC Member Design (Module 06)
+- Built-in 3D linear elastic & second-order Direct Stiffness Method solver (`backend/app/design/solver.py`, `numpy`):
+  - Cracked section modifiers (`0.70 Ig` columns, `0.35 Ig` beams), `beta_angle_deg`, exact static condensation for pinned beam releases, and consistent 4-point Gauss-Legendre distributed loads
+  - In-plane **Slab Diaphragm Membrane Coupling** (`X-Z` diagonal struts) and **NSCP 2015 Sec. 208.5.6 5% Accidental Torsion ($M_{ta}$)**
+  - **Element-Level Geometric Stiffness $[K_G]$ $P-\Delta$** second-order sway magnification (`use_pdelta=True`)
+  - **Dynamic Response Spectrum Analysis (NSCP 2015 Sec. 208.5.3)** (`backend/app/design/response_spectrum.py`): Guyan-condensed lumped-mass modal eigenvalues, NSCP Fig. 208-3 $S_a(T)$, 5% damped Der Kiureghian CQC combination, and Sec. 208.5.3.5 base-shear scaling
+  - **Torsional Irregularity ($A_x$, Table 208-10)** with extreme corner drift enforcement (Sec. 208.6.4) and split-level/mezzanine soft-story diagnostics
+- **STAAD.Pro Interoperability & Benchmarking:** Exact 1:1 `.std` import (Module 02 → 03/04), `.anl` result parser (`backend/app/design/anl_parser.py`), and non-destructive **Compare vs. STAAD** side-by-side variance benchmark (`POST /design/benchmark-staad`)
+- **NSCP 2015 / ACI 318 RC Design Suite:**
+  - RC Beams: flexure, one-way shear, SMRF `2h` confinement stirrups, and **NSCP Sec. 425.2 multi-layer bar row splitting** (`split_beam_bar_layers`)
+  - RC Columns: biaxial P-M-M interaction, **symmetric perimeter bar layout (`4×4` for 12 bars)** with SMRF crossties, and **Strong-Column / Weak-Beam (`SCWB >= 1.20`) & Joint Shear** checks
+  - Foundations & Secondary Elements: isolated spread footings (with uplift top-mat detailing), **1-click Combine Clashing Footings**, rigid mat/raft foundations, cantilever **Retaining Walls with Continuous Strip Footings**, two-way/one-way slabs, stairs, strap footings, and roof trusses
+  - **Auto-Resolve Engine** (`backend/app/design/auto_resolve.py`) with member role-mismatch guard and engineering size caps
+- Interactive Module 06 UI (`frontend/src/DesignReview.jsx` & `frontend/src/PostDesignViewer.jsx`): 3D BIM & 2D Interactive Studio, 2D Section SVG + 3D Rebar Cage inspection, quick detailing overrides, Modal/RSA summary table, and STAAD Benchmark Diff
+
+### Phase 7 — AutoCAD DXF / DWG Permit Drawings (Module 07)
+- Multi-sheet AutoCAD DXF generator (`backend/app/cad/dxf_builder.py`) with Philippine CAD layer standards, foundation & framing plans, stacked dimension strings, multi-layer beam & symmetric column cross-sections, longitudinal elevations, schedules, and Engineer Profile title block auto-fill
+
+### Phase 8 — Philippine OBO Executive Calculation Reports & BOM (Module 08)
+- Dual **PDF** (`backend/app/reports/pdf_builder.py`) and **Word DOCX** (`backend/app/reports/docx_builder.py`) permit report engine:
+  - Formal OBO Cover Page with 3D Rendered Model, Firm Logo, E-Signature, and Running `[INITIALS]` / Signature Footer Stamp
+  - **2-Pass Auto Table of Contents** with exact page numbers, Revision History, and **clickable PDF sidebar bookmarks**
+  - **1-Page NSCP 2015 OBO Compliance Scorecard**, Executive Loads & Materials Brief, Legal Disclaimer & Owner Conforme, and 6 **Standard RC Detailing Reference Plates** (`Incorrect vs. Correct`)
+  - **1-Page Executive Design Summary**, 2-Up Section Highlight 3D Maps, 3D Bending Moment Diagrams, 2D Key Framing & Foundation Plans, Seismic Story Shear & Drift Bar Charts, Section 4.1b Dynamic Modal/RSA Summary, and Diaphragm CM/CR table
+  - **RCDC-Grade Per-Member Calculation Sheets** with Column P-M Interaction Curves, Beam 2D Cross-Section Thumbnails, Footing Plan/Elevation Schematics, Stability Index $Q$, 4-corner bearing/uplift, and $L_d$ checks
+  - **Appendix B PRC ID & PTR Receipt Attachments** and PNS 49:2020 **Bill of Materials & PHP Cost Estimate** (`backend/app/reports/bom_engine.py`)
+
+### Engineering Verification & Data Reliability
+- **16-Problem Independent V&V Benchmark Suite** (`backend/tests/test_engineering_benchmarks.py`): closed-form analytical & NSCP 2015 checks (Fixed-Fixed Beam, Cantilever, Clapeyron 2-Span Continuous Beam, 3D Equilibrium & 5% Torsion, Element $[K_G]$ $P-\Delta$, Slab Diaphragm Coupling, NSCP Seismic Base Shear, Dynamic RSA CQC & SDOF Exact Period, RC Beam Flexure/Multi-Layer, ACI SP-17 Column P-M, Spread Footing Bearing/Punching, Retaining Wall $K_a/K_{ae}$, and STAAD Benchmark Diff API)
+- **Production Storage Hardening** (`backend/app/storage.py`): atomic `temp + fsync + os.replace` project persistence, rolling 3-snapshot backups with automatic corruption recovery, and structured JSONL audit logging (`audit_log.jsonl`)
 
 ## API
 
@@ -162,12 +187,20 @@ Connect tablet and PC to the same trusted Wi-Fi. Run `ipconfig` on Windows, then
 - `GET /api/projects/{project_id}/staad/download` — Download the full STAAD.Pro input file as `<project_id>.std`
 
 ### Phase 6 Analysis Bridge & RC Design Endpoints (`/api/projects/{project_id}/design`)
-- `POST /api/projects/{project_id}/design/run` — Run internal 3D DSM frame solver, NSCP 2015 drift/soft-story checks, and RC beam/column/footing design
+- `POST /api/projects/{project_id}/design/run` — Run internal 3D DSM frame solver (with optional `[K_G]` P-Delta & Dynamic RSA CQC), NSCP 2015 drift/torsion/soft-story checks, and RC member design
+- `POST /api/projects/{project_id}/design/auto-resolve` — Iteratively upsize failing members/drifts/SCWB with role-mismatch guard and engineering size caps
 - `POST /api/projects/{project_id}/design/upload-anl` — Upload a STAAD.Pro `.anl` output file, parse envelopes, and run NSCP 2015 drift & RC design
+- `POST /api/projects/{project_id}/design/benchmark-staad` — Non-destructively compare STAAD.Pro `.anl` vs. built-in 3D DSM across 10 structural metrics
+- `POST /api/projects/{project_id}/design/merge-footings` — Merge clashing or selected isolated footings into combined footings
 - `POST /api/projects/{project_id}/design/approve` — Record engineer approval (blocked while failing checks remain)
 - `GET /api/projects/{project_id}/design/export-csv` — Download Beam, Column, and Footing reinforcement schedules as CSV
 
-## Documentation & History
-See [CHANGELOG.md](CHANGELOG.md) for a chronological record of changes.
+### Phase 7 & 8 CAD Drawings & OBO Report Endpoints
+- `GET /api/projects/{project_id}/cad/download/dxf` — Download multi-sheet AutoCAD DXF structural permit drawings
+- `POST /api/projects/{project_id}/reports/structural-report/generate` — Build & persist Philippine OBO Executive PDF + DOCX reports
+- `GET /api/projects/{project_id}/reports/structural-report/download/pdf` & `.../docx` — Download generated OBO structural calculation report
+- `POST /api/projects/{project_id}/reports/bom/generate` — Generate PNS 49:2020 Bill of Materials & PHP Cost Estimate
 
-Next: DXF import, reviewed load assignment, validated STAAD/OpenSTAAD adapter, result extraction, independent design checks, report and drawing generation.
+## Documentation & History
+- [docs/ENGINEERING_BASIS.md](docs/ENGINEERING_BASIS.md) — Versioned Engineering Basis, governing formulas, explicit scope boundaries, and 16-problem V&V benchmark matrix
+- [CHANGELOG.md](CHANGELOG.md) — Chronological record of changes

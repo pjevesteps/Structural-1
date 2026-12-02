@@ -359,3 +359,201 @@ def test_benchmark_10_atomic_storage_backup_recovery_and_audit_log(tmp_path, mon
     primary.write_text("{corrupted_half_written_json", encoding="utf-8")
     recovered = storage.load_project("VV-STOR-01")
     assert recovered.project_info.project_id == "VV-STOR-01"
+
+
+def test_benchmark_11_two_span_continuous_beam_clapeyron_exact():
+    """Exact Clapeyron 3-moment theorem: 2 equal spans (L=6.0m), w=24 kN/m -> M-=wL^2/8=108, V=5wL/8=90."""
+    L = 6.0
+    w = 24.0
+    n1 = AnalyticalNode(node_id=1, x_m=0.0, y_m=0.0, z_m=0.0, floor_level="2F", is_support=True, support_type="PINNED")
+    n2 = AnalyticalNode(node_id=2, x_m=L, y_m=0.0, z_m=0.0, floor_level="2F", is_support=True, support_type="PINNED")
+    n3 = AnalyticalNode(node_id=3, x_m=2 * L, y_m=0.0, z_m=0.0, floor_level="2F", is_support=True, support_type="PINNED")
+    m1 = AnalyticalMember(member_id=1, member_type="primary_beam", start_node=1, end_node=2, floor_level="2F", length_m=L)
+    m2 = AnalyticalMember(member_id=2, member_type="primary_beam", start_node=2, end_node=3, floor_level="2F", length_m=L)
+
+    p = ProjectState(
+        project_info=_pi("VV-CONT-01", "2-Span Continuous Beam"),
+        levels=[Level(id="2F", elevation_m=0.0)],
+        columns=[],
+        structural_model=StructuralModelState(nodes=[n1, n2, n3], members=[m1, m2]),
+        member_sizing=MemberSizingState(
+            material=MaterialProperties(fc_mpa=28.0, fy_main_mpa=415.0, density_kn_m3=1e-6),
+            sections=[SectionDefinition(section_id="B1", label="B1", category="primary_beam", width_mm=300.0, depth_mm=500.0)],
+            member_assignments=[
+                MemberPropertyAssignment(member_id=1, section_id="B1"),
+                MemberPropertyAssignment(member_id=2, section_id="B1"),
+            ],
+        ),
+        load_generation=LoadGenerationState(
+            generated_at="2026-01-01T00:00:00Z",
+            beam_loads=[
+                BeamDistributedLoad(member_id=1, load_case="DL", load_shape="UNI", w1_kn_m=-w, w2_kn_m=-w, source="benchmark"),
+                BeamDistributedLoad(member_id=2, load_case="DL", load_shape="UNI", w1_kn_m=-w, w2_kn_m=-w, source="benchmark"),
+            ],
+            combinations=[LoadCombinationDef(combo_id=1, name="1.0 DL", design_basis="LRFD", factors={"DL": 1.0})],
+        ),
+    )
+    res = solve_frame_dsm(p)
+    env1 = res.beam_envelopes[1]
+    m_int_exact = w * L * L / 8.0   # 108.0 kN·m
+    v_int_exact = 5.0 * w * L / 8.0  # 90.0 kN
+    tot_w_exact = 2.0 * w * L       # 288.0 kN
+
+    assert abs(env1.mu_neg_end_knm - m_int_exact) / m_int_exact < 0.01
+    assert abs(env1.vu_max_kn - v_int_exact) / v_int_exact < 0.01
+    assert abs(res.primary_vertical_reactions_kn["DL"] - tot_w_exact) / tot_w_exact < 0.005
+
+
+def test_benchmark_12_aci_sp17_column_pm_exact_capacity_points():
+    """ACI SP-17 / Nilson 450x450mm tied column (f'c=28, fy=415): concentric cap, overload fail, low-axial tension."""
+    na = AnalyticalNode(node_id=1, x_m=0.0, y_m=0.0, z_m=0.0, floor_level="BASE", is_support=True, support_type="FIXED")
+    nb = AnalyticalNode(node_id=2, x_m=0.0, y_m=3.5, z_m=0.0, floor_level="2F")
+    m = AnalyticalMember(member_id=20, member_type="column", start_node=1, end_node=2, floor_level="2F", length_m=3.5)
+    sec = SectionDefinition(section_id="C1", label="C1", category="column", width_mm=450.0, depth_mm=450.0)
+    p = ProjectState(
+        project_info=_pi("VV-SP17-01", "ACI SP-17 Column"),
+        levels=[Level(id="BASE", elevation_m=0.0), Level(id="2F", elevation_m=3.5)],
+        columns=[],
+        structural_model=StructuralModelState(nodes=[na, nb], members=[m]),
+        member_sizing=MemberSizingState(
+            material=MaterialProperties(fc_mpa=28.0, fy_main_mpa=415.0, fy_tie_mpa=275.0),
+            sections=[sec],
+            member_assignments=[MemberPropertyAssignment(member_id=20, section_id="C1")],
+        ),
+    )
+    dp = DesignParameters()
+
+    # Case A: Concentric compression below 0.80*phi*P0 (~3,100-4,000 kN depending on rho) -> PASS
+    env_ok = ColumnForceEnvelope(
+        member_id=20, pu_max_kn=2200.0, pu_min_kn=1500.0, mux_max_knm=15.0, muy_max_knm=15.0, vu_max_kn=20.0,
+        demands=[ColumnComboDemand(combo_name="COMP", pu_kn=2200.0, mux_knm=15.0, muy_knm=15.0, vu_kn=20.0)],
+    )
+    c_ok = design_columns(p, AnalysisResults({}, [], {}, {20: env_ok}), dp)[0]
+    assert c_ok.status == "PASS"
+
+    # Case B: Severe overload well above 0.80*phi*P0 even at max 6% steel -> FAIL
+    env_ov = ColumnForceEnvelope(
+        member_id=20, pu_max_kn=6500.0, pu_min_kn=4000.0, mux_max_knm=150.0, muy_max_knm=150.0, vu_max_kn=80.0,
+        demands=[ColumnComboDemand(combo_name="OVER", pu_kn=6500.0, mux_knm=150.0, muy_knm=150.0, vu_kn=80.0)],
+    )
+    c_ov = design_columns(p, AnalysisResults({}, [], {}, {20: env_ov}), dp)[0]
+    assert c_ov.status == "FAIL" and c_ov.pm_dcr > 1.0
+
+    # Case C: Low-axial tension-controlled bending (Pu=250 kN, Mu=140 kN·m) -> PASS
+    env_ten = ColumnForceEnvelope(
+        member_id=20, pu_max_kn=250.0, pu_min_kn=100.0, mux_max_knm=140.0, muy_max_knm=40.0, vu_max_kn=60.0,
+        demands=[ColumnComboDemand(combo_name="TENS", pu_kn=250.0, mux_knm=140.0, muy_knm=40.0, vu_kn=60.0)],
+    )
+    c_ten = design_columns(p, AnalysisResults({}, [], {}, {20: env_ten}), dp)[0]
+    assert c_ten.status == "PASS" and 0.1 < c_ten.pm_dcr <= 1.0
+
+
+def test_benchmark_13_element_kg_pdelta_moment_and_drift_magnification():
+    """Verify element-level [K + K_G] P-Delta strictly magnifies both lateral drift and column base moments."""
+    p_lin = _make_simple_portal_project(span_x=6.0, span_z=5.0, height_m=4.2, n_storeys=3, use_pdelta=False)
+    p_pd = _make_simple_portal_project(span_x=6.0, span_z=5.0, height_m=4.2, n_storeys=3, use_pdelta=True)
+    for p in (p_lin, p_pd):
+        for s in p.member_sizing.sections:
+            if s.category == "column":
+                s.width_mm = 300.0
+                s.depth_mm = 300.0
+    r_lin = solve_frame_dsm(p_lin)
+    r_pd = solve_frame_dsm(p_pd)
+
+    max_disp_lin = max(abs(v[0]) for v in r_lin.seismic_displacements_mm["EX+"].values())
+    max_disp_pd = max(abs(v[0]) for v in r_pd.seismic_displacements_mm["EX+"].values())
+    max_col_m_lin = max(c.mux_max_knm for c in r_lin.column_envelopes.values())
+    max_col_m_pd = max(c.mux_max_knm for c in r_pd.column_envelopes.values())
+
+    assert max_disp_pd > max_disp_lin * 1.005, "Element [K_G] P-Delta should magnify lateral displacement"
+    assert max_col_m_pd >= max_col_m_lin, "Element [K_G] P-Delta should magnify or preserve column sway moments"
+
+
+def test_benchmark_14_slab_diaphragm_membrane_coupling_and_equilibrium():
+    """Verify multi-bay slab diaphragm coupling preserves < 0.1% vertical equilibrium."""
+    p = _make_simple_portal_project(span_x=6.0, span_z=5.0, height_m=3.5, n_storeys=2)
+    assert len(p.structural_model.slab_panels) >= 1
+    res = solve_frame_dsm(p)
+    applied_dl = res.primary_vertical_applied_kn["DL"]
+    rxn_dl = res.primary_vertical_reactions_kn["DL"]
+    assert abs(rxn_dl - applied_dl) / max(applied_dl, 1.0) < 0.001
+
+
+def test_benchmark_15_staad_benchmark_diff_endpoint_nondestructive(tmp_path, monkeypatch):
+    """Verify POST /design/benchmark-staad returns structured variance rows without mutating saved DSM design."""
+    from fastapi.testclient import TestClient
+    from backend.app.main import app
+    from backend.app import storage
+
+    vol = tmp_path / "bench_api"
+    monkeypatch.setenv("DATA_DIR", str(vol))
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+
+    p = _make_simple_portal_project(span_x=5.0, span_z=4.0, height_m=3.2, n_storeys=1)
+    p.project_info.project_id = "VV-API-01"
+    storage.save_project(p)
+
+    client = TestClient(app)
+    r_run = client.post("/api/projects/VV-API-01/design/run", json={})
+    assert r_run.status_code == 200
+    assert r_run.json()["source"] == "internal_dsm"
+
+    # Minimal synthetic STAAD .anl output matching node 1..4 supports and member 1..4
+    anl_sample = (
+        "SUPPORT REACTIONS -UNIT KN METE\n"
+        "JOINT  LOAD       FORCE-X       FORCE-Y       FORCE-Z       MOM-X       MOM-Y       MOM-Z\n"
+        "    1     9          0.50         45.00          0.40        1.20        0.00        1.50\n"
+        "    2     9         -0.50         45.00          0.40        1.20        0.00       -1.50\n"
+        "    3     9          0.50         45.00         -0.40       -1.20        0.00        1.50\n"
+        "    4     9         -0.50         45.00         -0.40       -1.20        0.00       -1.50\n"
+    )
+    r_bench = client.post(
+        "/api/projects/VV-API-01/design/benchmark-staad",
+        files={"file": ("pilot.anl", anl_sample.encode("utf-8"), "text/plain")},
+    )
+    assert r_bench.status_code == 200, r_bench.text
+    body = r_bench.json()
+    assert body["total_metrics"] == 10
+    assert len(body["rows"]) == 10
+    # Confirm saved project remained internal_dsm (non-destructive)
+    reloaded = storage.load_project("VV-API-01")
+    assert reloaded.analysis_design.source == "internal_dsm"
+
+
+def test_benchmark_16_nscp2015_response_spectrum_cqc_and_sdof_exact():
+    """Verify NSCP 2015 Fig. 208-3 spectrum Sa(T), exact SDOF period T=2*pi*sqrt(m/k), CQC, and Sec. 208.5.3.5 scaling."""
+    import numpy as np
+    from backend.app.design.response_spectrum import (
+        G_ACCEL,
+        nscp2015_spectral_accel_g,
+        solve_condensed_modal_rsa,
+    )
+
+    # 1. Exact NSCP Fig. 208-3 curve checks (Ca=0.44, Cv=0.64 -> Ts=0.5818s, T0=0.1164s)
+    ca, cv = 0.44, 0.64
+    assert abs(nscp2015_spectral_accel_g(0.0, ca, cv) - ca) < 1e-6
+    assert abs(nscp2015_spectral_accel_g(0.30, ca, cv) - 2.5 * ca) < 1e-6
+    assert abs(nscp2015_spectral_accel_g(1.00, ca, cv) - cv / 1.00) < 1e-6
+
+    # 2. Exact SDOF natural period T = 2*pi*sqrt(m/k)
+    k_sdof = 40000.0  # kN/m
+    w_sdof = 981.0    # kN -> m = 100 tonnes
+    t_exact = 2.0 * math.pi * math.sqrt((w_sdof / G_ACCEL) / k_sdof)  # 0.314159 s
+    sdof_res = solve_condensed_modal_rsa(
+        np.array([[k_sdof]]), [w_sdof], ["ROOF"], ca, cv, 1.0, 8.5, 100.0, "X"
+    )
+    assert abs(sdof_res["modes"][0].period_sec - t_exact) / t_exact < 0.002
+    assert abs(sdof_res["total_mass_pct"] - 100.0) < 0.1
+
+    # 3. End-to-end 3-storey 3D frame with use_response_spectrum=True
+    p = _make_simple_portal_project(span_x=6.0, span_z=5.0, height_m=3.5, n_storeys=3)
+    p.load_generation.seismic.use_response_spectrum = True
+    res = solve_frame_dsm(p)
+    rsa = res.response_spectrum_summary
+    assert rsa is not None and rsa.active is True
+    assert len(rsa.modes_x) == 3 and len(rsa.modes_z) == 3
+    assert rsa.modes_x[0].period_sec > rsa.modes_x[1].period_sec > rsa.modes_x[2].period_sec
+    assert rsa.total_mass_participation_x_pct >= 99.0
+    assert rsa.total_mass_participation_z_pct >= 99.0
+    assert rsa.v_rsa_scaled_x_kn >= 0.899 * rsa.v_static_x_kn
+    assert rsa.v_rsa_scaled_z_kn >= 0.899 * rsa.v_static_z_kn

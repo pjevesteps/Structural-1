@@ -1267,6 +1267,64 @@ export default function DesignReview({ project, onClose, onUpdated }) {
           {/* TAB 2: STORY DRIFT & SUPPORT REACTIONS */}
           {activeTab === "drift" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+              {ad?.response_spectrum_summary && (
+                <div className="geom-panel">
+                  <div className="geom-panel-head">
+                    <div>
+                      <strong>
+                        NSCP 2015 Section 208.5.3 · Dynamic Modal &amp; Response Spectrum Analysis (
+                        {ad.response_spectrum_summary.combination_method}, 5% Damping)
+                      </strong>
+                      <small>
+                        Status: {ad.response_spectrum_summary.active ? "ACTIVE (Driving Seismic Forces)" : "DIAGNOSTIC MODAL PREVIEW (Enable in Module 05 to drive EX/EZ)"} ·{" "}
+                        T0 = {ad.response_spectrum_summary.t0_sec}s, Ts = {ad.response_spectrum_summary.ts_sec}s ·{" "}
+                        Mass Participation X/Z: {ad.response_spectrum_summary.total_mass_participation_x_pct}% / {ad.response_spectrum_summary.total_mass_participation_z_pct}%
+                      </small>
+                    </div>
+                    <span className={`status-pill ${ad.response_spectrum_summary.active ? "pass" : "warn"}`}>
+                      {ad.response_spectrum_summary.active ? "RSA ACTIVE" : "ELFP + MODAL"}
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 8, fontSize: 12, color: "#cbd5e1" }}>
+                    <span>
+                      <strong>X-Dir:</strong> V_static = {ad.response_spectrum_summary.v_static_x_kn.toLocaleString()} kN | V_RSA(unscaled) = {ad.response_spectrum_summary.v_rsa_unscaled_x_kn.toLocaleString()} kN | SF = {ad.response_spectrum_summary.scale_factor_x} → <strong>{ad.response_spectrum_summary.v_rsa_scaled_x_kn.toLocaleString()} kN</strong>
+                    </span>
+                    <span>
+                      <strong>Z-Dir:</strong> V_static = {ad.response_spectrum_summary.v_static_z_kn.toLocaleString()} kN | V_RSA(unscaled) = {ad.response_spectrum_summary.v_rsa_unscaled_z_kn.toLocaleString()} kN | SF = {ad.response_spectrum_summary.scale_factor_z} → <strong>{ad.response_spectrum_summary.v_rsa_scaled_z_kn.toLocaleString()} kN</strong>
+                    </span>
+                  </div>
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Dir</th>
+                          <th>Mode</th>
+                          <th style={{ textAlign: "right" }}>Period T (s)</th>
+                          <th style={{ textAlign: "right" }}>Freq f (Hz)</th>
+                          <th style={{ textAlign: "right" }}>Sa (g)</th>
+                          <th style={{ textAlign: "right" }}>Mass Part. (%)</th>
+                          <th style={{ textAlign: "right" }}>Cumul. Mass (%)</th>
+                          <th style={{ textAlign: "right" }}>Modal V (kN)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[...(ad.response_spectrum_summary.modes_x || []), ...(ad.response_spectrum_summary.modes_z || [])].map((m) => (
+                          <tr key={`${m.direction}-${m.mode_no}`}>
+                            <td>{m.direction}</td>
+                            <td>Mode {m.mode_no}</td>
+                            <td style={{ textAlign: "right" }}>{m.period_sec.toFixed(4)}</td>
+                            <td style={{ textAlign: "right" }}>{m.frequency_hz.toFixed(3)}</td>
+                            <td style={{ textAlign: "right" }}>{m.sa_g.toFixed(4)}</td>
+                            <td style={{ textAlign: "right" }}>{m.mass_participation_pct.toFixed(1)}%</td>
+                            <td style={{ textAlign: "right" }}>{m.cumulative_mass_pct.toFixed(1)}%</td>
+                            <td style={{ textAlign: "right" }}>{m.modal_base_shear_kn.toLocaleString()}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
               <div className="geom-panel">
                 <div className="geom-panel-head">
                   <div>

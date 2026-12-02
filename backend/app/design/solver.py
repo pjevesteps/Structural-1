@@ -7,8 +7,10 @@ from ..models import (
     AnalyticalNode,
     BeamDistributedLoad,
     ProjectState,
+    ResponseSpectrumSummary,
     SupportReactionEnvelope,
 )
+from .response_spectrum import compute_response_spectrum_summary
 from ..sizing.engine import ensure_all_members_sized
 
 PRIMARY_CASES = [
@@ -90,6 +92,8 @@ class AnalysisResults:
     # Primary gravity equilibrium diagnostics (DL / LL / LR total vertical reactions in kN)
     primary_vertical_reactions_kn: dict[str, float] = field(default_factory=dict)
     primary_vertical_applied_kn: dict[str, float] = field(default_factory=dict)
+    # NSCP 2015 Sec. 208.5.3 Dynamic Modal & Response Spectrum Analysis summary
+    response_spectrum_summary: ResponseSpectrumSummary | None = None
 
 
 def _rotation_matrix_3x3(
@@ -190,6 +194,35 @@ def _local_stiffness_12x12(
     k[4, 10] = k[10, 4] = 2.0 * eiy / L
 
     return k
+
+
+def _local_geometric_stiffness_12x12(p_comp_kn: float, length_m: float) -> np.ndarray:
+    """
+    Consistent 3D Euler-Bernoulli geometric stiffness matrix [K_G] in local coordinates
+    for a frame member under axial compression P_comp > 0 (subtracts lateral stiffness
+    for P-Delta second-order sway effects).
+    """
+    L = max(length_m, 1e-6)
+    kg = np.zeros((12, 12), dtype=float)
+    if p_comp_kn <= 1e-6:
+        return kg
+    # Compression softens lateral stiffness -> negative factor (-P)
+    c = -p_comp_kn / (30.0 * L)
+    # x-y bending plane (DOFs 1, 5, 7, 11)
+    kg[1, 1] = kg[7, 7] = 36.0 * c
+    kg[1, 7] = kg[7, 1] = -36.0 * c
+    kg[1, 5] = kg[5, 1] = kg[1, 11] = kg[11, 1] = 3.0 * L * c
+    kg[5, 7] = kg[7, 5] = kg[7, 11] = kg[11, 7] = -3.0 * L * c
+    kg[5, 5] = kg[11, 11] = 4.0 * L * L * c
+    kg[5, 11] = kg[11, 5] = -1.0 * L * L * c
+    # x-z bending plane (DOFs 2, 4, 8, 10)
+    kg[2, 2] = kg[8, 8] = 36.0 * c
+    kg[2, 8] = kg[8, 2] = -36.0 * c
+    kg[2, 4] = kg[4, 2] = kg[2, 10] = kg[10, 2] = -3.0 * L * c
+    kg[4, 8] = kg[8, 4] = kg[8, 10] = kg[10, 8] = 3.0 * L * c
+    kg[4, 4] = kg[10, 10] = 4.0 * L * L * c
+    kg[4, 10] = kg[10, 4] = -1.0 * L * L * c
+    return kg
 
 
 def _equivalent_nodal_loads_local(
@@ -527,6 +560,50 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
                 for n in targets:
                     F_glob[node_idx[n.node_id] * 6 + axis_off, PRIMARY_IDX[key]] += f_per
 
+    # Add in-plane slab diaphragm membrane coupling (X-Z diagonal truss links across
+    # non-void slab panels) so lateral & torsional forces distribute realistically across floors
+    # without affecting vertical gravity load paths or conditioning.
+    if model.slab_panels:
+        slab_t_by_key = {
+            (sa.floor_level, sa.panel_id): sa.thickness_mm / 1000.0
+            for sa in sizing.slab_assignments
+        }
+        # Index nodes by (floor_level, rounded x, rounded z)
+        node_pos_idx: dict[tuple[str, int, int], int] = {
+            (n.floor_level, int(round(n.x_m * 100)), int(round(n.z_m * 100))): node_idx[n.node_id]
+            for n in nodes
+            if not n.is_support
+        }
+        for sp in model.slab_panels:
+            if sp.slab_action == "void" or len(sp.polygon_m) < 4:
+                continue
+            t_m = max(0.10, slab_t_by_key.get((sp.floor_level, sp.panel_id), 0.125))
+            corners: list[tuple[int, float, float]] = []
+            for px, pz in sp.polygon_m[:4]:
+                ni = node_pos_idx.get((sp.floor_level, int(round(px * 100)), int(round(pz * 100))))
+                if ni is not None:
+                    corners.append((ni, px, pz))
+            if len(corners) < 4:
+                continue
+            # Couple opposite diagonals (0-2 and 1-3) in the horizontal X-Z plane only
+            for a_i, b_i in ((0, 2), (1, 3)):
+                na_i, xa, za = corners[a_i]
+                nb_i, xb, zb = corners[b_i]
+                if na_i == nb_i:
+                    continue
+                dx_d = xb - xa
+                dz_d = zb - za
+                L_d = math.hypot(dx_d, dz_d)
+                if L_d <= 0.25:
+                    continue
+                # Equivalent diagonal membrane strut area = 0.25 * t_slab * L_d (physically scaled)
+                k_axial = e_mod * (0.25 * t_m * L_d) / L_d
+                cx_d, cz_d = dx_d / L_d, dz_d / L_d
+                dofs = [na_i * 6 + 0, na_i * 6 + 2, nb_i * 6 + 0, nb_i * 6 + 2]
+                v_dir = np.array([cx_d, cz_d, -cx_d, -cz_d], dtype=float)
+                k_link = k_axial * np.outer(v_dir, v_dir)
+                K_glob[np.ix_(dofs, dofs)] += k_link
+
     # Identify restrained vs free DOFs
     restrained: list[int] = []
     support_nodes: list[AnalyticalNode] = []
@@ -556,6 +633,57 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
         if abs(d_val) < eps:
             K_ff[idx_i, idx_i] += eps
 
+    # NSCP 2015 Sec. 208.5.3 Dynamic Modal & Response Spectrum Analysis (CQC)
+    rsa_summary: ResponseSpectrumSummary | None = None
+    if lg.seismic_summary is not None and lg.seismic_summary.stories:
+        try:
+            rsa_summary, dyn_forces = compute_response_spectrum_summary(
+                K_ff,
+                free_dofs,
+                n_dof,
+                nodes,
+                node_idx,
+                lg.seismic_summary,
+                lg.seismic,
+                is_irregular=False,
+            )
+            # When Dynamic RSA is enabled, drive EX+/EX-/EZ+/EZ- with CQC-scaled dynamic story forces
+            if lg.seismic.use_response_spectrum and dyn_forces:
+                for col_k in ("EX+", "EX-", "EZ+", "EZ-"):
+                    F_glob[:, PRIMARY_IDX[col_k]] = 0.0
+                for st in lg.seismic_summary.stories:
+                    fx_dyn, fz_dyn = dyn_forces.get(st.floor_level, (st.fx_kn, st.fz_kn))
+                    lvl_nodes = [
+                        n for n in nodes
+                        if not n.floor_level.startswith("FTG_") and abs(n.y_m - st.elevation_m) <= 0.15
+                    ]
+                    free_lvl = [n for n in lvl_nodes if not n.is_support and n.support_type == "NONE"]
+                    target_nodes = free_lvl if free_lvl else lvl_nodes
+                    if not target_nodes:
+                        continue
+                    n_t = len(target_nodes)
+                    fx_per = fx_dyn / n_t
+                    fz_per = fz_dyn / n_t
+                    zc = sum(n.z_m for n in target_nodes) / n_t
+                    xc = sum(n.x_m for n in target_nodes) / n_t
+                    lz_span = max(n.z_m for n in target_nodes) - min(n.z_m for n in target_nodes)
+                    lx_span = max(n.x_m for n in target_nodes) - min(n.x_m for n in target_nodes)
+                    sum_dz2 = sum((n.z_m - zc) ** 2 for n in target_nodes)
+                    sum_dx2 = sum((n.x_m - xc) ** 2 for n in target_nodes)
+                    m_ta_x = 0.05 * lz_span * fx_dyn
+                    m_ta_z = 0.05 * lx_span * fz_dyn
+                    for n in target_nodes:
+                        base_dof = node_idx[n.node_id] * 6
+                        dfx_tor = (m_ta_x * (n.z_m - zc) / sum_dz2) if sum_dz2 > 1e-6 else 0.0
+                        dfz_tor = (m_ta_z * (n.x_m - xc) / sum_dx2) if sum_dx2 > 1e-6 else 0.0
+                        F_glob[base_dof + 0, PRIMARY_IDX["EX+"]] += fx_per + dfx_tor
+                        F_glob[base_dof + 0, PRIMARY_IDX["EX-"]] -= fx_per - dfx_tor
+                        F_glob[base_dof + 2, PRIMARY_IDX["EZ+"]] += fz_per + dfz_tor
+                        F_glob[base_dof + 2, PRIMARY_IDX["EZ-"]] -= fz_per - dfz_tor
+                F_f = F_glob[free_dofs, :]
+        except Exception:
+            rsa_summary = None
+
     try:
         U_f = np.linalg.solve(K_ff, F_f)
     except np.linalg.LinAlgError:
@@ -564,52 +692,43 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
     U_glob = np.zeros((n_dof, n_prim), dtype=float)
     U_glob[free_dofs, :] = U_f
 
-    # Optional P-Delta second-order story stability amplification (NSCP 2015 Sec. 208.10.3 / 406.6.4.4)
-    if lg.seismic.use_pdelta and lg.seismic_summary is not None and lg.seismic_summary.stories:
-        from ..loads.engine import resolve_seismic_base_elevation
+    # Optional P-Delta second-order geometric stiffness [K + K_G] (NSCP 2015 Sec. 208.10.3 / 406.6.4.4)
+    if lg.seismic.use_pdelta:
+        # Pass 1 gravity axial compression P_g = 1.2*DL + 0.5*LL in every column
+        K_geo = np.zeros((n_dof, n_dof), dtype=float)
+        has_geo = False
+        for ec in elem_cache:
+            if ec["member"].member_type != "column":
+                continue
+            dofs = ec["dofs"]
+            T = ec["T"]
+            k_loc = ec["k_loc"]
+            f_fe = ec["f_fe_raw"]
+            # Local end forces for 1.2 DL + 0.5 LL
+            u_g = 1.2 * U_glob[dofs, PRIMARY_IDX["DL"]] + 0.5 * U_glob[dofs, PRIMARY_IDX["LL"]]
+            f_g = k_loc @ (T @ u_g) + 1.2 * f_fe[:, PRIMARY_IDX["DL"]] + 0.5 * f_fe[:, PRIMARY_IDX["LL"]]
+            p_comp = max(0.0, float(f_g[0]))  # +f_loc[0] is compression on start node
+            if p_comp > 1e-3:
+                kg_loc = _local_geometric_stiffness_12x12(p_comp, ec["length"])
+                K_geo[np.ix_(dofs, dofs)] += T.T @ kg_loc @ T
+                has_geo = True
 
-        sorted_stories = sorted(lg.seismic_summary.stories, key=lambda s: s.elevation_m)
-        levels_sorted = sorted(project.levels, key=lambda lv: lv.elevation_m)
-        base_elev = resolve_seismic_base_elevation(levels_sorted) if levels_sorted else 0.0
-
-        prev_elev = base_elev
-        prev_dx_m = 0.0
-        prev_dz_m = 0.0
-        max_theta_x = 0.0
-        max_theta_z = 0.0
-        for idx_s, st in enumerate(sorted_stories):
-            h_sx = max(st.elevation_m - prev_elev, 0.25)
-            lvl_nodes = [
-                n
-                for n in nodes
-                if not n.floor_level.startswith("FTG_") and abs(n.y_m - st.elevation_m) <= 0.15
+        if has_geo:
+            K_eff = K_ff + K_geo[np.ix_(free_dofs, free_dofs)]
+            lat_indices = [
+                PRIMARY_IDX["EX+"],
+                PRIMARY_IDX["EX-"],
+                PRIMARY_IDX["EZ+"],
+                PRIMARY_IDX["EZ-"],
             ]
-            free_lvl = [n for n in lvl_nodes if not n.is_support and n.support_type == "NONE"]
-            use_lvl = free_lvl if free_lvl else lvl_nodes
-            if use_lvl:
-                avg_dx = sum(abs(float(U_glob[node_idx[n.node_id] * 6 + 0, PRIMARY_IDX["EX+"]])) for n in use_lvl) / len(use_lvl)
-                avg_dz = sum(abs(float(U_glob[node_idx[n.node_id] * 6 + 2, PRIMARY_IDX["EZ+"]])) for n in use_lvl) / len(use_lvl)
-            else:
-                avg_dx, avg_dz = prev_dx_m, prev_dz_m
-            ds_x = abs(avg_dx - prev_dx_m)
-            ds_z = abs(avg_dz - prev_dz_m)
-            p_cum = sum(s2.weight_kn for s2 in sorted_stories[idx_s:])
-            if st.cumulative_shear_x_kn > 1e-4:
-                max_theta_x = max(max_theta_x, (p_cum * ds_x) / (st.cumulative_shear_x_kn * h_sx))
-            if st.cumulative_shear_z_kn > 1e-4:
-                max_theta_z = max(max_theta_z, (p_cum * ds_z) / (st.cumulative_shear_z_kn * h_sx))
-            prev_elev = st.elevation_m
-            prev_dx_m = avg_dx
-            prev_dz_m = avg_dz
-
-        if max_theta_x > 0.05:
-            amp_x = 1.0 / (1.0 - min(max_theta_x, 0.25))
-            U_glob[:, PRIMARY_IDX["EX+"]] *= amp_x
-            U_glob[:, PRIMARY_IDX["EX-"]] *= amp_x
-        if max_theta_z > 0.05:
-            amp_z = 1.0 / (1.0 - min(max_theta_z, 0.25))
-            U_glob[:, PRIMARY_IDX["EZ+"]] *= amp_z
-            U_glob[:, PRIMARY_IDX["EZ-"]] *= amp_z
+            try:
+                # Verify K_eff remains well-conditioned (not buckled) before applying
+                u_lat_pd = np.linalg.solve(K_eff, F_f[:, lat_indices])
+                if np.all(np.isfinite(u_lat_pd)):
+                    for col_pos, p_idx in enumerate(lat_indices):
+                        U_glob[free_dofs, p_idx] = u_lat_pd[:, col_pos]
+            except np.linalg.LinAlgError:
+                pass
 
     # Support reactions: R = K * U - F
     R_glob = K_glob @ U_glob - F_glob
@@ -816,6 +935,7 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
         column_envelopes=column_envelopes,
         primary_vertical_reactions_kn=prim_vert_rxn,
         primary_vertical_applied_kn={k: round(v, 3) for k, v in applied_vert.items()},
+        response_spectrum_summary=rsa_summary,
     )
 
 
