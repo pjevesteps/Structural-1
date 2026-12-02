@@ -1453,9 +1453,23 @@ def _draw_detail_item(
         msp.add_line((tx1, ty1), (tx1 - hk * 0.6, ty1 - hk), dxfattribs={"layer": "S-REBAR"})
 
         bar_r = max(0.85 * k, (d_cbar * 0.5) * c_scale)
-        pts = [(tx0 + bar_r, ty0 + bar_r), (tx1 - bar_r, ty0 + bar_r), (tx1 - bar_r, ty1 - bar_r), (tx0 + bar_r, ty1 - bar_r)]
-        if n_cbars >= 8:
-            pts += [(cx, ty0 + bar_r), (cx, ty1 - bar_r), (tx0 + bar_r, cy), (tx1 - bar_r, cy)]
+        bx0, bx1 = tx0 + bar_r, tx1 - bar_r
+        by0, by1 = ty0 + bar_r, ty1 - bar_r
+        pairs = max(0, (n_cbars - 4) // 2)
+        is_sq = abs(cb_mm - ch_mm) <= 0.12 * max(cb_mm, ch_mm, 1.0)
+        nx = (pairs + 1) // 2 if is_sq else round(pairs * (cb_mm / max(cb_mm + ch_mm, 1.0)))
+        ny = pairs - nx
+        if pairs >= 2 and nx == 0:
+            nx, ny = 1, pairs - 1
+        if pairs >= 2 and ny == 0:
+            ny, nx = 1, pairs - 1
+        pts = [(bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1)]
+        for i in range(1, nx + 1):
+            px = bx0 + (i * (bx1 - bx0)) / (nx + 1)
+            pts.extend([(px, by0), (px, by1)])
+        for j in range(1, ny + 1):
+            py = by0 + (j * (by1 - by0)) / (ny + 1)
+            pts.extend([(bx0, py), (bx1, py)])
         for bx, by in pts:
             msp.add_circle((bx, by), radius=bar_r, dxfattribs={"layer": "S-REBAR"})
 

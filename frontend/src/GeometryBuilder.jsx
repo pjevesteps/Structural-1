@@ -78,6 +78,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
   const [rwStartNodeId, setRwStartNodeId] = useState(null);
   const [rwHeightM, setRwHeightM] = useState("2.8");
   const [rwBackfillSide, setRwBackfillSide] = useState("exterior");
+  const [rwChainMode, setRwChainMode] = useState(true);
   const [selectedEntity, setSelectedEntity] = useState(null);
   const [selectedMemberIds, setSelectedMemberIds] = useState([]);
   const [selectedIssueIdx, setSelectedIssueIdx] = useState(null);
@@ -1265,9 +1266,11 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
         }),
       });
       setFullProject((prev) => (prev ? { ...prev, analysis_design: updatedAd } : prev));
-      setRwStartNodeId(null);
+      setRwStartNodeId(rwChainMode ? endNid : null);
       setNotice(
-        `Placed retaining wall ${wallId} on ${activeFloor || na.floor_level} (L=${lenM.toFixed(2)} m, H=${hVal.toFixed(2)} m) — synced with Tab 8 & 3D view.`
+        rwChainMode
+          ? `Placed ${wallId} (L=${lenM.toFixed(2)}m, H=${hVal.toFixed(2)}m). Chain active from N${endNid} — click next node or Finish Chain.`
+          : `Placed retaining wall ${wallId} on ${activeFloor || na.floor_level} (L=${lenM.toFixed(2)} m, H=${hVal.toFixed(2)} m) — synced with Tab 8 & 3D view.`
       );
       if (onUpdated) await onUpdated();
     } catch (e) {
@@ -1789,9 +1792,26 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                       <option value="right">Right</option>
                     </select>
                   </label>
+                  <label className="pdf-check-chip" title="Keep chaining from the previous end node to trace a perimeter continuously">
+                    <input
+                      type="checkbox"
+                      checked={rwChainMode}
+                      onChange={(e) => setRwChainMode(e.target.checked)}
+                    />
+                    <span>Chain Mode</span>
+                  </label>
+                  {rwStartNodeId !== null && (
+                    <button
+                      type="button"
+                      className="mini-btn on-reject"
+                      onClick={() => setRwStartNodeId(null)}
+                    >
+                      Finish Chain
+                    </button>
+                  )}
                   <small className="pdf-hint">
                     {rwStartNodeId
-                      ? `Start N${rwStartNodeId} selected — click end node on ${activeFloor} to place & design wall.`
+                      ? `Start N${rwStartNodeId} selected — click next node on ${activeFloor} to place wall.`
                       : "Click start node, then end node on 2D plan to place a retaining wall."}
                   </small>
                 </div>

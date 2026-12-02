@@ -164,21 +164,63 @@ function CrossSectionBlueprint({ entity, data }) {
     const ix1 = x0 + rw - cov - rDot - 1;
     const iy0 = y0 + cov + rDot + 1;
     const iy1 = y0 + rh - cov - rDot - 1;
+    // Symmetric perimeter distribution (4 corners + balanced pairs on X/Y faces)
+    // e.g. 8 bars -> 3/side, 12 bars -> 4/side, 16 bars -> 5/side
+    const pairs = Math.max(0, Math.floor((bars.n - 4) / 2));
+    const isSquare = Math.abs(bw - bh) <= 0.12 * Math.max(bw, bh);
+    let nx = isSquare ? Math.ceil(pairs / 2) : Math.round(pairs * (bw / (bw + bh)));
+    let ny = pairs - nx;
+    if (pairs >= 2 && nx === 0) { nx = 1; ny = pairs - 1; }
+    if (pairs >= 2 && ny === 0) { ny = 1; nx = pairs - 1; }
     const pts = [
       [ix0, iy0], [ix1, iy0], [ix1, iy1], [ix0, iy1],
     ];
-    if (bars.n >= 8) {
-      pts.push([cx, iy0], [cx, iy1], [ix0, cy], [ix1, cy]);
+    for (let i = 1; i <= nx; i += 1) {
+      const px = ix0 + (i * (ix1 - ix0)) / (nx + 1);
+      pts.push([px, iy0], [px, iy1]);
     }
-    if (bars.n >= 12) {
-      const mx1 = ix0 + (ix1 - ix0) / 3;
-      const mx2 = ix0 + (2 * (ix1 - ix0)) / 3;
-      pts.push([mx1, iy0], [mx2, iy0], [mx1, iy1], [mx2, iy1]);
+    for (let j = 1; j <= ny; j += 1) {
+      const py = iy0 + (j * (iy1 - iy0)) / (ny + 1);
+      pts.push([ix0, py], [ix1, py]);
     }
     return (
       <svg className="pdv-blueprint-svg" viewBox={`0 0 ${W} ${H}`} aria-label="Column cross-section blueprint">
         <rect x={x0} y={y0} width={rw} height={rh} fill="#111c2d" stroke="#22d3ee" strokeWidth="1.8" />
         <rect x={x0 + cov} y={y0 + cov} width={rw - 2 * cov} height={rh - 2 * cov} rx="3" fill="none" stroke="#38bdf8" strokeWidth="1.2" />
+        {/* Inner SMRF crossties / diamond tie for >= 8 bars */}
+        {nx === 1 && ny === 1 && (
+          <polygon
+            points={`${cx},${iy0} ${ix1},${cy} ${cx},${iy1} ${ix0},${cy}`}
+            fill="none"
+            stroke="#38bdf8"
+            strokeWidth="0.9"
+            strokeOpacity="0.65"
+          />
+        )}
+        {nx >= 2 && (
+          <line
+            x1={ix0 + (ix1 - ix0) / (nx + 1)}
+            y1={iy0}
+            x2={ix0 + (ix1 - ix0) / (nx + 1)}
+            y2={iy1}
+            stroke="#38bdf8"
+            strokeWidth="0.85"
+            strokeOpacity="0.55"
+            strokeDasharray="3 2"
+          />
+        )}
+        {ny >= 2 && (
+          <line
+            x1={ix0}
+            y1={iy0 + (iy1 - iy0) / (ny + 1)}
+            x2={ix1}
+            y2={iy0 + (iy1 - iy0) / (ny + 1)}
+            stroke="#38bdf8"
+            strokeWidth="0.85"
+            strokeOpacity="0.55"
+            strokeDasharray="3 2"
+          />
+        )}
         {/* 135-deg seismic hook */}
         <line x1={x0 + rw - cov} y1={y0 + cov} x2={x0 + rw - cov - 8} y2={y0 + cov + 8} stroke="#38bdf8" strokeWidth="1.2" />
         {pts.map(([px, py], i) => (
@@ -187,7 +229,7 @@ function CrossSectionBlueprint({ entity, data }) {
         <line x1={x0} y1={y0 + rh + 14} x2={x0 + rw} y2={y0 + rh + 14} stroke="#64748b" strokeWidth="1" />
         <text x={cx} y={y0 + rh + 26} textAnchor="middle" fill="#94a3b8" fontSize="10">{bw.toFixed(0)} × {bh.toFixed(0)} mm</text>
         <text x={cx} y={14} textAnchor="middle" fill="#cbd5e1" fontSize="10" fontWeight="600">
-          COLUMN SECTION · {data.section_id} ({data.main_bars})
+          COLUMN SECTION · {data.section_id} ({data.main_bars} · {nx + 2}×{ny + 2})
         </text>
       </svg>
     );

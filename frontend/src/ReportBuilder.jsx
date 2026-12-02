@@ -806,6 +806,88 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
           {/* TAB 1: REPORT SETUP & SIGNATORY */}
           {activeTab === "setup" && (
             <div className="geom-panel">
+              {busy && (
+                <div className="notice" style={{ marginBottom: 10, borderLeft: "3px solid #38bdf8" }}>
+                  <strong>Generating OBO Report...</strong> Rendering 3D/2D Views, Column P-M Curves &amp; Drift Charts → Compiling 2-Pass PDF &amp; DOCX...
+                </div>
+              )}
+
+              {/* Pre-Permit Readiness Checklist */}
+              {fullProject?.analysis_design && (() => {
+                const ad = fullProject.analysis_design;
+                const failCount =
+                  (ad.beam_designs || []).filter((b) => b.status === "FAIL").length +
+                  (ad.column_designs || []).filter((c) => c.status === "FAIL").length +
+                  (ad.footing_designs || []).filter((f) => f.status === "FAIL").length +
+                  (ad.retaining_wall_designs || []).filter((r) => r.status === "FAIL").length;
+                const clashCount = (ad.validation_issues || []).filter((i) =>
+                  String(i.code || "").includes("CLASH")
+                ).length;
+                const effQa =
+                  Math.abs((ad.params?.soil_bearing_qa_kpa || 150) - 150) > 0.01
+                    ? ad.params.soil_bearing_qa_kpa
+                    : fullProject.soil_investigation?.allowable_bearing_kpa || 150;
+                const hasPrcPtr = Boolean(
+                  String(signatory.engineer_name || "").trim() &&
+                    String(signatory.prc_license_no || "").trim() &&
+                    String(signatory.ptr_no || "").trim()
+                );
+                const checks = [
+                  {
+                    label: failCount === 0 ? "0 Failing Members" : `${failCount} Failing Member(s)`,
+                    ok: failCount === 0,
+                  },
+                  {
+                    label: clashCount === 0 ? "0 Footing Clashes" : `${clashCount} Clash Warning(s)`,
+                    ok: clashCount === 0,
+                  },
+                  {
+                    label: `Soil qa = ${Number(effQa).toFixed(0)} kPa`,
+                    ok: Number(effQa) > 0,
+                  },
+                  {
+                    label: hasPrcPtr ? "PRC & PTR Complete" : "Fill PRC / PTR Below",
+                    ok: hasPrcPtr,
+                  },
+                ];
+                return (
+                  <div
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      alignItems: "center",
+                      gap: 8,
+                      padding: "8px 12px",
+                      marginBottom: 12,
+                      borderRadius: 6,
+                      background: "rgba(15, 23, 42, 0.55)",
+                      border: "1px solid #334155",
+                    }}
+                  >
+                    <small style={{ fontWeight: 700, color: "#94a3b8", marginRight: 4 }}>
+                      PRE-PERMIT CHECKLIST:
+                    </small>
+                    {checks.map((c) => (
+                      <span
+                        key={c.label}
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          background: c.ok ? "rgba(16, 185, 129, 0.16)" : "rgba(245, 158, 11, 0.18)",
+                          color: c.ok ? "#34d399" : "#fbbf24",
+                          border: `1px solid ${c.ok ? "rgba(16,185,129,0.4)" : "rgba(245,158,11,0.45)"}`,
+                        }}
+                      >
+                        {c.ok ? "✓ " : "⚠ "}
+                        {c.label}
+                      </span>
+                    ))}
+                  </div>
+                );
+              })()}
+
               <div className="geom-panel-head">
                 <div>
                   <strong>Engineer Sign &amp; Seal Block (NBCP PD 1096 / OBO Permit)</strong>

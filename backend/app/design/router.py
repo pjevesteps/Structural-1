@@ -456,3 +456,115 @@ def delete_merged_footing(project_id: str, combined_id: str):
     recompute_foundations_in_place(project)
     storage.save_project(project)
     return project.analysis_design
+
+
+def _extract_benchmark_metrics(ad: AnalysisDesignState) -> dict[str, float]:
+    sum_ry = sum(r.max_asd_fy_kn for r in ad.support_reactions)
+    max_ry = max((r.max_asd_fy_kn for r in ad.support_reactions), default=0.0)
+    max_dr = max(
+        (max(d.drift_ratio_x, d.drift_ratio_z) for d in ad.story_drifts),
+        default=0.0,
+    )
+    max_b_neg = max(
+        (max(b.mu_neg_start_knm, b.mu_neg_end_knm) for b in ad.beam_designs),
+        default=0.0,
+    )
+    max_b_pos = max((b.mu_pos_mid_knm for b in ad.beam_designs), default=0.0)
+    max_b_v = max((b.vu_max_kn for b in ad.beam_designs), default=0.0)
+    max_c_pu = max((c.pu_max_kn for c in ad.column_designs), default=0.0)
+    max_c_mu = max(
+        (max(c.mux_max_knm, c.muy_max_knm) for c in ad.column_designs),
+        default=0.0,
+    )
+    beam_pass_pct = (
+        100.0 * sum(1 for b in ad.beam_designs if b.status == "PASS") / len(ad.beam_designs)
+        if ad.beam_designs
+        else 100.0
+    )
+    col_pass_pct = (
+        100.0 * sum(1 for c in ad.column_designs if c.status == "PASS") / len(ad.column_designs)
+        if ad.column_designs
+        else 100.0
+    )
+    return {
+        "sum_ry_asd_kn": round(sum_ry, 2),
+        "max_ry_asd_kn": round(max_ry, 2),
+        "max_drift_ratio": round(max_dr, 3),
+        "max_beam_mu_neg_knm": round(max_b_neg, 2),
+        "max_beam_mu_pos_knm": round(max_b_pos, 2),
+        "max_beam_vu_kn": round(max_b_v, 2),
+        "max_col_pu_kn": round(max_c_pu, 2),
+        "max_col_mu_knm": round(max_c_mu, 2),
+        "beam_pass_pct": round(beam_pass_pct, 1),
+        "col_pass_pct": round(col_pass_pct, 1),
+    }
+
+
+@router.post("/benchmark-staad")
+async def benchmark_staad_vs_dsm(project_id: str, file: UploadFile = File(...)):
+    """
+    Non-destructively compare an uploaded STAAD.Pro .anl output against our built-in
+    3D DSM solver on the exact same project model, returning metric-by-metric % variance.
+    """
+    project = _load_or_404(project_id)
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded .anl file is empty.")
+    anl_text = raw_bytes.decode("utf-8", errors="replace")
+
+    try:
+        staad_proj = project.model_copy(deep=True)
+        staad_state, _ = run_design_from_anl(
+            staad_proj,
+            anl_text=anl_text,
+            filename=file.filename or "benchmark.anl",
+        )
+        if project.analysis_design.generated_at is not None and project.analysis_design.source == "internal_dsm":
+            dsm_state = project.analysis_design
+        else:
+            dsm_proj = project.model_copy(deep=True)
+            dsm_state, _ = run_analysis_and_design(dsm_proj)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    m_staad = _extract_benchmark_metrics(staad_state)
+    m_dsm = _extract_benchmark_metrics(dsm_state)
+
+    metric_defs = [
+        ("sum_ry_asd_kn", "Total Support Reaction Sum(Ry, ASD)", "kN"),
+        ("max_ry_asd_kn", "Peak Support Reaction (Max Ry, ASD)", "kN"),
+        ("max_drift_ratio", "Peak Inelastic Story Drift Ratio", "ratio"),
+        ("max_beam_mu_neg_knm", "Governing Beam Negative Moment (Mu-)", "kN·m"),
+        ("max_beam_mu_pos_knm", "Governing Beam Positive Moment (Mu+)", "kN·m"),
+        ("max_beam_vu_kn", "Governing Beam Factored Shear (Vu)", "kN"),
+        ("max_col_pu_kn", "Governing Column Factored Axial (Pu)", "kN"),
+        ("max_col_mu_knm", "Governing Column Biaxial Moment (Mu)", "kN·m"),
+        ("beam_pass_pct", "RC Beam Pass Rate", "%"),
+        ("col_pass_pct", "RC Column Pass Rate", "%"),
+    ]
+    rows = []
+    for key, label, unit in metric_defs:
+        v_s = m_staad[key]
+        v_d = m_dsm[key]
+        denom = max(abs(v_s), 1e-6)
+        diff_pct = ((v_d - v_s) / denom) * 100.0 if abs(v_s) > 1e-6 else (0.0 if abs(v_d) <= 1e-6 else 100.0)
+        abs_p = abs(diff_pct)
+        verdict = "MATCH" if abs_p <= 10.0 else ("CLOSE" if abs_p <= 20.0 else "CHECK")
+        rows.append(
+            {
+                "key": key,
+                "metric": label,
+                "unit": unit,
+                "staad_value": v_s,
+                "dsm_value": v_d,
+                "diff_pct": round(diff_pct, 1),
+                "verdict": verdict,
+            }
+        )
+
+    return {
+        "filename": file.filename or "benchmark.anl",
+        "rows": rows,
+        "match_count": sum(1 for r in rows if r["verdict"] == "MATCH"),
+        "total_metrics": len(rows),
+    }

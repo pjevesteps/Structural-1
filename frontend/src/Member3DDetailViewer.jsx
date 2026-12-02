@@ -355,13 +355,23 @@ export default function Member3DDetailViewer({
         );
       }
 
-      // Perimeter longitudinal bars + top dowel projection (0.45 m)
+      // Symmetric perimeter longitudinal bars + top dowel projection (0.42 m)
+      const pairs = Math.max(0, Math.floor((main.count - 4) / 2));
+      const isSq = Math.abs(bw - bh) <= 0.12 * Math.max(bw, bh);
+      let nx = isSq ? Math.ceil(pairs / 2) : Math.round(pairs * (bw / (bw + bh)));
+      let ny = pairs - nx;
+      if (pairs >= 2 && nx === 0) { nx = 1; ny = pairs - 1; }
+      if (pairs >= 2 && ny === 0) { ny = 1; nx = pairs - 1; }
       const pts = [
         [-ix, -iz], [ix, -iz], [ix, iz], [-ix, iz],
       ];
-      if (main.count >= 8) pts.push([0, -iz], [0, iz], [-ix, 0], [ix, 0]);
-      if (main.count >= 12) {
-        pts.push([-ix * 0.35, -iz], [ix * 0.35, -iz], [-ix * 0.35, iz], [ix * 0.35, iz]);
+      for (let i = 1; i <= nx; i += 1) {
+        const px = -ix + (i * (2 * ix)) / (nx + 1);
+        pts.push([px, -iz], [px, iz]);
+      }
+      for (let j = 1; j <= ny; j += 1) {
+        const pz = -iz + (j * (2 * iz)) / (ny + 1);
+        pts.push([-ix, pz], [ix, pz]);
       }
       for (const [bx, bz] of pts) {
         drawSeg3D(ctx, { x: bx, y: -hy, z: bz }, { x: bx, y: hy + 0.42, z: bz }, proj, "#4ade80", 2.0);

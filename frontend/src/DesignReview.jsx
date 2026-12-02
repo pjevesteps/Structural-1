@@ -128,11 +128,14 @@ export default function DesignReview({ project, onClose, onUpdated }) {
   const pid = encodeURIComponent(project.project_id);
   const canvasRef = useRef(null);
   const fileInputRef = useRef(null);
+  const benchmarkInputRef = useRef(null);
   const orbitRef = useRef({ dragging: false, moved: false, lastX: 0, lastY: 0 });
   const projectedRef = useRef([]);
 
   const [fullProject, setFullProject] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [busyStage, setBusyStage] = useState("");
+  const [benchmarkResult, setBenchmarkResult] = useState(null);
   const [pinningKey, setPinningKey] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -515,6 +518,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
 
   async function handleRunDesign() {
     setBusy(true);
+    setBusyStage("Assembling 3D Stiffness Matrix → Solving NSCP 2015 Combos → Designing Beams, Columns, Footings & SMRF Joints...");
     setError("");
     setNotice("");
     try {
@@ -530,6 +534,32 @@ export default function DesignReview({ project, onClose, onUpdated }) {
       setError(err.message);
     } finally {
       setBusy(false);
+      setBusyStage("");
+    }
+  }
+
+  async function handleBenchmarkStaad(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBusy(true);
+    setBusyStage(`Benchmarking ${file.name} (STAAD.Pro) vs. Built-in 3D DSM Solver...`);
+    setError("");
+    setNotice("");
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await apiJson(`/api/projects/${pid}/design/benchmark-staad`, {
+        method: "POST",
+        body: fd,
+      });
+      setBenchmarkResult(res);
+      setNotice(`STAAD Benchmark complete (${res.match_count}/${res.total_metrics} metrics within 10% match).`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+      setBusyStage("");
     }
   }
 
@@ -747,6 +777,21 @@ export default function DesignReview({ project, onClose, onUpdated }) {
           >
             Upload STAAD .anl
           </button>
+          <input
+            ref={benchmarkInputRef}
+            type="file"
+            accept=".anl,.txt"
+            style={{ display: "none" }}
+            onChange={handleBenchmarkStaad}
+          />
+          <button
+            className="secondary"
+            disabled={busy || !model?.nodes?.length}
+            title="Compare STAAD.Pro .anl output side-by-side against the built-in 3D DSM solver without overwriting your design"
+            onClick={() => benchmarkInputRef.current?.click()}
+          >
+            Compare vs. STAAD
+          </button>
           <button
             className="secondary loads-download-btn"
             disabled={busy || !ad?.generated_at}
@@ -774,7 +819,65 @@ export default function DesignReview({ project, onClose, onUpdated }) {
         </div>
       )}
       {error && <div className="pdf-error">{error}</div>}
+      {busy && busyStage && (
+        <div className="notice" style={{ borderLeft: "3px solid #38bdf8" }}>
+          <strong>Working...</strong> {busyStage}
+        </div>
+      )}
       {notice && <div className="notice">{notice}</div>}
+      {benchmarkResult && (
+        <div className="geom-panel" style={{ marginBottom: 12, border: "1px solid #38bdf8" }}>
+          <div className="geom-panel-head" style={{ marginBottom: 8 }}>
+            <div>
+              <strong>STAAD.Pro vs. Built-In 3D DSM Benchmark Comparison</strong>
+              <small style={{ display: "block", color: "#94a3b8" }}>
+                File: {benchmarkResult.filename} · {benchmarkResult.match_count}/{benchmarkResult.total_metrics} metrics within 10% tolerance
+              </small>
+            </div>
+            <button type="button" className="mini-btn" onClick={() => setBenchmarkResult(null)}>
+              Close
+            </button>
+          </div>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Structural Metric</th>
+                  <th style={{ textAlign: "right" }}>STAAD.Pro (.anl)</th>
+                  <th style={{ textAlign: "right" }}>Built-In 3D DSM</th>
+                  <th style={{ textAlign: "right" }}>Variance (%)</th>
+                  <th style={{ textAlign: "center" }}>Verdict</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(benchmarkResult.rows || []).map((r) => (
+                  <tr key={r.key}>
+                    <td>{r.metric}</td>
+                    <td style={{ textAlign: "right" }}>
+                      {Number(r.staad_value).toLocaleString()} {r.unit}
+                    </td>
+                    <td style={{ textAlign: "right" }}>
+                      {Number(r.dsm_value).toLocaleString()} {r.unit}
+                    </td>
+                    <td style={{ textAlign: "right" }}>
+                      {r.diff_pct >= 0 ? `+${r.diff_pct}%` : `${r.diff_pct}%`}
+                    </td>
+                    <td style={{ textAlign: "center" }}>
+                      <span
+                        className={`status-pill ${
+                          r.verdict === "MATCH" ? "pass" : r.verdict === "CLOSE" ? "warn" : "fail"
+                        }`}
+                      >
+                        {r.verdict}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
       {autoLog && (
         <div className="notice auto-resolve-log">
           <strong>

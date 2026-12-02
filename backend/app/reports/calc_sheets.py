@@ -150,15 +150,28 @@ def build_obo_design_summary_rows(project: ProjectState) -> list[list[str]]:
                 f"{cf.length_l_m:.2f}m x {cf.width_b_m:.2f}m x {cf.thickness_mm / 1000.0:.2f}m",
                 f"Top Long: {cf.top_long_bars} | Bot Long: {cf.bot_long_bars} | Trans: {cf.transverse_bars}",
             ])
-        for rw in ad.retaining_wall_designs:
-            stem_t = getattr(rw, "stem_thickness_mm", None) or max(250.0, round(rw.retained_height_m * 100.0 / 50.0) * 50.0)
-            base_b = getattr(rw, "base_width_m", None) or max(1.2, round(rw.retained_height_m * 0.65, 2))
-            base_tb = getattr(rw, "base_thickness_mm", None) or max(300.0, stem_t + 50.0)
-            rows.append([
-                f"{rw.wall_id} (Retaining Wall & Strip Ftg)",
-                f"H={rw.retained_height_m:.2f}m, Stem t={stem_t:.0f}mm; Strip B={base_b:.2f}m x tb={base_tb:.0f}mm",
-                f"Stem Vert: {rw.stem_vertical_bars} | Base Heel/Toe: {rw.base_heel_toe_bars}",
-            ])
+        if ad.retaining_wall_designs:
+            rw_groups: dict[tuple, list] = {}
+            for rw in ad.retaining_wall_designs:
+                stem_t = getattr(rw, "stem_thickness_mm", None) or max(250.0, round(rw.retained_height_m * 100.0 / 50.0) * 50.0)
+                base_b = getattr(rw, "base_width_m", None) or max(1.2, round(rw.retained_height_m * 0.65, 2))
+                base_tb = getattr(rw, "base_thickness_mm", None) or max(300.0, stem_t + 50.0)
+                gkey = (round(rw.retained_height_m, 2), round(stem_t, 0), round(base_b, 2), rw.stem_vertical_bars, rw.base_heel_toe_bars)
+                rw_groups.setdefault(gkey, []).append((rw, stem_t, base_b, base_tb))
+            for gidx, (_, grp_items) in enumerate(sorted(rw_groups.items()), start=1):
+                rw0, stem_t, base_b, base_tb = grp_items[0]
+                tot_len = sum(x[0].total_length_m for x in grp_items)
+                if len(grp_items) == 1:
+                    label_str = f"{rw0.wall_id} (Retaining Wall & Strip Ftg)"
+                else:
+                    first_id = grp_items[0][0].wall_id
+                    last_id = grp_items[-1][0].wall_id
+                    label_str = f"RW-G{gidx}: {first_id}..{last_id} ({len(grp_items)} segs, L={tot_len:.1f}m)"
+                rows.append([
+                    label_str,
+                    f"H={rw0.retained_height_m:.2f}m, Stem t={stem_t:.0f}mm; Strip B={base_b:.2f}m x tb={base_tb:.0f}mm",
+                    f"Stem Vert: {rw0.stem_vertical_bars} | Base Heel/Toe: {rw0.base_heel_toe_bars}",
+                ])
         if ad.mat_foundation_design is not None:
             matf = ad.mat_foundation_design
             rows.append([
@@ -536,7 +549,13 @@ def build_member_calculation_sheets(
         dq = (6.0 * abs(mx_srv) / max(gov.b_m * gov.l_m ** 2, 0.01)) + (6.0 * abs(mz_srv) / max(gov.l_m * gov.b_m ** 2, 0.01))
         q_max_4c = max(gov.q_actual_kpa, q_avg + dq)
         q_min_4c = q_avg - dq
-        uplift_txt = "NO UPLIFT (q_min >= 0)" if q_min_4c >= -0.5 else "PARTIAL UPLIFT (check anchor)"
+        has_net_uplift = bool(rxn and rxn.min_asd_fy_kn < -1.0)
+        if has_net_uplift:
+            uplift_txt = f"NET UPLIFT (min Fy={rxn.min_asd_fy_kn:.1f} kN) -> Add Top Mat 12mm@200mm B.W. + tension dowels"
+        elif q_min_4c >= -0.5:
+            uplift_txt = "NO UPLIFT (q_min >= 0)"
+        else:
+            uplift_txt = "PARTIAL UPLIFT -> Check Top Mat 12mm@200mm B.W."
         # Overturning & Sliding FS
         m_res_knm = gov.p_service_kn * (min(gov.b_m, gov.l_m) * 0.5)
         m_ot_knm = max(abs(mx_srv), abs(mz_srv), 0.1)

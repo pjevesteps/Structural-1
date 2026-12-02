@@ -1029,27 +1029,49 @@ def _collect_design_issues(
 
     soft_stories = [d for d in drifts if d.soft_story_flag]
     if soft_stories:
+        sorted_dr = sorted(drifts, key=lambda x: x.elevation_m)
+        dr_idx = {d.floor_level: idx for idx, d in enumerate(sorted_dr)}
+        split_notes = []
+        for d in soft_stories:
+            i_d = dr_idx.get(d.floor_level, -1)
+            if 0 <= i_d < len(sorted_dr) - 1:
+                above = sorted_dr[i_d + 1]
+                if above.story_height_m > 0 and above.story_height_m <= 0.65 * d.story_height_m:
+                    split_notes.append(
+                        f"{d.floor_level} (h={d.story_height_m:.2f}m) below short split-level/mezzanine {above.floor_level} (h={above.story_height_m:.2f}m)"
+                    )
+        split_suffix = (
+            f" Split-level / mezzanine step detected: {'; '.join(split_notes)} — short upper columns increase K_above via 1/L^3; verify dynamic/diaphragm response."
+            if split_notes
+            else ""
+        )
         issues.append(
             DesignCheckIssue(
                 severity="warning",
                 code="SOFT_STORY_IRREGULARITY",
                 message=(
                     f"Soft-story stiffness irregularity flagged at {', '.join(d.floor_level for d in soft_stories)} "
-                    "(NSCP 2015 Table 208-9: Ki < 70% K_above or < 80% 3-story avg)."
+                    f"(NSCP 2015 Table 208-9: Ki < 70% K_above or < 80% 3-story avg).{split_suffix}"
                 ),
                 entity_ids=[d.floor_level for d in soft_stories],
             )
         )
 
-    uplift_nodes = [r for r in reactions if r.min_asd_fy_kn < -1.0]
+    uplift_nodes = sorted([r for r in reactions if r.min_asd_fy_kn < -1.0], key=lambda r: r.min_asd_fy_kn)
     if uplift_nodes:
+        top_uplift_str = ", ".join(
+            f"N{r.node_id}{' (' + r.grid_ref + ')' if r.grid_ref else ''}: {r.min_asd_fy_kn:.1f} kN"
+            for r in uplift_nodes[:5]
+        )
+        if len(uplift_nodes) > 5:
+            top_uplift_str += f" (+{len(uplift_nodes) - 5} more)"
         issues.append(
             DesignCheckIssue(
                 severity="warning",
                 code="SUPPORT_UPLIFT_DETECTED",
                 message=(
-                    f"{len(uplift_nodes)} support node(s) experience net service uplift "
-                    f"(min Fy = {min(r.min_asd_fy_kn for r in uplift_nodes):.1f} kN). Check tie-down / overturning."
+                    f"{len(uplift_nodes)} support node(s) experience net service uplift [{top_uplift_str}]. "
+                    "Provide footing top mat (min 12mm @ 200mm o.c. B.W.), hooked column tension dowels, and grade tie-beam counterweight."
                 ),
                 entity_ids=[f"N{r.node_id}" for r in uplift_nodes],
             )

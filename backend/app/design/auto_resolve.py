@@ -46,6 +46,71 @@ def _locked_section_ids(project: ProjectState) -> set[str]:
     return {sid for sid, flags in by_sec.items() if flags and all(flags)}
 
 
+def sanitize_member_section_roles(project: ProjectState) -> list[str]:
+    """
+    Prevent cross-contamination where a column receives a beam section ID (e.g. B2/TB1/EB)
+    or a beam receives a column section ID (e.g. C1/C2). Re-assigns any mismatched member
+    to an appropriate role-matched section (cloning one if needed) so Auto-Resolve never
+    upsizes beams and columns under the same section ID.
+    """
+    ms = project.member_sizing
+    sm = project.structural_model
+    sec_by_id = {s.section_id: s for s in ms.sections}
+    mem_by_id = {m.member_id: m for m in sm.members}
+    notes: list[str] = []
+
+    default_col_sec = next((s for s in ms.sections if s.category == "column"), None)
+    default_beam_sec = next((s for s in ms.sections if s.category != "column"), None)
+    repaired_cols = 0
+    repaired_beams = 0
+
+    for asgn in ms.member_assignments:
+        m = mem_by_id.get(asgn.member_id)
+        sec = sec_by_id.get(asgn.section_id)
+        if m is None or sec is None:
+            continue
+        if m.member_type == "column" and sec.category != "column":
+            if default_col_sec is None:
+                from ..models import SectionDefinition
+                default_col_sec = SectionDefinition(
+                    section_id="C1",
+                    label="C1 (400x400)",
+                    category="column",
+                    width_mm=400.0,
+                    depth_mm=400.0,
+                    cracked_ix=0.70,
+                    cracked_iy=0.70,
+                    cracked_iz=0.70,
+                )
+                ms.sections.append(default_col_sec)
+                sec_by_id["C1"] = default_col_sec
+            asgn.section_id = default_col_sec.section_id
+            repaired_cols += 1
+        elif m.member_type == "beam" and sec.category == "column":
+            if default_beam_sec is None:
+                from ..models import SectionDefinition
+                default_beam_sec = SectionDefinition(
+                    section_id="B1",
+                    label="B1 (300x500)",
+                    category="primary_beam",
+                    width_mm=300.0,
+                    depth_mm=500.0,
+                    cracked_ix=0.35,
+                    cracked_iy=0.35,
+                    cracked_iz=0.35,
+                )
+                ms.sections.append(default_beam_sec)
+                sec_by_id["B1"] = default_beam_sec
+            asgn.section_id = default_beam_sec.section_id
+            repaired_beams += 1
+
+    if repaired_cols:
+        notes.append(f"Role-mismatch guard repaired {repaired_cols} column(s) assigned beam section tags -> {default_col_sec.section_id}.")
+    if repaired_beams:
+        notes.append(f"Role-mismatch guard repaired {repaired_beams} beam(s) assigned column section tags -> {default_beam_sec.section_id}.")
+    return notes
+
+
 def run_auto_resolve(
     project: ProjectState,
     req: AutoResolveRequest,
@@ -59,6 +124,7 @@ def run_auto_resolve(
     Modular `extra_check_hooks` allow Sprint C checks (e.g., SMRF SCWB) to flag additional
     section IDs for upsizing without modifying this loop.
     """
+    role_guard_notes = sanitize_member_section_roles(project)
     hooks = list(extra_check_hooks or [])
     if req.enforce_scwb and smrf_scwb_auto_resolve_hook not in hooks:
         hooks.append(smrf_scwb_auto_resolve_hook)
@@ -68,6 +134,10 @@ def run_auto_resolve(
     member_by_id = {m.member_id: m for m in project.structural_model.members}
     asgn_by_mid = {a.member_id: a for a in project.member_sizing.member_assignments}
     locked_secs = _locked_section_ids(project) if req.respect_locked_sections else set()
+    n_above_grade = max(1, sum(1 for lv in project.levels if lv.elevation_m > 0.05))
+    max_beam_h = 900.0 if n_above_grade <= 6 else 1100.0
+    max_beam_w = 600.0 if n_above_grade <= 6 else 750.0
+    max_col_dim = 900.0 if n_above_grade <= 6 else 1200.0
 
     need_frame_rerun = True
     for iteration in range(1, req.max_iterations + 1):
@@ -189,30 +259,42 @@ def run_auto_resolve(
             if sid in locked_secs or sid not in sec_by_id:
                 continue
             sec = sec_by_id[sid]
+            if sec.category == "column":
+                continue
             old_w, old_h = sec.width_mm, sec.depth_mm
-            sec.depth_mm = min(1500.0, sec.depth_mm + 50.0)
+            sec.depth_mm = min(max_beam_h, sec.depth_mm + 50.0)
             if sid in shear_beam_secs or (sec.depth_mm / max(sec.width_mm, 1.0) > 2.2):
-                sec.width_mm = min(900.0, sec.width_mm + 50.0)
+                sec.width_mm = min(max_beam_w, sec.width_mm + 50.0)
             if sec.width_mm != old_w or sec.depth_mm != old_h:
                 sec.label = f"{sec.section_id} ({sec.width_mm:.0f}x{sec.depth_mm:.0f})"
                 iter_entry["actions"].append(
                     f"Upsized beam {sid}: {old_w:.0f}x{old_h:.0f} -> {sec.width_mm:.0f}x{sec.depth_mm:.0f} mm"
                 )
                 resized_frame = True
+            else:
+                iter_entry["actions"].append(
+                    f"Beam {sid} reached engineering cap ({max_beam_w:.0f}x{max_beam_h:.0f} mm); review span/loads."
+                )
 
         for sid in sorted(col_secs_to_bump):
             if sid in locked_secs or sid not in sec_by_id:
                 continue
             sec = sec_by_id[sid]
+            if sec.category != "column":
+                continue
             old_w, old_h = sec.width_mm, sec.depth_mm
-            sec.width_mm = min(1500.0, sec.width_mm + 50.0)
-            sec.depth_mm = min(1500.0, sec.depth_mm + 50.0)
+            sec.width_mm = min(max_col_dim, sec.width_mm + 50.0)
+            sec.depth_mm = min(max_col_dim, sec.depth_mm + 50.0)
             if sec.width_mm != old_w or sec.depth_mm != old_h:
                 sec.label = f"{sec.section_id} ({sec.width_mm:.0f}x{sec.depth_mm:.0f})"
                 iter_entry["actions"].append(
                     f"Upsized column {sid}: {old_w:.0f}x{old_h:.0f} -> {sec.width_mm:.0f}x{sec.depth_mm:.0f} mm"
                 )
                 resized_frame = True
+            else:
+                iter_entry["actions"].append(
+                    f"Column {sid} reached engineering cap ({max_col_dim:.0f}x{max_col_dim:.0f} mm); review framing/loads."
+                )
 
         if req.upsize_slabs and fail_slabs:
             sa_by_key = {
