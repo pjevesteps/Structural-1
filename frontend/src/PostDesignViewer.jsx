@@ -79,15 +79,49 @@ function CrossSectionBlueprint({ entity, data }) {
     const top = parseBars(data.bars_top_start, 3, 16);
     const bot = parseBars(data.bars_bot_mid, 3, 16);
     const rDot = Math.max(2.6, Math.min(4.8, (top.d * sc) * 0.5));
-    const drawRow = (count, yPos) => {
-      const n = Math.min(count, 8);
+
+    // NSCP 2015 Sec. 425.2.1 & 425.2.2 (ACI 318-14 Sec. 25.2.1 & 25.2.2) max bars per row
+    const splitBeamLayers = (nBars, barDiaMm) => {
+      const n = Math.max(0, Math.round(nBars));
+      if (n === 0) return [];
+      const sMin = Math.max(25, barDiaMm, (4 / 3) * 19); // 19 mm (3/4") max agg
+      const availW = Math.max(bw - 2 * (40 + 10), barDiaMm * 2);
+      const maxPerRow = Math.max(2, Math.floor((availW + sMin) / Math.max(barDiaMm + sMin, 1)));
+      if (n <= maxPerRow) return [n];
+      const rows = [];
+      let rem = n;
+      while (rem > 0) {
+        const take = Math.min(rem, maxPerRow);
+        rows.push(take);
+        rem -= take;
+      }
+      if (rows.length >= 2 && rows[rows.length - 1] === 1 && rows[rows.length - 2] >= 3) {
+        rows[rows.length - 2] -= 1;
+        rows[rows.length - 1] += 1;
+      }
+      return rows;
+    };
+
+    const topLayers = splitBeamLayers(top.n, top.d);
+    const botLayers = splitBeamLayers(bot.n, bot.d);
+    const rowPitchTop = Math.max(rDot * 2.5, (top.d + Math.max(25, top.d)) * sc);
+    const rowPitchBot = Math.max(rDot * 2.5, (bot.d + Math.max(25, bot.d)) * sc);
+
+    const drawLayers = (layers, baseY, dirSign, pitch, tag) => {
       const sx0 = x0 + cov + rDot + 1;
       const sx1 = x0 + rw - cov - rDot - 1;
-      return Array.from({ length: n }, (_, i) => {
-        const px = n === 1 ? cx : sx0 + (i / (n - 1)) * (sx1 - sx0);
-        return <circle key={`${yPos}-${i}`} cx={px} cy={yPos} r={rDot} fill="#4ade80" />;
+      return layers.flatMap((cnt, lIdx) => {
+        const yPos = baseY + dirSign * lIdx * pitch;
+        return Array.from({ length: cnt }, (_, i) => {
+          const px = cnt === 1 ? cx : sx0 + (i / (cnt - 1)) * (sx1 - sx0);
+          return <circle key={`${tag}-${lIdx}-${i}`} cx={px} cy={yPos} r={rDot} fill="#4ade80" />;
+        });
       });
     };
+
+    const topLayerTag = topLayers.length > 1 ? ` (${topLayers.join("+")})` : "";
+    const botLayerTag = botLayers.length > 1 ? ` (${botLayers.join("+")})` : "";
+
     return (
       <svg className="pdv-blueprint-svg" viewBox={`0 0 ${W} ${H}`} aria-label="Beam cross-section blueprint">
         <rect x={x0} y={y0} width={rw} height={rh} fill="#111c2d" stroke="#facc15" strokeWidth="1.8" />
@@ -95,15 +129,19 @@ function CrossSectionBlueprint({ entity, data }) {
         {/* 135-deg seismic hook */}
         <line x1={x0 + cov} y1={y0 + cov} x2={x0 + cov + 8} y2={y0 + cov + 8} stroke="#38bdf8" strokeWidth="1.2" />
         <line x1={x0 + cov + 3} y1={y0 + cov} x2={x0 + cov + 10} y2={y0 + cov + 6} stroke="#38bdf8" strokeWidth="1.2" />
-        {drawRow(top.n, y0 + cov + rDot + 1.5)}
-        {drawRow(bot.n, y0 + rh - cov - rDot - 1.5)}
+        {drawLayers(topLayers, y0 + cov + rDot + 1.5, +1, rowPitchTop, "top")}
+        {drawLayers(botLayers, y0 + rh - cov - rDot - 1.5, -1, rowPitchBot, "bot")}
         {/* Dimension ticks */}
         <line x1={x0} y1={y0 + rh + 14} x2={x0 + rw} y2={y0 + rh + 14} stroke="#64748b" strokeWidth="1" />
         <text x={cx} y={y0 + rh + 26} textAnchor="middle" fill="#94a3b8" fontSize="10">{bw.toFixed(0)} mm</text>
         <line x1={x0 - 14} y1={y0} x2={x0 - 14} y2={y0 + rh} stroke="#64748b" strokeWidth="1" />
         <text x={x0 - 19} y={cy + 3} textAnchor="end" fill="#94a3b8" fontSize="10">{bh.toFixed(0)}</text>
-        <text x={x0 + rw + 8} y={y0 + cov + 6} fill="#4ade80" fontSize="9.5">Top: {data.bars_top_start}</text>
-        <text x={x0 + rw + 8} y={y0 + rh - cov} fill="#4ade80" fontSize="9.5">Bot: {data.bars_bot_mid}</text>
+        <text x={x0 + rw + 8} y={y0 + cov + 6} fill="#4ade80" fontSize="9.2">
+          Top: {data.bars_top_start}{topLayerTag}
+        </text>
+        <text x={x0 + rw + 8} y={y0 + rh - cov} fill="#4ade80" fontSize="9.2">
+          Bot: {data.bars_bot_mid}{botLayerTag}
+        </text>
         <text x={cx} y={14} textAnchor="middle" fill="#cbd5e1" fontSize="10" fontWeight="600">
           BEAM SECTION · {data.section_id} ({data.stirrups_support})
         </text>
@@ -691,30 +729,74 @@ export default function PostDesignViewer({
       });
     }
 
-    // 1. Retaining walls (render all spatially placed walls using exact X, Y-up, Z coordinates;
-    // preserve legacy min-Z perimeter fallback for non-spatial retaining walls)
+    // 1. Retaining walls + continuous strip footing base slabs (toe + heel along wall length)
     const rwList = ad?.retaining_wall_designs || [];
     let drewFallbackRw = false;
     for (const rw of rwList) {
       const hRw = rw.retained_height_m || 2.8;
-      let c1, c2, c3, c4;
+      const rwi = rwInputById[rw.wall_id];
+      const baseW = Math.max(0.8, Number(rwi?.base_width_m) || Math.max(1.2, 0.6 * hRw));
+      const toeW = Math.min(baseW * 0.45, Number(rwi?.toe_width_m) || baseW * 0.28);
+      const heelW = Math.max(0.3, baseW - toeW);
+      const baseT = Math.max(0.25, (Number(rwi?.base_thickness_mm) || 300) / 1000.0);
+
+      let sx, sy, sz, ex, ey, ez;
       if (Array.isArray(rw.start_xyz_m) && Array.isArray(rw.end_xyz_m)) {
-        const [sx, sy, sz] = rw.start_xyz_m;
-        const [ex, ey, ez] = rw.end_xyz_m;
-        c1 = proj({ x: sx, y: sy, z: sz });
-        c2 = proj({ x: ex, y: ey, z: ez });
-        c3 = proj({ x: ex, y: ey + hRw, z: ez });
-        c4 = proj({ x: sx, y: sy + hRw, z: sz });
+        [sx, sy, sz] = rw.start_xyz_m;
+        [ex, ey, ez] = rw.end_xyz_m;
       } else if (!drewFallbackRw) {
         drewFallbackRw = true;
-        c1 = proj({ x: minX, y: minY, z: minZ - 0.15 });
-        c2 = proj({ x: maxX, y: minY, z: minZ - 0.15 });
-        c3 = proj({ x: maxX, y: minY + hRw, z: minZ - 0.15 });
-        c4 = proj({ x: minX, y: minY + hRw, z: minZ - 0.15 });
+        sx = minX; sy = minY; sz = minZ - 0.15;
+        ex = maxX; ey = minY; ez = minZ - 0.15;
       } else {
         continue;
       }
+
+      const dxW = ex - sx;
+      const dzW = ez - sz;
+      const lenW = Math.hypot(dxW, dzW) || 1.0;
+      const sideSign = rw.backfill_side === "right" ? -1.0 : 1.0;
+      const nxW = (-dzW / lenW) * sideSign;
+      const nzW = (dxW / lenW) * sideSign;
+
+      // Continuous strip footing prism (top face at y = sy, bottom at y = sy - baseT)
+      const ftgTop = [
+        proj({ x: sx - nxW * toeW, y: sy, z: sz - nzW * toeW }),
+        proj({ x: ex - nxW * toeW, y: sy, z: ez - nzW * toeW }),
+        proj({ x: ex + nxW * heelW, y: sy, z: ez + nzW * heelW }),
+        proj({ x: sx + nxW * heelW, y: sy, z: sz + nzW * heelW }),
+      ];
+      const ftgBot = [
+        proj({ x: sx - nxW * toeW, y: sy - baseT, z: sz - nzW * toeW }),
+        proj({ x: ex - nxW * toeW, y: sy - baseT, z: ez - nzW * toeW }),
+        proj({ x: ex + nxW * heelW, y: sy - baseT, z: ez + nzW * heelW }),
+        proj({ x: sx + nxW * heelW, y: sy - baseT, z: sz + nzW * heelW }),
+      ];
+
       const isSelRw = selectedEntity?.type === "retaining_wall" && selectedEntity.id === rw.wall_id;
+
+      // Draw continuous strip footing slab
+      ctx.beginPath();
+      ctx.moveTo(ftgTop[0].sx, ftgTop[0].sy);
+      for (let i = 1; i < 4; i++) ctx.lineTo(ftgTop[i].sx, ftgTop[i].sy);
+      ctx.closePath();
+      ctx.fillStyle = isSelRw ? "rgba(56, 189, 248, 0.34)" : "rgba(232, 121, 249, 0.22)";
+      ctx.fill();
+      ctx.strokeStyle = isSelRw ? "#38bdf8" : "#e879f9";
+      ctx.lineWidth = isSelRw ? 2.0 : 1.25;
+      ctx.stroke();
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.moveTo(ftgTop[i].sx, ftgTop[i].sy);
+        ctx.lineTo(ftgBot[i].sx, ftgBot[i].sy);
+        ctx.stroke();
+      }
+
+      const c1 = proj({ x: sx, y: sy, z: sz });
+      const c2 = proj({ x: ex, y: ey, z: ez });
+      const c3 = proj({ x: ex, y: ey + hRw, z: ez });
+      const c4 = proj({ x: sx, y: sy + hRw, z: sz });
+
       ctx.beginPath();
       ctx.moveTo(c1.sx, c1.sy); ctx.lineTo(c2.sx, c2.sy);
       ctx.lineTo(c3.sx, c3.sy); ctx.lineTo(c4.sx, c4.sy); ctx.closePath();
@@ -1174,6 +1256,91 @@ export default function PostDesignViewer({
           </g>
         ))}
 
+        {/* Retaining Wall Continuous Strip Footings on Foundation Plan */}
+        {isFdn && (ad?.retaining_wall_designs || []).map((rw) => {
+          if (!Array.isArray(rw.start_xyz_m) || !Array.isArray(rw.end_xyz_m)) return null;
+          const rwi = rwInputById[rw.wall_id];
+          const hRw = rw.retained_height_m || 2.8;
+          const baseW = Math.max(0.8, Number(rwi?.base_width_m) || Math.max(1.2, 0.6 * hRw));
+          const toeW = Math.min(baseW * 0.45, Number(rwi?.toe_width_m) || baseW * 0.28);
+          const heelW = Math.max(0.3, baseW - toeW);
+          const [wx1, , wz1] = rw.start_xyz_m;
+          const [wx2, , wz2] = rw.end_xyz_m;
+          const dxW = wx2 - wx1;
+          const dzW = wz2 - wz1;
+          const lenW = Math.hypot(dxW, dzW) || 1.0;
+          const sideSign = rw.backfill_side === "right" ? -1.0 : 1.0;
+          const nxW = (-dzW / lenW) * sideSign;
+          const nzW = (dxW / lenW) * sideSign;
+          const polyPts = [
+            [sx(wx1 - nxW * toeW), sy(wz1 - nzW * toeW)],
+            [sx(wx2 - nxW * toeW), sy(wz2 - nzW * toeW)],
+            [sx(wx2 + nxW * heelW), sy(wz2 + nzW * heelW)],
+            [sx(wx1 + nxW * heelW), sy(wz1 + nzW * heelW)],
+          ]
+            .map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`)
+            .join(" ");
+          const isSel = selectedEntity?.type === "retaining_wall" && selectedEntity.id === rw.wall_id;
+          const mx = 0.5 * (sx(wx1) + sx(wx2));
+          const my = 0.5 * (sy(wz1) + sy(wz2));
+          return (
+            <g
+              key={`rw-strip-${rw.wall_id}`}
+              style={{ cursor: "pointer" }}
+              onClick={() => onSelectEntity({ type: "retaining_wall", id: rw.wall_id })}
+            >
+              <polygon
+                points={polyPts}
+                fill={isSel ? "rgba(56,189,248,0.28)" : "rgba(232,121,249,0.16)"}
+                stroke={isSel ? "#38bdf8" : "#e879f9"}
+                strokeWidth={isSel ? 2.0 : 1.3}
+                strokeDasharray="5 3"
+              />
+              <line
+                x1={sx(wx1)} y1={sy(wz1)} x2={sx(wx2)} y2={sy(wz2)}
+                stroke={isSel ? "#38bdf8" : "#cbd5e1"}
+                strokeWidth="3.2"
+              />
+              <text x={mx} y={my - 6} textAnchor="middle" fill="#e879f9" fontSize="9" fontWeight="700">
+                {rw.wall_id} Strip Ftg (B={baseW.toFixed(2)}m)
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Combined Footings on Foundation Plan */}
+        {isFdn && (ad?.combined_footing_designs || []).map((cf) => {
+          const pts = (cf.merged_node_ids || cf.node_ids || [])
+            .map((nid) => nodeById[nid])
+            .filter(Boolean);
+          if (pts.length === 0) return null;
+          const cxM = pts.reduce((a, n) => a + n.x_m, 0) / pts.length;
+          const czM = pts.reduce((a, n) => a + n.z_m, 0) / pts.length;
+          const spanX = Math.max(...pts.map((n) => n.x_m)) - Math.min(...pts.map((n) => n.x_m));
+          const spanZ = Math.max(...pts.map((n) => n.z_m)) - Math.min(...pts.map((n) => n.z_m));
+          const alongX = spanX >= spanZ;
+          const rw = Math.max(20, (alongX ? cf.length_l_m : cf.width_b_m) * sc);
+          const rl = Math.max(20, (alongX ? cf.width_b_m : cf.length_l_m) * sc);
+          const isSel = selectedEntity?.type === "combined_footing" && selectedEntity.id === cf.combined_id;
+          const col = isSel ? "#38bdf8" : cf.status === "PASS" ? "#34d399" : "#f87171";
+          return (
+            <g
+              key={`cftg-${cf.combined_id}`}
+              style={{ cursor: "pointer" }}
+              onClick={() => onSelectEntity({ type: "combined_footing", id: cf.combined_id })}
+            >
+              <rect
+                x={sx(cxM) - rw * 0.5} y={sy(czM) - rl * 0.5} width={rw} height={rl}
+                fill={isSel ? "rgba(56,189,248,0.28)" : "rgba(52,211,153,0.16)"}
+                stroke={col} strokeWidth={isSel ? 2.4 : 1.6}
+              />
+              <text x={sx(cxM)} y={sy(czM) + rl * 0.5 + 11} textAnchor="middle" fill={col} fontSize="9.5" fontWeight="700">
+                {cf.combined_id} ({cf.length_l_m.toFixed(1)}×{cf.width_b_m.toFixed(1)})
+              </text>
+            </g>
+          );
+        })}
+
         {/* Footing pads on Foundation Plan */}
         {isFdn && (ad?.footing_designs || []).map((f) => {
           const n = nodeById[f.node_id];
@@ -1269,6 +1436,26 @@ export default function PostDesignViewer({
     );
   }, [sm, ad, view2dMode, project?.grids, sortedLevels, nodeById, beamByMid, colByMid, ftgByNid, selectedEntity, clashNodeSet, overlayMode]);
 
+  async function handleAutoCombineFootings() {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const updated = await apiJson(`/api/projects/${pid}/design/merge-footings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ merge_all_clashes: true }),
+      });
+      onDesignUpdated?.(updated);
+      onNotice?.(
+        `Combined clashing footings into ${(updated.combined_footing_designs || []).length} combined footing(s) — ${(updated.footing_clashes || []).length} clash(es) remaining.`
+      );
+    } catch (err) {
+      onError?.(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   if (!ad?.generated_at) return null;
 
   return (
@@ -1282,7 +1469,19 @@ export default function PostDesignViewer({
         </div>
         <div className="pdv-studio-head-right">
           {summary.clashCount > 0 && (
-            <span className="design-status-pill fail">{summary.clashCount} Footing Clash(es)</span>
+            <>
+              <span className="design-status-pill fail">{summary.clashCount} Footing Clash(es)</span>
+              <button
+                type="button"
+                className="secondary mini"
+                disabled={saving}
+                style={{ borderColor: "#34d399", color: "#6ee7b7" }}
+                title="Automatically merge overlapping isolated footings into NSCP 2015 Combined Footings (CF-1, CF-2, ...)"
+                onClick={handleAutoCombineFootings}
+              >
+                {saving ? "Combining..." : "Combine Clashing Footings"}
+              </button>
+            </>
           )}
           <button
             type="button"

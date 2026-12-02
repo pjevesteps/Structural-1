@@ -1839,31 +1839,59 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                             </span>
                           </td>
                           <td>
-                            <button
-                              type="button"
-                              className="secondary mini"
-                              disabled={busy || Boolean(pinningKey)}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handlePinToObo(
-                                  pk,
-                                  `Combined Footing ${cf.combined_id}`,
-                                  `${cf.length_l_m.toFixed(2)}×${cf.width_b_m.toFixed(2)}m × ${cf.thickness_mm.toFixed(0)}mm · Top ${cf.top_long_bars} / Bot ${cf.bot_long_bars} · Punching DCR ${Number(cf.punching_shear_dcr || 0).toFixed(2)}`,
-                                  {
-                                    title: `Combined Footing ${cf.combined_id}`,
-                                    subtitle: `Nodes ${(cf.node_ids || []).map((n) => `N${n}`).join(", ")}`,
-                                    status: cf.status,
-                                    rows: [
-                                      ["Dimensions L × B × t", `${cf.length_l_m.toFixed(2)} × ${cf.width_b_m.toFixed(2)} m × ${cf.thickness_mm.toFixed(0)} mm`],
-                                      ["Top / Bottom Bars", `${cf.top_long_bars} / ${cf.bot_long_bars}`],
-                                      ["Bearing / Punching DCR", `${Number(cf.bearing_dcr || 0).toFixed(2)} / ${Number(cf.punching_shear_dcr || 0).toFixed(2)}`],
-                                    ],
+                            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                className="secondary mini"
+                                disabled={busy || Boolean(pinningKey)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handlePinToObo(
+                                    pk,
+                                    `Combined Footing ${cf.combined_id}`,
+                                    `${cf.length_l_m.toFixed(2)}×${cf.width_b_m.toFixed(2)}m × ${cf.thickness_mm.toFixed(0)}mm · Top ${cf.top_long_bars} / Bot ${cf.bot_long_bars} · Punching DCR ${Number(cf.punching_shear_dcr || 0).toFixed(2)}`,
+                                    {
+                                      title: `Combined Footing ${cf.combined_id}`,
+                                      subtitle: `Nodes ${(cf.node_ids || cf.merged_node_ids || []).map((n) => `N${n}`).join(", ")}`,
+                                      status: cf.status,
+                                      rows: [
+                                        ["Dimensions L × B × t", `${cf.length_l_m.toFixed(2)} × ${cf.width_b_m.toFixed(2)} m × ${cf.thickness_mm.toFixed(0)} mm`],
+                                        ["Top / Bottom Bars", `${cf.top_long_bars} / ${cf.bot_long_bars}`],
+                                        ["Bearing / Punching DCR", `${Number(cf.bearing_dcr || 0).toFixed(2)} / ${Number(cf.punching_shear_dcr || 0).toFixed(2)}`],
+                                      ],
+                                    }
+                                  );
+                                }}
+                              >
+                                {pinningKey === pk ? "..." : "Pin to OBO"}
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary mini"
+                                disabled={busy}
+                                style={{ borderColor: "#f87171", color: "#fca5a5" }}
+                                title={`Unmerge ${cf.combined_id} back into isolated footings`}
+                                onClick={async (e) => {
+                                  e.stopPropagation();
+                                  setBusy(true);
+                                  setError("");
+                                  try {
+                                    const updated = await apiJson(
+                                      `/api/projects/${pid}/design/merge-footings/${encodeURIComponent(cf.combined_id)}`,
+                                      { method: "DELETE" }
+                                    );
+                                    setAd(updated);
+                                    setNotice(`Unmerged ${cf.combined_id} back into isolated footings.`);
+                                  } catch (err) {
+                                    setError(err.message);
+                                  } finally {
+                                    setBusy(false);
                                   }
-                                );
-                              }}
-                            >
-                              {pinningKey === pk ? "..." : "Pin to OBO"}
-                            </button>
+                                }}
+                              >
+                                Unmerge
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -2341,6 +2369,8 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                     <tr>
                       <th>Wall</th>
                       <th>H × L (m)</th>
+                      <th>Stem t (mm)</th>
+                      <th>Strip Footing (B × tb)</th>
                       <th>Ka / K0 / Kae</th>
                       <th>Stem Mu (kN·m/m)</th>
                       <th>FS OT / Slide</th>
@@ -2353,6 +2383,12 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                   </thead>
                   <tbody>
                     {(ad?.retaining_wall_designs || []).map((r) => {
+                      const rwi = (ad?.retaining_wall_inputs || []).find((w) => w.wall_id === r.wall_id);
+                      const stemMm = Number(rwi?.stem_thickness_mm ?? 250);
+                      const baseW = Number(rwi?.base_width_m ?? Math.max(1.2, 0.6 * r.retained_height_m));
+                      const toeW = Number(rwi?.toe_width_m ?? baseW * 0.28);
+                      const heelW = Math.max(0, baseW - toeW - stemMm / 1000.0);
+                      const baseMm = Number(rwi?.base_thickness_mm ?? 300);
                       const isSel =
                         studioSelection?.type === "retaining_wall" &&
                         studioSelection.id === r.wall_id;
@@ -2376,6 +2412,13 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                             )}
                           </td>
                           <td>{r.retained_height_m.toFixed(2)} × {r.total_length_m.toFixed(1)}</td>
+                          <td><b>{stemMm.toFixed(0)} mm</b></td>
+                          <td>
+                            <b>{baseW.toFixed(2)} m × {baseMm.toFixed(0)} mm</b>
+                            <div style={{ fontSize: "10px", opacity: 0.78 }}>
+                              Toe {toeW.toFixed(2)}m · Heel {heelW.toFixed(2)}m
+                            </div>
+                          </td>
                           <td>{r.ka.toFixed(2)} / {r.k0.toFixed(2)} / {r.k_ae_seismic.toFixed(2)}</td>
                           <td>{r.stem_mu_knm_per_m.toFixed(1)}</td>
                           <td>{r.fs_overturning.toFixed(2)} / {r.fs_sliding.toFixed(2)}</td>

@@ -251,28 +251,66 @@ export default function Member3DDetailViewer({
         );
       }
 
-      // Continuous top bars (2 corner bars) + extra support top cut-off bars (L/3 each end)
-      const nContTop = Math.min(2, topSup.count);
-      const drawLongBars = (nBars, yPos, xStart, xEnd, color, lw) => {
-        const n = Math.max(1, Math.min(nBars, 6));
+      // Split longitudinal bars into NSCP 2015 Sec. 425.2.1 & 425.2.2 layers
+      const bwMm = bw * 1000.0;
+      const splitLayers3D = (nBars, barDiaMm) => {
+        const n = Math.max(0, Math.round(nBars));
+        if (n === 0) return [];
+        const sMin = Math.max(25, barDiaMm, (4 / 3) * 19);
+        const availW = Math.max(bwMm - 2 * (40 + 10), barDiaMm * 2);
+        const maxPerRow = Math.max(2, Math.floor((availW + sMin) / Math.max(barDiaMm + sMin, 1)));
+        if (n <= maxPerRow) return [n];
+        const rows = [];
+        let rem = n;
+        while (rem > 0) {
+          const take = Math.min(rem, maxPerRow);
+          rows.push(take);
+          rem -= take;
+        }
+        if (rows.length >= 2 && rows[rows.length - 1] === 1 && rows[rows.length - 2] >= 3) {
+          rows[rows.length - 2] -= 1;
+          rows[rows.length - 1] += 1;
+        }
+        return rows;
+      };
+
+      const drawLongBarRow = (nBars, yPos, xStart, xEnd, color, lw) => {
+        const n = Math.max(1, nBars);
         for (let i = 0; i < n; i++) {
           const z = n === 1 ? 0 : -iz + (i / (n - 1)) * (2 * iz);
           drawSeg3D(ctx, { x: xStart, y: yPos, z }, { x: xEnd, y: yPos, z }, proj, color, lw);
         }
       };
-      drawLongBars(nContTop, iy, -hx + 0.04, hx - 0.04, "#4ade80", 2.0);
-      if (topSup.count > 2) {
-        const extra = topSup.count - 2;
-        const cut = L / 3.0;
-        for (let i = 0; i < Math.min(extra, 4); i++) {
-          const frac = (i + 1) / (Math.min(extra, 4) + 1);
-          const z = -iz + frac * (2 * iz);
-          drawSeg3D(ctx, { x: -hx + 0.04, y: iy, z }, { x: -hx + cut, y: iy, z }, proj, "#facc15", 2.0);
-          drawSeg3D(ctx, { x: hx - cut, y: iy, z }, { x: hx - 0.04, y: iy, z }, proj, "#facc15", 2.0);
+
+      const topLayers = splitLayers3D(topSup.count, topSup.diaMm || 16);
+      const botLayers = splitLayers3D(botMid.count, botMid.diaMm || 16);
+      const topPitchM = ((topSup.diaMm || 16) + Math.max(25, topSup.diaMm || 16)) / 1000.0;
+      const botPitchM = ((botMid.diaMm || 16) + Math.max(25, botMid.diaMm || 16)) / 1000.0;
+      const cut = L / 3.0;
+
+      // Top bars: 2 continuous corner bars on layer 0 + support cut-off bars across layer 0 & inner layers
+      drawLongBarRow(Math.min(2, topSup.count), iy, -hx + 0.04, hx - 0.04, "#4ade80", 2.0);
+      topLayers.forEach((cnt, lIdx) => {
+        const yLayer = iy - lIdx * topPitchM;
+        if (lIdx === 0) {
+          const extra0 = Math.max(0, cnt - 2);
+          for (let i = 0; i < extra0; i++) {
+            const frac = (i + 1) / (extra0 + 1);
+            const z = -iz + frac * (2 * iz);
+            drawSeg3D(ctx, { x: -hx + 0.04, y: yLayer, z }, { x: -hx + cut, y: yLayer, z }, proj, "#facc15", 2.0);
+            drawSeg3D(ctx, { x: hx - cut, y: yLayer, z }, { x: hx - 0.04, y: yLayer, z }, proj, "#facc15", 2.0);
+          }
+        } else {
+          drawLongBarRow(cnt, yLayer, -hx + 0.04, -hx + cut, "#facc15", 1.9);
+          drawLongBarRow(cnt, yLayer, hx - cut, hx - 0.04, "#facc15", 1.9);
         }
-      }
-      // Continuous bottom bars
-      drawLongBars(botMid.count, -iy, -hx + 0.04, hx - 0.04, "#4ade80", 2.1);
+      });
+
+      // Bottom bars across layer 0 & inner layers (NSCP 2015 Sec. 425.2.2)
+      botLayers.forEach((cnt, lIdx) => {
+        const yLayer = -iy + lIdx * botPitchM;
+        drawLongBarRow(cnt, yLayer, -hx + 0.04, hx - 0.04, "#4ade80", 2.1);
+      });
 
       // Translucent concrete prism drawn over cage
       drawBox3D(ctx, -hx, hx, -hy, hy, -hz, hz, proj, concreteOpacity);

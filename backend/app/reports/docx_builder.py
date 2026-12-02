@@ -12,16 +12,37 @@ from docx.oxml.ns import nsdecls, qn
 from docx.shared import Inches, Pt, RGBColor
 
 from ..models import ProjectState
-from ..profile import EngineerProfile, resolve_signatory
+from ..profile import EngineerProfile, decode_signature_image_bytes, resolve_signatory
 from ..staad import build_staad_text
 from .bom_engine import compute_bom_summary
+from .obo_visuals import (
+    build_section_highlight_figures,
+    render_3d_bending_moment_png,
+    render_3d_line_model_png,
+    render_3d_solid_rendered_png,
+    render_detailing_plates_pngs,
+    render_footing_schematic_png,
+)
 from .render_3d_views import render_3d_displaced_shape_png, render_3d_model_and_loads_png
+from .report_charts import (
+    render_2d_foundation_plan_png,
+    render_2d_key_framing_plan_png,
+    render_beam_section_thumbnail_png,
+    render_column_pm_curve_png,
+    render_seismic_drift_and_shear_charts_png,
+)
 from .calc_sheets import (
     ENGINEERING_DISCLAIMER,
+    build_compliance_scorecard_rows,
+    build_diaphragm_cm_rows,
     build_governing_demand_rows,
     build_member_calculation_sheets,
+    build_obo_design_summary_rows,
+    build_obo_disclaimer_text,
     framing_system_summary,
     nscp_code_reference_rows,
+    rcdc_symbol_legend_rows,
+    resolve_effective_soil_params,
 )
 
 NAVY_HEX = "1B365D"
@@ -272,7 +293,8 @@ def build_calculation_report_docx(
     ftr = section.footer
     fp = ftr.paragraphs[0]
     fp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    frun = fp.add_run(f"{opts.report_revision}   |   ")
+    initials_txt = f"  [{sig['initials']}]  |  " if sig.get("initials") else "   |   "
+    frun = fp.add_run(f"{opts.report_revision}{initials_txt}")
     frun.font.size = Pt(8.5)
     frun.font.color.rgb = MUTED_RGB
     _add_page_number_fields(fp)
@@ -280,63 +302,342 @@ def build_calculation_report_docx(
     # =========================================================================
     # COVER PAGE
     # =========================================================================
-    p_top = doc.add_paragraph()
-    p_top.paragraph_format.space_before = Pt(36)
-    p_top.paragraph_format.space_after = Pt(6)
-    r_kicker = p_top.add_run("STRUCTURAL DESIGN CALCULATIONS & BILL OF MATERIALS")
-    r_kicker.bold = True
-    r_kicker.font.size = Pt(10.5)
-    r_kicker.font.color.rgb = MUTED_RGB
-
-    p_title = doc.add_paragraph()
-    p_title.paragraph_format.space_after = Pt(6)
-    r_title = p_title.add_run(pi.project_name)
-    r_title.bold = True
-    r_title.font.size = Pt(24)
-    r_title.font.color.rgb = NAVY_RGB
-
-    p_sub = doc.add_paragraph()
-    p_sub.paragraph_format.space_after = Pt(20)
-    r_sub = p_sub.add_run(
-        f"Project Code: {pi.project_id}   •   {opts.report_revision}"
-    )
-    r_sub.font.size = Pt(11)
-    r_sub.font.color.rgb = SLATE_RGB
-
     date_str = datetime.now(timezone.utc).strftime("%B %d, %Y")
-    cover_rows = [
-        ["Project Name", pi.project_name],
-        ["Project Code", pi.project_id],
-        ["Project Owner / Client", sig["project_owner"] or "To be filled by engineer"],
-        ["Project Location / Address", sig["project_address"] or pi.location or "Philippines"],
-        ["Applicable Codes & Standards", "NSCP 2015 Vol. 1 (7th Ed.), ACI 318, NBCP (PD 1096), PNS 49:2020"],
-        ["Document Revision", opts.report_revision],
-        ["Date Issued", date_str],
-    ]
-    _add_styled_table(doc, ["Project Attribute", "Specification"], cover_rows, font_size=9.0)
+    sig_img_bytes = decode_signature_image_bytes(sig.get("signature_image_b64", ""))
+    logo_img_bytes = decode_signature_image_bytes(sig.get("firm_logo_b64", ""))
+    prc_id_bytes = decode_signature_image_bytes(sig.get("prc_id_image_b64", ""))
+    ptr_img_bytes = decode_signature_image_bytes(sig.get("ptr_receipt_image_b64", ""))
+    is_obo = opts.template_preset == "obo_executive"
 
-    _add_subheading(doc, "Prepared, Signed & Sealed By")
-    sign_rows = [
-        ["Engineer Name", sig["engineer_name"] or "______________________________"],
-        ["Title / Designation", sig["title"]],
-        ["PRC License No. / Validity", f"{sig['prc_license_no'] or 'TBD'}  (Valid until: {sig['prc_validity'] or 'TBD'})"],
-        ["PTR No. / Date / Place", f"{sig['ptr_no'] or 'TBD'}  /  {sig['ptr_date'] or 'TBD'}  /  {sig['ptr_place'] or 'TBD'}"],
-        ["Tax Identification No. (TIN)", sig["tin"] or "TBD"],
-    ]
-    if sig["firm_name"]:
-        sign_rows.append(["Firm / Practice", sig["firm_name"]])
-    if sig["office_address"]:
-        sign_rows.append(["Office Address", sig["office_address"]])
-    if sig["contact_info"]:
-        sign_rows.append(["Contact Information", sig["contact_info"]])
-    _add_styled_table(doc, ["Credential", "Details"], sign_rows, font_size=8.8)
+    if is_obo:
+        if logo_img_bytes:
+            try:
+                p_lg = doc.add_paragraph()
+                p_lg.add_run().add_picture(io.BytesIO(logo_img_bytes), width=Inches(1.1))
+            except Exception:
+                pass
+        p_top = doc.add_paragraph()
+        p_top.paragraph_format.space_before = Pt(12)
+        p_top.paragraph_format.space_after = Pt(4)
+        r_kicker = p_top.add_run("STRUCTURAL ANALYSIS & DESIGN REPORT")
+        r_kicker.bold = True
+        r_kicker.font.size = Pt(10.5)
+        r_kicker.font.color.rgb = MUTED_RGB
 
-    if rep.readiness_warnings:
-        _add_subheading(doc, "OBO Permit Readiness Notices")
-        for w_msg in rep.readiness_warnings:
-            _add_body(doc, f"• {w_msg}", italic=True)
+        p_title = doc.add_paragraph()
+        p_title.paragraph_format.space_after = Pt(4)
+        r_title = p_title.add_run(pi.project_name.upper())
+        r_title.bold = True
+        r_title.font.size = Pt(22)
+        r_title.font.color.rgb = NAVY_RGB
 
-    doc.add_page_break()
+        p_sub = doc.add_paragraph()
+        p_sub.paragraph_format.space_after = Pt(10)
+        r_sub = p_sub.add_run(
+            f"OWNER: {sig['project_owner'] or 'To be filled by engineer'}   •   "
+            f"LOCATION: {sig['project_address'] or pi.location or 'Philippines'}"
+        )
+        r_sub.font.size = Pt(10)
+        r_sub.font.color.rgb = SLATE_RGB
+
+        if sm.nodes:
+            try:
+                cover_3d = render_3d_solid_rendered_png(project, cover_mode=True)
+                p_img = doc.add_paragraph()
+                p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                p_img.add_run().add_picture(io.BytesIO(cover_3d), width=Inches(6.2))
+            except Exception:
+                pass
+
+        _add_subheading(doc, "Prepared, Signed & Sealed By")
+        if sig_img_bytes:
+            try:
+                p_sig = doc.add_paragraph()
+                p_sig.add_run().add_picture(io.BytesIO(sig_img_bytes), width=Inches(1.5))
+            except Exception:
+                pass
+        sign_rows = [
+            ["Engineer Name", f"{sig['engineer_name'] or '______________________________'} ({sig['title']})"],
+            ["PRC License No. / Validity", f"{sig['prc_license_no'] or 'TBD'}  (Valid until: {sig['prc_validity'] or 'TBD'})"],
+            ["PTR No. / Date / Place", f"{sig['ptr_no'] or 'TBD'}  /  {sig['ptr_date'] or 'TBD'}  /  {sig['ptr_place'] or 'TBD'}"],
+            ["Tax Identification No. (TIN)", sig["tin"] or "TBD"],
+            ["Project Code / Revision / Date", f"{pi.project_id}  •  {opts.report_revision}  •  {date_str}"],
+        ]
+        if sig["firm_name"]:
+            sign_rows.append(["Firm / Practice", sig["firm_name"]])
+        if sig["office_address"]:
+            sign_rows.append(["Office Address", sig["office_address"]])
+        if sig["contact_info"]:
+            sign_rows.append(["Contact Information", sig["contact_info"]])
+        _add_styled_table(doc, ["Credential", "Engineer & Submittal Details"], sign_rows, font_size=8.6)
+
+        if rep.readiness_warnings:
+            _add_subheading(doc, "OBO Permit Readiness Notices")
+            for w_msg in rep.readiness_warnings:
+                _add_body(doc, f"• {w_msg}", italic=True)
+
+        doc.add_page_break()
+
+        # TABLE OF CONTENTS & REVISION HISTORY
+        if opts.include_toc:
+            _add_section_heading(doc, "TABLE OF CONTENTS")
+            _add_body(doc, "Right-click and select 'Update Field' in Microsoft Word to refresh page numbers.", italic=True)
+            p_toc = doc.add_paragraph()
+            r_toc = p_toc.add_run()
+            fld_b = OxmlElement("w:fldChar")
+            fld_b.set(qn("w:fldCharType"), "begin")
+            instr = OxmlElement("w:instrText")
+            instr.set(qn("xml:space"), "preserve")
+            instr.text = ' TOC \\o "1-2" \\h \\z \\u '
+            fld_s = OxmlElement("w:fldChar")
+            fld_s.set(qn("w:fldCharType"), "separate")
+            fld_e = OxmlElement("w:fldChar")
+            fld_e.set(qn("w:fldCharType"), "end")
+            r_toc._r.extend([fld_b, instr, fld_s, fld_e])
+
+            rev_rows = [
+                [
+                    r.get("rev", "Rev. 0"),
+                    r.get("date", date_str),
+                    r.get("description", opts.report_revision),
+                    r.get("by", sig["initials"] or sig["engineer_name"] or "SEOR"),
+                ]
+                for r in (opts.revision_history or [{"rev": "Rev. 0", "date": date_str, "description": opts.report_revision, "by": sig["initials"] or "SEOR"}])
+            ]
+            _add_subheading(doc, "Document Revision & OBO Submittal History")
+            _add_styled_table(doc, ["Rev.", "Date", "Description / OBO Comment Response", "Prepared By"], rev_rows, font_size=8.2)
+            doc.add_page_break()
+
+        # OBO PAGE 2: A. LOADS AND MATERIALS + DISCLAIMER & OWNER CONFORME
+        _add_section_heading(doc, "A. LOADS AND MATERIALS — EXECUTIVE DESIGN CRITERIA")
+        _add_body(
+            doc,
+            f"Issued on: {date_str}   |   SUBJECT: Structural Analysis & Design Report   |   "
+            f"PROJECT: {pi.project_name} ({pi.project_id})",
+        )
+        v_base = max(lg.seismic_summary.v_design_x_kn, lg.seismic_summary.v_design_z_kn) if lg.seismic_summary else 0.0
+        z_fac = lg.seismic_summary.z_factor if lg.seismic_summary else (0.40 if lg.seismic.zone == 4 else 0.20)
+        typ_fl = lg.floor_loads[0] if lg.floor_loads else None
+        typ_dl = (typ_fl.sdl_finish_kpa + typ_fl.sdl_ceiling_mep_kpa + typ_fl.sdl_partitions_kpa) if typ_fl else 2.70
+        typ_ll = typ_fl.live_load_kpa if typ_fl else 1.90
+        roof_ll = lg.floor_loads[-1].live_load_kpa if lg.floor_loads else 1.00
+        eff_qa, eff_df, _ = resolve_effective_soil_params(project)
+        framing_lbl, _ = framing_system_summary(project)
+        _add_styled_table(
+            doc,
+            ["Design Category", "Specified Criteria (Auto-Populated from Project Model)"],
+            [
+                ["I.A Dead Loads (DL)", f"Reinforced Concrete = {pi.materials.concrete_density_kn_m3:.1f} kN/m³ | 150mm CHB plastered = 2.98 kPa | 100mm CHB plastered = 2.38 kPa | Superimposed Floor DL = {typ_dl:.2f} kPa"],
+                ["I.B Live Loads (LL)", f"Typical Floor Live Load = {typ_ll:.2f} kPa | Roof / Deck Live Load = {roof_ll:.2f} kPa (NSCP 2015 Table 205-1)"],
+                ["I.C Seismic Load (NSCP 208)", f"Design Base Shear V = {v_base:,.1f} kN | Zone {lg.seismic.zone} (Z={z_fac:.2f}) | Soil {lg.seismic.soil_profile} | {framing_lbl}"],
+                ["II. Structural Materials", f"Concrete f'c = {mat.fc_mpa:.1f} MPa ({mat.fc_mpa * 145.038:.0f} psi @ 28 days) | Main Rebar fy = {mat.fy_main_mpa:.0f} MPa (PNS 49) | Ties fyt = {mat.fy_tie_mpa:.0f} MPa | CHB ASTM C-145"],
+                ["III. Soil Bearing Capacity", f"Allowable Bearing qa = {eff_qa:.0f} kPa at Footing Depth Df = {eff_df:.2f} m below NGL"],
+                ["IV. Governing Code", "National Structural Code of the Philippines (NSCP 2015, Vol. 1, 7th Ed.) & ACI 318-14 / NBCP (PD 1096)"],
+                ["V. Engineering References", "NSCP 2015 Vol. 1; Nilson, Darwin & Dolan — Design of Concrete Structures; Besavilla — Reinforced Concrete & Steel Design"],
+            ],
+            font_size=8.4,
+        )
+
+        if opts.include_compliance_scorecard:
+            score_rows = build_compliance_scorecard_rows(project)
+            if score_rows:
+                _add_subheading(doc, "NSCP 2015 OBO Permit Compliance Scorecard")
+                _add_styled_table(
+                    doc,
+                    ["Verification Category", "Computed Metric & Governing Result", "Code Criterion", "Status"],
+                    score_rows,
+                    status_col=3,
+                    font_size=8.0,
+                )
+
+        if opts.include_owner_conforme:
+            _add_subheading(doc, "ENGINEERING DISCLAIMER & LIMITATIONS OF LIABILITY")
+            for para_line in build_obo_disclaimer_text(project).splitlines():
+                if para_line.strip():
+                    _add_body(doc, para_line.strip())
+            _add_styled_table(
+                doc,
+                ["STRUCTURAL ENGINEER SIGN-OFF", "OWNER CONFORME"],
+                [
+                    [
+                        f"{sig['engineer_name'] or '____________________________'}\n"
+                        f"{sig['title']}\n"
+                        f"PRC Reg. No.: {sig['prc_license_no'] or 'TBD'} | Valid: {sig['prc_validity'] or 'TBD'}\n"
+                        f"PTR No.: {sig['ptr_no'] or 'TBD'} | Date/Place: {sig['ptr_date'] or 'TBD'} / {sig['ptr_place'] or 'TBD'}\n"
+                        f"TIN: {sig['tin'] or 'TBD'}",
+                        "I understand and accept the stated structural disclaimer, design load limits, and construction recommendations.\n\n"
+                        f"Owner / Representative: {sig['project_owner'] or '____________________________'}\n"
+                        "Signature: ____________________________   Date: _______________",
+                    ]
+                ],
+                font_size=8.2,
+            )
+
+        if opts.include_detailing_plates:
+            doc.add_page_break()
+            _add_section_heading(doc, "B. STANDARD RC DETAILING BEST-PRACTICE PLATES (INCORRECT vs. CORRECT)")
+            for plate_caption, plate_png in render_detailing_plates_pngs():
+                p_pl = doc.add_paragraph()
+                p_pl.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                p_pl.add_run().add_picture(io.BytesIO(plate_png), width=Inches(6.6))
+                _add_body(doc, plate_caption, italic=True)
+
+        exec_summary_rows = build_obo_design_summary_rows(project)
+        if exec_summary_rows:
+            doc.add_page_break()
+            _add_section_heading(doc, "C. EXECUTIVE DESIGN SUMMARY (COLUMNS, BEAMS & FOUNDATIONS)")
+            _add_body(
+                doc,
+                "Consolidated member schedule grouped by structural mark for rapid OBO plan-check "
+                "cross-referencing against the structural framing plans and foundation plan.",
+            )
+            _add_styled_table(
+                doc,
+                ["STRUCTURAL MEMBER", "SECTIONS / DIMENSIONS", "REINFORCEMENTS & STIRRUP ZONES"],
+                exec_summary_rows,
+                font_size=8.2,
+            )
+
+        if opts.include_highlighted_3d_views and sm.nodes:
+            doc.add_page_break()
+            _add_section_heading(doc, "D. 3D ANALYTICAL MODEL, BENDING DIAGRAMS & SECTION LOCATION MAPS")
+            try:
+                for fig_cap, fig_png in [
+                    ("Figure D.1 — 3D Line Model of the Building", render_3d_line_model_png(project)),
+                    ("Figure D.2 — 3D Rendered Solid Model of the Building", render_3d_solid_rendered_png(project, cover_mode=False)),
+                ]:
+                    p_f = doc.add_paragraph()
+                    p_f.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    p_f.add_run().add_picture(io.BytesIO(fig_png), width=Inches(6.5))
+                    _add_body(doc, fig_cap, italic=True)
+            except Exception:
+                pass
+
+            if ad.beam_designs or ad.column_designs:
+                doc.add_page_break()
+                for bmd_idx, (combo_lbl, bmd_mode) in enumerate(
+                    [
+                        ("DL + LL (GRAVITY ENVELOPE)", "gravity"),
+                        ("DL + LL + EQX (SEISMIC X)", "eqx"),
+                        ("DL + LL + EQZ (SEISMIC Z)", "eqz"),
+                    ],
+                    start=3,
+                ):
+                    try:
+                        bmd_png = render_3d_bending_moment_png(project, combo_lbl, mode=bmd_mode)
+                        p_b = doc.add_paragraph()
+                        p_b.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                        p_b.add_run().add_picture(io.BytesIO(bmd_png), width=Inches(6.4))
+                        _add_body(doc, f"Figure D.{bmd_idx} — 3D Bending Moment Diagram: {combo_lbl}", italic=True)
+                    except Exception:
+                        pass
+
+                max_hi = 16 if opts.appendix_depth == "full_obo" else 8
+                hi_figs = build_section_highlight_figures(project, max_groups=max_hi)
+                if hi_figs:
+                    doc.add_page_break()
+                    _add_subheading(doc, "Per-Section Highlighted 3D Member Location Maps (2-Up Compact Grid)")
+                    n_rows = (len(hi_figs) + 1) // 2
+                    grid_tbl = doc.add_table(rows=n_rows, cols=2)
+                    grid_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+                    for r_idx in range(n_rows):
+                        for c_idx in (0, 1):
+                            f_idx = r_idx * 2 + c_idx
+                            if f_idx >= len(hi_figs):
+                                continue
+                            cap, hi_png = hi_figs[f_idx]
+                            cell = grid_tbl.rows[r_idx].cells[c_idx]
+                            p_c = cell.paragraphs[0]
+                            p_c.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                            p_c.add_run().add_picture(io.BytesIO(hi_png), width=Inches(3.25))
+                            p_cap = cell.add_paragraph(f"Map {f_idx + 1} — {cap}")
+                            p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                            if p_cap.runs:
+                                p_cap.runs[0].font.size = Pt(7.5)
+                                p_cap.runs[0].italic = True
+
+            if opts.include_engineering_charts and sm.nodes:
+                doc.add_page_break()
+                _add_subheading(doc, "2D Key Framing Plans & Foundation Key Plan")
+                beam_floors = sorted({m.floor_level for m in sm.members if m.member_type == "beam" and m.floor_level})
+                max_plans = len(beam_floors) if opts.appendix_depth == "full_obo" else min(2, len(beam_floors))
+                for fl_lvl in beam_floors[:max_plans]:
+                    try:
+                        fp_png = render_2d_key_framing_plan_png(project, fl_lvl)
+                        p_fp = doc.add_paragraph()
+                        p_fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                        p_fp.add_run().add_picture(io.BytesIO(fp_png), width=Inches(6.4))
+                        _add_body(doc, f"2D Key Framing Plan — {fl_lvl}", italic=True)
+                    except Exception:
+                        pass
+                if ad.footing_designs or ad.combined_footing_designs or ad.retaining_wall_designs or ad.mat_foundation_design:
+                    try:
+                        ftg_plan_png = render_2d_foundation_plan_png(project)
+                        p_ft = doc.add_paragraph()
+                        p_ft.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                        p_ft.add_run().add_picture(io.BytesIO(ftg_plan_png), width=Inches(6.4))
+                        _add_body(doc, "2D Foundation Key Plan (Isolated, Combined & Retaining Wall Strip Footings)", italic=True)
+                    except Exception:
+                        pass
+
+        doc.add_page_break()
+    else:
+        p_top = doc.add_paragraph()
+        p_top.paragraph_format.space_before = Pt(36)
+        p_top.paragraph_format.space_after = Pt(6)
+        r_kicker = p_top.add_run("STRUCTURAL DESIGN CALCULATIONS & BILL OF MATERIALS")
+        r_kicker.bold = True
+        r_kicker.font.size = Pt(10.5)
+        r_kicker.font.color.rgb = MUTED_RGB
+
+        p_title = doc.add_paragraph()
+        p_title.paragraph_format.space_after = Pt(6)
+        r_title = p_title.add_run(pi.project_name)
+        r_title.bold = True
+        r_title.font.size = Pt(24)
+        r_title.font.color.rgb = NAVY_RGB
+
+        p_sub = doc.add_paragraph()
+        p_sub.paragraph_format.space_after = Pt(20)
+        r_sub = p_sub.add_run(
+            f"Project Code: {pi.project_id}   •   {opts.report_revision}"
+        )
+        r_sub.font.size = Pt(11)
+        r_sub.font.color.rgb = SLATE_RGB
+
+        cover_rows = [
+            ["Project Name", pi.project_name],
+            ["Project Code", pi.project_id],
+            ["Project Owner / Client", sig["project_owner"] or "To be filled by engineer"],
+            ["Project Location / Address", sig["project_address"] or pi.location or "Philippines"],
+            ["Applicable Codes & Standards", "NSCP 2015 Vol. 1 (7th Ed.), ACI 318, NBCP (PD 1096), PNS 49:2020"],
+            ["Document Revision", opts.report_revision],
+            ["Date Issued", date_str],
+        ]
+        _add_styled_table(doc, ["Project Attribute", "Specification"], cover_rows, font_size=9.0)
+
+        _add_subheading(doc, "Prepared, Signed & Sealed By")
+        sign_rows = [
+            ["Engineer Name", sig["engineer_name"] or "______________________________"],
+            ["Title / Designation", sig["title"]],
+            ["PRC License No. / Validity", f"{sig['prc_license_no'] or 'TBD'}  (Valid until: {sig['prc_validity'] or 'TBD'})"],
+            ["PTR No. / Date / Place", f"{sig['ptr_no'] or 'TBD'}  /  {sig['ptr_date'] or 'TBD'}  /  {sig['ptr_place'] or 'TBD'}"],
+            ["Tax Identification No. (TIN)", sig["tin"] or "TBD"],
+        ]
+        if sig["firm_name"]:
+            sign_rows.append(["Firm / Practice", sig["firm_name"]])
+        if sig["office_address"]:
+            sign_rows.append(["Office Address", sig["office_address"]])
+        if sig["contact_info"]:
+            sign_rows.append(["Contact Information", sig["contact_info"]])
+        _add_styled_table(doc, ["Credential", "Details"], sign_rows, font_size=8.8)
+
+        if rep.readiness_warnings:
+            _add_subheading(doc, "OBO Permit Readiness Notices")
+            for w_msg in rep.readiness_warnings:
+                _add_body(doc, f"• {w_msg}", italic=True)
+
+        doc.add_page_break()
 
     # =========================================================================
     # SECTION 1: DESIGN CRITERIA & MATERIALS
@@ -360,8 +661,8 @@ def build_calculation_report_docx(
         ["Transverse Ties / Stirrups (PNS 49 Grade 40, fyt)", f"{mat.fy_tie_mpa:.1f} MPa (Ø10–12 mm)"],
         ["Clear Concrete Covers (Beam / Column / Footing)", f"{dp.clear_cover_beam_mm:.0f} mm / {dp.clear_cover_column_mm:.0f} mm / {dp.clear_cover_footing_mm:.0f} mm"],
         ["Foundation System", "Mat / Raft Foundation (Winkler Springs)" if project.foundation_system == "mat_raft" else "Isolated & Combined Spread Footings"],
-        ["Soil Investigation (qa / γs / φ)", f"qa = {soil.allowable_bearing_kpa:.1f} kPa | γs = {soil.soil_unit_weight_kn_m3:.1f} kN/m³ | φ = {soil.friction_angle_deg:.1f}°"],
-        ["Embedment / Water Table / Subgrade ks", f"Df = {soil.embedment_depth_m:.2f} m | Dw = {dw_str} | ks = {soil.subgrade_modulus_ks_kn_m3:,.0f} kN/m³"],
+        ["Soil Investigation (qa / γs / φ)", f"qa = {resolve_effective_soil_params(project)[0]:.1f} kPa | γs = {resolve_effective_soil_params(project)[2]:.1f} kN/m³ | φ = {soil.friction_angle_deg:.1f}°"],
+        ["Embedment / Water Table / Subgrade ks", f"Df = {resolve_effective_soil_params(project)[1]:.2f} m | Dw = {dw_str} | ks = {soil.subgrade_modulus_ks_kn_m3:,.0f} kN/m³"],
         ["Geotechnical Report Reference (NBCP 302-5)", soil.report_ref or sig["geotech_report_ref"]],
     ]
     _add_styled_table(doc, ["Design Parameter", "Specified Value"], criteria_rows, font_size=8.5)
@@ -530,6 +831,28 @@ def build_calculation_report_docx(
         else "Built-in 3D Direct Stiffness Method (DSM) Elastic Frame Solver"
     )
     _add_body(doc, f"Analysis Source: {src_label}  |  Generated: {ad.generated_at or 'N/A'}")
+
+    if opts.include_engineering_charts and (ad.story_drifts or (lg.seismic_summary and lg.seismic_summary.stories)):
+        try:
+            chart_png = render_seismic_drift_and_shear_charts_png(project)
+            p_ch = doc.add_paragraph()
+            p_ch.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_ch.add_run().add_picture(io.BytesIO(chart_png), width=Inches(6.5))
+            _add_body(doc, "Figure 4.1 — Seismic Story Shear Distribution & Inelastic Story Drift vs. NSCP 2015 Limit", italic=True)
+        except Exception:
+            pass
+
+    if opts.appendix_depth == "full_obo":
+        cm_rows = build_diaphragm_cm_rows(project)
+        if cm_rows:
+            _add_subheading(doc, "4.0 Floor Diaphragm Mass, Center of Mass (CM) & Center of Rigidity (CR)")
+            _add_styled_table(
+                doc,
+                ["Floor", "Elev (m)", "Weight W (kN)", "CM (X, Z) m", "CR (X, Z) m", "ex / ez (m)", "5% Acc. (m)"],
+                cm_rows,
+                right_align_cols={1, 2},
+                font_size=7.6,
+            )
 
     if ad.story_drifts:
         _add_subheading(doc, "4.1 NSCP 2015 Section 208.6.4 Story Drift & Soft-Story Check")
@@ -961,28 +1284,74 @@ def build_calculation_report_docx(
                 )
 
     # =========================================================================
-    # SECTION 5B: PER-MEMBER DESIGN CALCULATION SHEETS (NSCP 2015)
+    # SECTION 5B: PER-MEMBER DESIGN CALCULATION SHEETS (RCDC / NSCP 2015)
     # =========================================================================
-    calc_sheets = build_member_calculation_sheets(project)
-    if calc_sheets["beam_sheets"] or calc_sheets["col_sheets"] or calc_sheets["ftg_sheets"]:
+    max_calc_groups = 40 if opts.appendix_depth == "full_obo" else 12
+    calc_sheets = build_member_calculation_sheets(project, max_groups_per_type=max_calc_groups)
+    has_any_calc = bool(
+        calc_sheets["beam_sheets"]
+        or calc_sheets["col_sheets"]
+        or calc_sheets["slab_sheets"]
+        or calc_sheets["ftg_sheets"]
+    )
+    if has_any_calc:
         doc.add_page_break()
         _add_section_heading(doc, "Section 5B · Per-Member Design Calculation Sheets (NSCP 2015)")
         _add_body(
             doc,
             "Identical member section tags are grouped below, presenting the governing (maximum DCR) "
-            "member verification per section group with factored demands, design capacities, DCR, "
-            "longitudinal/transverse reinforcement, and governing NSCP 2015 clauses.",
+            "member verification per section group with Stability Index Q, slenderness, biaxial P-M-M, "
+            "multi-layer beam bar splits, torsion/skin checks, 4-corner footing bearing, stability FS, "
+            "development length Ld, and governing NSCP 2015 clauses.",
         )
-        for sheet_group in (
-            calc_sheets["beam_sheets"] + calc_sheets["col_sheets"] + calc_sheets["ftg_sheets"]
-        ):
-            _add_subheading(doc, sheet_group["title"])
+        for chap_title, kind_key, sheets_list in [
+            ("5B.1 Column Design Calculation Sheets", "column", calc_sheets["col_sheets"]),
+            ("5B.2 Beam Design Calculation Sheets", "beam", calc_sheets["beam_sheets"]),
+            ("5B.3 Slab Design Calculation Sheets", "slab", calc_sheets["slab_sheets"]),
+            ("5B.4 Footing Design Calculation Sheets", "footing", calc_sheets["ftg_sheets"]),
+        ]:
+            if not sheets_list:
+                continue
+            _add_subheading(doc, chap_title)
             _add_styled_table(
                 doc,
-                ["Design Check", "Demand, Capacity & Reinforcement Verification", "Code Ref."],
-                sheet_group["rows"],
+                ["Symbol / Check", "NSCP 2015 Clause", "Definition & Acceptance Criterion"],
+                rcdc_symbol_legend_rows(kind_key),
                 font_size=7.6,
             )
+            for sheet_group in sheets_list:
+                _add_subheading(doc, sheet_group["title"])
+                if opts.include_engineering_charts:
+                    if kind_key == "column" and sheet_group.get("col_obj") is not None:
+                        try:
+                            pm_png = render_column_pm_curve_png(sheet_group["col_obj"], mat.fc_mpa, mat.fy_main_mpa, dp.clear_cover_column_mm)
+                            p_pm = doc.add_paragraph()
+                            p_pm.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                            p_pm.add_run().add_picture(io.BytesIO(pm_png), width=Inches(5.8))
+                        except Exception:
+                            pass
+                    elif kind_key == "beam" and sheet_group.get("beam_obj") is not None:
+                        try:
+                            bs_png = render_beam_section_thumbnail_png(sheet_group["beam_obj"], dp.clear_cover_beam_mm, dp.stirrup_tie_dia_mm)
+                            p_bs = doc.add_paragraph()
+                            p_bs.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                            p_bs.add_run().add_picture(io.BytesIO(bs_png), width=Inches(5.8))
+                        except Exception:
+                            pass
+                    elif kind_key == "footing" and sheet_group.get("footing_obj") is not None:
+                        try:
+                            ftg_png = render_footing_schematic_png(sheet_group["footing_obj"])
+                            p_fs = doc.add_paragraph()
+                            p_fs.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                            p_fs.add_run().add_picture(io.BytesIO(ftg_png), width=Inches(6.0))
+                        except Exception:
+                            pass
+                _add_styled_table(
+                    doc,
+                    ["Design Check", "Demand, Capacity & Reinforcement Verification", "Code Ref."],
+                    sheet_group["rows"],
+                    font_size=7.6,
+                )
         _add_body(doc, ENGINEERING_DISCLAIMER, italic=True)
 
     # =========================================================================
@@ -1134,6 +1503,31 @@ def build_calculation_report_docx(
         cert_rows.append(["Contact Information", sig["contact_info"]])
     cert_rows.append(["Dry Seal Space", "\n\n[  AFFIX PROFESSIONAL DRY SEAL HERE  ]\n"])
     _add_styled_table(doc, ["Certification Field", "Engineer Attestation & Credentials"], cert_rows, font_size=8.8)
+
+    if opts.include_prc_ptr_attachments and (prc_id_bytes or ptr_img_bytes):
+        doc.add_page_break()
+        _add_section_heading(doc, "Appendix B · Valid PRC License ID & Current-Year PTR Receipt")
+        _add_body(
+            doc,
+            "Attached copies of the Structural Engineer of Record's valid PRC Identification Card "
+            "and current-year Professional Tax Receipt (PTR) for OBO permit verification.",
+        )
+        if prc_id_bytes:
+            _add_subheading(doc, "PRC Professional Identification Card")
+            try:
+                p_prc = doc.add_paragraph()
+                p_prc.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                p_prc.add_run().add_picture(io.BytesIO(prc_id_bytes), width=Inches(4.8))
+            except Exception:
+                pass
+        if ptr_img_bytes:
+            _add_subheading(doc, "Current-Year Professional Tax Receipt (PTR)")
+            try:
+                p_ptr = doc.add_paragraph()
+                p_ptr.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                p_ptr.add_run().add_picture(io.BytesIO(ptr_img_bytes), width=Inches(4.8))
+            except Exception:
+                pass
 
     out = io.BytesIO()
     doc.save(out)

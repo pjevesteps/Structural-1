@@ -60,6 +60,11 @@ def run_internal_design(project_id: str, payload: RunDesignRequest | None = None
         raise HTTPException(status_code=400, detail=str(exc))
 
     project.analysis_design = state
+    # Keep project.soil_investigation synchronized with Module 06 governing soil params
+    if state.params is not None:
+        project.soil_investigation.allowable_bearing_kpa = state.params.soil_bearing_qa_kpa
+        project.soil_investigation.embedment_depth_m = state.params.footing_embedment_m
+        project.soil_investigation.soil_unit_weight_kn_m3 = state.params.soil_unit_weight_kn_m3
     storage.save_project(project)
     return state
 
@@ -95,6 +100,11 @@ async def upload_staad_anl(project_id: str, file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail=str(exc))
 
     project.analysis_design = state
+    # Keep project.soil_investigation synchronized with Module 06 governing soil params
+    if state.params is not None:
+        project.soil_investigation.allowable_bearing_kpa = state.params.soil_bearing_qa_kpa
+        project.soil_investigation.embedment_depth_m = state.params.footing_embedment_m
+        project.soil_investigation.soil_unit_weight_kn_m3 = state.params.soil_unit_weight_kn_m3
     storage.save_project(project)
     return state
 

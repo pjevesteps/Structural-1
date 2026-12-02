@@ -1,4 +1,5 @@
-import React, { Suspense, lazy, useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { MODULE_IDS, STATUS_LABELS, deriveModuleStatuses } from "./utils/moduleStatus.js";
 
 const EngineerProfileModal = lazy(() => import("./EngineerProfileModal.jsx"));
 const ProjectManagement = lazy(() => import("./ProjectManagement.jsx"));
@@ -21,8 +22,24 @@ const MODULES = [
   ["08", "Calculation Reports & BOM", "NBCP 302-5 DOCX/PDF reports, PNS 49 takeoff, regional rates & rev deltas"],
 ];
 
-const PHASE_KEYS = ["01", "02", "03", "04", "05", "06", "07", "08"];
+const PHASE_KEYS = MODULE_IDS;
 const ACTIVE_PROJECT_STORAGE_KEY = "structural_ai_active_project_id";
+const STD_JUMP_SECTIONS = [
+  ["JOINT COORDINATES", "JOINT COORDINATES"],
+  ["MEMBER PROPERTY", "MEMBER PROPERTY"],
+  ["DEFINE UBC LOAD", "DEFINE UBC LOAD"],
+  ["LOAD COMB", "LOAD COMB"],
+];
+const STD_LINE_HEIGHT_PX = 17;
+const ANALYSIS_SOURCE_LABELS = {
+  internal_dsm: "Internal 3D DSM",
+  staad_anl: "STAAD .anl",
+};
+
+function moduleShortName(id) {
+  const row = MODULES.find((m) => m[0] === id);
+  return row ? row[1] : id;
+}
 
 export default function App() {
   const [health, setHealth] = useState("Checking");
@@ -51,6 +68,17 @@ export default function App() {
   const [revProject, setRevProject] = useState(null);
   const [revLabel, setRevLabel] = useState("");
   const [revNotes, setRevNotes] = useState("");
+
+  // Dashboard UX state (live module status, target switcher, user menu, .std drawer)
+  const [activeFull, setActiveFull] = useState(null);
+  const [activeImports, setActiveImports] = useState([]);
+  const [needsAttentionOnly, setNeedsAttentionOnly] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [stdPreview, setStdPreview] = useState(null);
+  const [stdCopied, setStdCopied] = useState(false);
+  const userMenuRef = useRef(null);
+  const stdDrawerRef = useRef(null);
+  const stdPreRef = useRef(null);
 
   // Phase 1 Beta Auth state
   const [authChecked, setAuthChecked] = useState(false);
@@ -180,6 +208,10 @@ export default function App() {
     setRevProject(null);
     setShowNewForm(false);
     setMessage("");
+    setActiveFull(null);
+    setActiveImports([]);
+    setStdPreview(null);
+    setUserMenuOpen(false);
     persistActiveProjectId("");
   }
 
@@ -224,6 +256,61 @@ export default function App() {
     window.addEventListener("sao:unauthorized", onUnauthorized);
     return () => window.removeEventListener("sao:unauthorized", onUnauthorized);
   }, [authEnabled]);
+
+  // Close the user dropdown on outside click / Escape
+  useEffect(() => {
+    if (!userMenuOpen) return undefined;
+    function onDocClick(ev) {
+      if (userMenuRef.current && !userMenuRef.current.contains(ev.target)) setUserMenuOpen(false);
+    }
+    function onKey(ev) {
+      if (ev.key === "Escape") setUserMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [userMenuOpen]);
+
+  // Hydrate the active project's full ProjectState (+ Module 02 import summaries) so the
+  // dashboard can derive live module status/metrics. Read-only; no schema or endpoint changes.
+  const workspaceOpen = Boolean(
+    showModule01 ||
+      importProject ||
+      geometryProject ||
+      sizingProject ||
+      loadsProject ||
+      designProject ||
+      cadProject ||
+      reportProject
+  );
+  const activeStamp = (projects.find((p) => p.project_id === activeProjectId) || {}).updated_at || "";
+  useEffect(() => {
+    if (!activeProjectId || (authEnabled && !authenticated) || workspaceOpen) return undefined;
+    let cancelled = false;
+    const pid = encodeURIComponent(activeProjectId);
+    fetch(`/api/projects/${pid}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled) setActiveFull(d && d.project_info ? d : null);
+      })
+      .catch(() => {
+        if (!cancelled) setActiveFull(null);
+      });
+    fetch(`/api/projects/${pid}/pdf-imports`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d) => {
+        if (!cancelled) setActiveImports(Array.isArray(d) ? d : []);
+      })
+      .catch(() => {
+        if (!cancelled) setActiveImports([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProjectId, activeStamp, authEnabled, authenticated, workspaceOpen]);
 
   async function handleLoginSubmit(e) {
     e.preventDefault();
@@ -374,6 +461,22 @@ export default function App() {
       const r = await fetch(`/api/projects/${encodeURIComponent(id)}/${a}`, { method: "POST" });
       const b = await r.json();
       if (!r.ok) throw Error(b.detail || "Request failed");
+      if (a === "staad-preview" && typeof b.std_preview === "string") {
+        setStdPreview({
+          projectId: id,
+          text: b.std_preview,
+          path: b.path,
+          source: b.source,
+          nodes: b.nodes,
+          members: b.members,
+        });
+        setStdCopied(false);
+        window.setTimeout(() => {
+          if (stdDrawerRef.current && stdDrawerRef.current.scrollIntoView) {
+            stdDrawerRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+          }
+        }, 50);
+      }
       setMessage(
         a === "staad-preview"
           ? `STAAD.Pro export created: ${b.path} · ${b.nodes} nodes · ${b.members} members. ${b.notice}`
@@ -401,7 +504,78 @@ export default function App() {
   const validProjects = projects.filter((p) => !p.corrupted);
   const activeLeadProject =
     validProjects.find((p) => p.project_id === activeProjectId) || validProjects[0] || null;
+  const activeFullMatch =
+    activeFull && activeLeadProject && activeFull.project_info?.project_id === activeLeadProject.project_id
+      ? activeFull
+      : null;
+  const activeStatuses = useMemo(
+    () => deriveModuleStatuses(activeFullMatch || activeLeadProject, { imports: activeImports }),
+    [activeFullMatch, activeLeadProject, activeImports]
+  );
+  const statusById = useMemo(
+    () => Object.fromEntries(activeStatuses.map((s) => [s.id, s])),
+    [activeStatuses]
+  );
+  const nextModule = activeStatuses.find((s) => s.isNext) || null;
+  const resumeModuleId = nextModule ? nextModule.id : "08";
+  const needsAttentionCount = activeStatuses.filter(
+    (s) => s.status === "review" || s.status === "stale" || s.status === "ready"
+  ).length;
+  const visibleModules = MODULES.filter(([n]) => {
+    if (!needsAttentionOnly) return true;
+    const st = statusById[n]?.status;
+    return st === "review" || st === "stale" || st === "ready";
+  });
+  const analysisSourceLabel = (() => {
+    const ad = activeFullMatch?.analysis_design;
+    if (!ad || !ad.generated_at) return "Geometry-Only";
+    return ANALYSIS_SOURCE_LABELS[ad.source] || "Internal 3D DSM";
+  })();
+  const activeZone =
+    activeFullMatch?.load_generation?.seismic?.zone ?? activeLeadProject?.seismic_zone ?? 4;
   const activePhases = activeLeadProject?.phases_done || {};
+
+  function summaryStatuses(p) {
+    if (activeLeadProject && p.project_id === activeLeadProject.project_id) return activeStatuses;
+    return deriveModuleStatuses(p);
+  }
+
+  const stdJumpTargets = useMemo(() => {
+    if (!stdPreview) return {};
+    const lines = stdPreview.text.split(/\r?\n/);
+    const out = {};
+    for (const [label, keyword] of STD_JUMP_SECTIONS) {
+      const idx = lines.findIndex((ln) => ln.trim().toUpperCase().startsWith(keyword));
+      out[label] = idx;
+    }
+    return out;
+  }, [stdPreview]);
+
+  function jumpToStdSection(label) {
+    const idx = stdJumpTargets[label];
+    if (idx == null || idx < 0 || !stdPreRef.current) return;
+    stdPreRef.current.scrollTo({ top: idx * STD_LINE_HEIGHT_PX, behavior: "smooth" });
+  }
+
+  async function copyStdPreview() {
+    if (!stdPreview) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(stdPreview.text);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = stdPreview.text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setStdCopied(true);
+      window.setTimeout(() => setStdCopied(false), 1800);
+    } catch {
+      setMessage("Copy failed — select the .std text manually.");
+    }
+  }
 
   function openModuleForProject(n, proj) {
     if (n === "01") {
@@ -489,53 +663,86 @@ export default function App() {
 
   return (
     <main className="shell">
-      {/* Workstation Command Header */}
+      {/* Workstation Command Header — compact single row */}
       <header className="cmd-header">
         <div className="cmd-brand">
           <div className="logo">SE</div>
           <div>
-            <b>STRUCTURAL AI OFFICE</b>
-            <small>Technical CAD-BIM Structural Engineering Workstation</small>
+            <div className="cmd-title-row">
+              <b>STRUCTURAL AI OFFICE</b>
+              <span
+                className={`cmd-conn ${health === "Connected" ? "online pulse" : "status"}`}
+                title="Backend connection status"
+              >
+                {health}
+              </span>
+            </div>
+            <small>NSCP 2015 · NBCP 302-5 · PNS 49</small>
           </div>
-          <span className="code-compliance-pill">NSCP 2015 · NBCP 302-5 · PNS 49</span>
         </div>
         <div className="cmd-actions">
           {!activeWorkspace && (
-            <>
-              <button disabled={busy} onClick={() => setShowNewForm((v) => !v)}>
-                + New Project
-              </button>
-              <button className="secondary" disabled={busy} onClick={loadSample}>
-                Load demonstration project
-              </button>
-            </>
+            <button disabled={busy} onClick={() => setShowNewForm((v) => !v)}>
+              + New Project
+            </button>
           )}
-          <button
-            type="button"
-            className="secondary"
-            disabled={busy}
-            onClick={() => setShowProfileModal(true)}
-            title="Configure Engineer Profile for DXF title blocks and OBO reports"
-          >
-            Profile
-          </button>
-          {authEnabled && authenticated && authUsername && (
-            <span
-              className="dash-active-pill"
-              style={{ display: "inline-flex", alignItems: "center", gap: 8 }}
+          <div className="user-menu" ref={userMenuRef}>
+            <button
+              type="button"
+              className="secondary user-menu-btn"
+              aria-haspopup="menu"
+              aria-expanded={userMenuOpen}
+              onClick={() => setUserMenuOpen((v) => !v)}
+              data-testid="user-menu-button"
             >
-              <code>{authUsername}</code>
-              <button
-                type="button"
-                className="mini-btn"
-                disabled={busy}
-                onClick={handleLogout}
-              >
-                Sign Out
-              </button>
-            </span>
-          )}
-          <span className={health === "Connected" ? "online" : "status"}>{health}</span>
+              {(authEnabled && authenticated && authUsername) || "Account"} ▾
+            </button>
+            {userMenuOpen && (
+              <div className="user-menu-panel" role="menu" data-testid="user-menu-panel">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="user-menu-item"
+                  disabled={busy}
+                  onClick={() => {
+                    setUserMenuOpen(false);
+                    setShowProfileModal(true);
+                  }}
+                  title="Configure Engineer Profile for DXF title blocks and OBO reports"
+                >
+                  Profile
+                </button>
+                {!activeWorkspace && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="user-menu-item"
+                    disabled={busy}
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      loadSample().catch(() => {});
+                    }}
+                  >
+                    Load demonstration project
+                  </button>
+                )}
+                {authEnabled && authenticated && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="user-menu-item danger"
+                    disabled={busy}
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      handleLogout();
+                    }}
+                  >
+                    Sign Out
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -639,38 +846,192 @@ export default function App() {
 
           {message && <div className="notice">{message}</div>}
 
+          {/* Active Workspace Target switcher & resume bar */}
+          <section className="target-card" aria-label="Active workspace target" data-testid="active-target-card">
+            {activeLeadProject ? (
+              <>
+                <div className="target-top">
+                  <div className="target-select-col">
+                    <label htmlFor="active-project-select">ACTIVE WORKSPACE TARGET</label>
+                    <select
+                      id="active-project-select"
+                      data-testid="active-project-select"
+                      className="target-select"
+                      aria-label="Active project"
+                      value={activeLeadProject.project_id}
+                      onChange={(e) => persistActiveProjectId(e.target.value)}
+                    >
+                      {validProjects.map((p) => (
+                        <option key={p.project_id} value={p.project_id}>
+                          {p.project_id} — {p.project_name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="target-actions">
+                    <button
+                      type="button"
+                      className="resume-btn"
+                      data-testid="resume-btn"
+                      disabled={busy}
+                      onClick={() => openModuleForProject(resumeModuleId, activeLeadProject)}
+                    >
+                      Resume {resumeModuleId} {moduleShortName(resumeModuleId)} →
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => action(activeLeadProject.project_id, "validate")}
+                    >
+                      Validate
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => action(activeLeadProject.project_id, "staad-preview")}
+                    >
+                      .std Preview
+                    </button>
+                  </div>
+                </div>
+                <div className="target-meta">
+                  <span>{activeLeadProject.location || "Location n/a"}</span>
+                  <span className="proj-zone-pill">Zone {activeZone}</span>
+                  <span className="proj-code-pill">{activeLeadProject.design_code}</span>
+                  <span>Revisions: {activeLeadProject.revision_count || 0}</span>
+                  <span className="source-pill">Analysis: {analysisSourceLabel}</span>
+                </div>
+                <div className="pipeline-pills" role="list" aria-label="Module pipeline status">
+                  {activeStatuses.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      role="listitem"
+                      className={`pipe-pill status-${s.status}${s.isNext ? " next" : ""}`}
+                      title={`${s.id} ${moduleShortName(s.id)} — ${STATUS_LABELS[s.status]}${s.metric ? ` · ${s.metric}` : ""}`}
+                      onClick={() => openModuleForProject(s.id, activeLeadProject)}
+                    >
+                      {s.id}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="target-empty">
+                <label>ACTIVE WORKSPACE TARGET</label>
+                <p>
+                  No active project. Use <strong>+ New Project</strong> or load the demonstration project
+                  from the account menu (top-right).
+                </p>
+              </div>
+            )}
+          </section>
+
+          {stdPreview && (
+            <section className="std-drawer" ref={stdDrawerRef} data-testid="std-drawer">
+              <div className="geom-panel">
+                <div className="geom-panel-head">
+                  <div>
+                    <strong>
+                      STAAD .std Preview — {stdPreview.projectId}
+                    </strong>
+                    <small>
+                      {stdPreview.nodes} nodes · {stdPreview.members} members · source{" "}
+                      {stdPreview.source}
+                    </small>
+                  </div>
+                  <div className="std-head-actions">
+                    <button type="button" className="secondary" onClick={copyStdPreview}>
+                      {stdCopied ? "Copied ✓" : "Copy"}
+                    </button>
+                    <button type="button" className="secondary" onClick={() => setStdPreview(null)}>
+                      Close
+                    </button>
+                  </div>
+                </div>
+                <div className="std-jump-row">
+                  {STD_JUMP_SECTIONS.map(([label]) => {
+                    const found = (stdJumpTargets[label] ?? -1) >= 0;
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        className="pdf-chip std-jump-pill"
+                        disabled={!found}
+                        title={found ? `Jump to ${label}` : `${label} not present in this export`}
+                        onClick={() => jumpToStdSection(label)}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <pre className="std-pre" ref={stdPreRef} data-testid="std-pre">
+                  {stdPreview.text}
+                </pre>
+              </div>
+            </section>
+          )}
+
           <div className="dash-section-head">
             <div>
               <label>WORKSPACE</label>
               <h2>Engineering modules</h2>
             </div>
-            {activeLeadProject && (
-              <span className="dash-active-pill">
-                Quick-launch target: <code>{activeLeadProject.project_id}</code>
-              </span>
-            )}
+            <div className="module-filter" role="group" aria-label="Module filter">
+              <button
+                type="button"
+                className={`filter-btn${!needsAttentionOnly ? " active" : ""}`}
+                onClick={() => setNeedsAttentionOnly(false)}
+              >
+                All ({MODULES.length})
+              </button>
+              <button
+                type="button"
+                className={`filter-btn${needsAttentionOnly ? " active" : ""}`}
+                onClick={() => setNeedsAttentionOnly(true)}
+              >
+                Needs Attention ({needsAttentionCount})
+              </button>
+            </div>
           </div>
 
-          <section className="grid">
-            {MODULES.map(([n, t, d]) => {
-              const done = Boolean(activePhases[n]);
+          <section className="grid module-grid">
+            {visibleModules.map(([n, t, d]) => {
+              const st = statusById[n] || { status: "locked", metric: "", isNext: false };
               const clickable = n === "01" || Boolean(activeLeadProject);
               return (
                 <article
                   key={n}
-                  className={clickable ? "module-clickable" : ""}
+                  data-testid={`module-card-${n}`}
+                  role="button"
+                  tabIndex={clickable ? 0 : -1}
+                  aria-label={`Open Module ${n} ${t}`}
+                  className={`${clickable ? "module-clickable" : ""}${st.isNext ? " module-next" : ""} module-status-${st.status}`}
                   onClick={() => clickable && openModuleForProject(n, activeLeadProject)}
+                  onKeyDown={(e) => {
+                    if (clickable && (e.key === "Enter" || e.key === " ")) {
+                      e.preventDefault();
+                      openModuleForProject(n, activeLeadProject);
+                    }
+                  }}
                 >
                   <div className="module-card-top">
                     <i>{n}</i>
-                    {activeLeadProject && (
-                      <span className={`module-phase-dot ${done ? "done" : "pending"}`}>
-                        {done ? "READY" : "PENDING"}
+                    <span className="module-card-pills">
+                      {st.isNext && <span className="next-pill">NEXT</span>}
+                      <span className={`status-pill status-${st.status}`}>
+                        {STATUS_LABELS[st.status]}
                       </span>
-                    )}
+                    </span>
                   </div>
                   <h3>{t}</h3>
                   <p>{d}</p>
+                  <div className="module-metric" title={st.metric || ""}>
+                    {st.metric || "—"}
+                  </div>
                 </article>
               );
             })}

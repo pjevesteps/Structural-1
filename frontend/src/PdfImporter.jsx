@@ -1245,6 +1245,37 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
     }
   }
 
+  async function handleUploadStaad(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const uploaded = await apiJson(`/api/projects/${pid}/pdf-imports/upload-staad`, {
+        method: "POST",
+        body: fd,
+      });
+      setDoc(uploaded);
+      setPageNum(1);
+      setMode("inspect");
+      clearSelection();
+      setNotice(
+        `Imported STAAD ${uploaded.filename}: ${uploaded.page_count} sheet(s), ` +
+          `${uploaded.detected_levels?.length || 0} floor level(s), ${uploaded.column_candidates?.length || 0} column(s). ` +
+          `Click Transfer to Project to sync exact 1:1 STAAD nodes, members, supports & sections into Module 03/04.`
+      );
+      await loadImportsList(uploaded.doc_id);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleSelectDoc(docId) {
     if (!docId) return;
     setBusy(true);
@@ -1578,7 +1609,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
 
     const openingSet = new Set((doc.openings || []).map((o) => o.opening_id));
     const wallSet = new Set((doc.chb_walls || []).map((w) => w.wall_id));
-    const levelSet = new Set((doc.levels || []).map((l) => l.level_id));
+    const levelSet = new Set((doc.detected_levels || []).map((l) => l.level_id));
     const elementSet = new Set([
       ...(doc.grid_candidates || []).map((g) => g.id),
       ...(doc.column_candidates || []).map((c) => c.id),
@@ -2189,6 +2220,19 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
               accept=".dxf,.dwg"
               disabled={busy}
               onChange={handleUploadCad}
+            />
+          </label>
+          <label
+            className="pdf-upload-btn cad-upload-btn"
+            style={{ borderColor: "#a855f7", color: "#e9d5ff" }}
+            title="Import STAAD.Pro .std model directly into Module 02 & exact 1:1 Module 03/04 geometry + sections"
+          >
+            {busy ? "Working..." : "Upload STAAD (.std)"}
+            <input
+              type="file"
+              accept=".std,.STD,.txt"
+              disabled={busy}
+              onChange={handleUploadStaad}
             />
           </label>
           <span className="pdf-badge class-vector" title="CAD uploads skip raster detection">

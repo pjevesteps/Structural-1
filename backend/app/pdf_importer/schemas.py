@@ -36,7 +36,7 @@ BeamMemberType = Literal[
     "edge_beam",
 ]
 DetectionMethod = Literal["auto", "vector", "raster", "vlm"]
-CandidateSource = Literal["vector", "raster", "manual", "vlm", "cad"]
+CandidateSource = Literal["vector", "raster", "manual", "vlm", "cad", "staad"]
 ColumnFillMode = Literal["shaded_or_hatched", "gray_shaded_only", "any_filled"]
 
 
@@ -621,7 +621,7 @@ class ImportDocumentState(BaseModel):
     doc_id: str
     project_id: str
     filename: str
-    source_format: Literal["PDF", "CAD"] = "PDF"
+    source_format: Literal["PDF", "CAD", "STAAD"] = "PDF"
     sha256: str
     file_size_bytes: int = Field(gt=0)
     created_at: str
@@ -650,7 +650,7 @@ class ImportDocumentSummary(BaseModel):
     doc_id: str
     project_id: str
     filename: str
-    source_format: Literal["PDF", "CAD"] = "PDF"
+    source_format: Literal["PDF", "CAD", "STAAD"] = "PDF"
     page_count: int
     created_at: str
     updated_at: str

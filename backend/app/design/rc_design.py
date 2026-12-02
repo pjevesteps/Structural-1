@@ -57,10 +57,12 @@ def compute_story_drifts(
     seis = lg.seismic
     seis_sum = lg.seismic_summary
 
+    from ..loads.engine import resolve_seismic_base_elevation
+
     levels = sorted(project.levels, key=lambda lv: lv.elevation_m)
     if len(levels) < 2:
         return []
-    base_elev = levels[0].elevation_m
+    base_elev = resolve_seismic_base_elevation(levels)
     elevated = [lv for lv in levels if lv.elevation_m > base_elev + 1e-4]
 
     period_t = seis_sum.period_t_sec if seis_sum is not None else 0.5
@@ -74,10 +76,20 @@ def compute_story_drifts(
     disp_x_map = results.seismic_displacements_mm.get("EX+", {})
     disp_z_map = results.seismic_displacements_mm.get("EZ+", {})
 
+    # Baseline elastic displacement at seismic base_elev (0.0 when base is fixed supports;
+    # non-zero when base is GF above a below-grade FTG pedestal so 2F drift is disp(2F) - disp(GF)).
+    base_nodes = [
+        n
+        for n in model.nodes
+        if not n.floor_level.startswith("FTG_") and abs(n.y_m - base_elev) <= 0.15
+    ]
+    base_dx_vals = [abs(disp_x_map[n.node_id][0]) for n in base_nodes if n.node_id in disp_x_map]
+    base_dz_vals = [abs(disp_z_map[n.node_id][2]) for n in base_nodes if n.node_id in disp_z_map]
+
     raw_rows: list[dict] = []
     prev_elev = base_elev
-    prev_dx = 0.0
-    prev_dz = 0.0
+    prev_dx = (sum(base_dx_vals) / len(base_dx_vals)) if base_dx_vals else 0.0
+    prev_dz = (sum(base_dz_vals) / len(base_dz_vals)) if base_dz_vals else 0.0
 
     for lv in elevated:
         h_m = max(lv.elevation_m - prev_elev, 0.1)
@@ -149,6 +161,44 @@ def compute_story_drifts(
     return [StoryDriftResult(**r) for r in raw_rows]
 
 
+def split_beam_bar_layers(
+    n_bars: int,
+    b_mm: float,
+    bar_dia_mm: float,
+    clear_cover_mm: float = 40.0,
+    stirrup_dia_mm: float = 10.0,
+    max_agg_mm: float = 19.0,
+) -> list[int]:
+    """
+    Split longitudinal beam bars into horizontal layers per NSCP 2015 Sec. 425.2.1 & 425.2.2
+    (ACI 318-14 Sec. 25.2.1 & 25.2.2):
+      s_h,min = max(25 mm, d_b, 4/3 * d_agg)
+      b_inner = b - 2 * (clear_cover + stirrup_dia)
+      max_per_row = max(2, floor((b_inner + s_h,min) / (d_b + s_h,min)))
+    Avoids a lone 1-bar inner layer by balancing to at least 2 symmetric bars in the inner row
+    (e.g. 7-16mm in a 350mm beam -> [5, 2]).
+    """
+    n = max(0, int(n_bars))
+    if n == 0:
+        return []
+    s_min = max(25.0, float(bar_dia_mm), (4.0 / 3.0) * float(max_agg_mm))
+    avail_w = max(float(b_mm) - 2.0 * (float(clear_cover_mm) + float(stirrup_dia_mm)), float(bar_dia_mm) * 2.0)
+    max_per_row = max(2, int(math.floor((avail_w + s_min) / max(float(bar_dia_mm) + s_min, 1.0))))
+    if n <= max_per_row:
+        return [n]
+
+    rows: list[int] = []
+    rem = n
+    while rem > 0:
+        take = min(rem, max_per_row)
+        rows.append(take)
+        rem -= take
+    if len(rows) >= 2 and rows[-1] == 1 and rows[-2] >= 3:
+        rows[-2] -= 1
+        rows[-1] += 1
+    return rows
+
+
 def _design_beam_flexure_zone(
     mu_knm: float,
     b_mm: float,
@@ -188,10 +238,28 @@ def _design_beam_flexure_zone(
         phi_mn_prov = 0.90 * as_prov * fy * max(d_mm - 0.5 * a_prov, 10.0) / 1e6
         dcr = mu / max(phi_mn_prov, 1e-6)
 
-    # Clear spacing check for 1 layer
-    avail_w = b_mm - 2.0 * (clear_cover_mm + stirrup_dia_mm)
-    clear_sp = (avail_w - n_bars * bar_dia_mm) / max(n_bars - 1, 1)
-    two_layers = clear_sp < max(25.0, float(bar_dia_mm))
+    # NSCP 2015 Sec. 425.2.1 & 425.2.2 multi-layer bar check & centroid effective depth adjustment
+    layers = split_beam_bar_layers(n_bars, b_mm, bar_dia_mm, clear_cover_mm, stirrup_dia_mm)
+    two_layers = len(layers) >= 2
+    if two_layers and not over_reinforced:
+        s_vert = max(25.0, float(bar_dia_mm))
+        pitch_v = float(bar_dia_mm) + s_vert
+        centroid_shift = sum(idx * cnt * pitch_v for idx, cnt in enumerate(layers)) / max(n_bars, 1)
+        d_eff = max(d_mm - centroid_shift, 0.5 * d_mm)
+        as_prov = n_bars * ab
+        a_prov = (as_prov * fy) / (0.85 * fc * b_mm)
+        phi_mn_prov = 0.90 * as_prov * fy * max(d_eff - 0.5 * a_prov, 10.0) / 1e6
+        if mu > phi_mn_prov:
+            rn2 = (mu * 1e6) / max(0.90 * b_mm * (d_eff ** 2), 1.0)
+            disc2 = 1.0 - (2.0 * rn2) / (0.85 * fc)
+            if disc2 > 0.0:
+                rho2 = (0.85 * fc / fy) * (1.0 - math.sqrt(disc2))
+                as_req = max(as_req, rho2 * b_mm * d_eff)
+                n_bars = max(n_bars, int(math.ceil(as_req / ab)))
+                as_prov = n_bars * ab
+                a_prov = (as_prov * fy) / (0.85 * fc * b_mm)
+                phi_mn_prov = 0.90 * as_prov * fy * max(d_eff - 0.5 * a_prov, 10.0) / 1e6
+        dcr = mu / max(phi_mn_prov, 1e-6)
 
     return round(as_req, 1), f"{n_bars}-{bar_dia_mm}mm", round(dcr, 3), two_layers
 

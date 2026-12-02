@@ -159,6 +159,30 @@ def _interp_piecewise(x: float, pts: list[tuple[float, float]]) -> float:
     return pts[-1][1]
 
 
+def resolve_seismic_base_elevation(levels: list) -> float:
+    """
+    NSCP 2015 Section 208.5.1 Seismic Base Definition:
+    When the lowest level is a below-grade footing/pedestal datum (e.g. FTG at -1.5 m)
+    and a ground-grade level (e.g. GF / GL / 1F near 0.0 m) sits above it, the seismic
+    and wind base is at ground level (GF = 0.0 m), NOT the bottom of the footing pedestal.
+    """
+    if not levels:
+        return 0.0
+    ordered = sorted(levels, key=lambda lv: lv.elevation_m)
+    lowest = ordered[0]
+    low_id = lowest.id.strip().upper()
+    is_footing_datum = (
+        low_id in ("FTG", "FOOTING", "PAD", "MAT", "PILECAP", "PC")
+        or low_id.startswith("FTG_")
+    )
+    if is_footing_datum and lowest.elevation_m < -0.05 and len(ordered) >= 2:
+        for cand in ordered[1:]:
+            cid = cand.id.strip().upper()
+            if abs(cand.elevation_m) <= 0.25 or cid in ("GF", "GL", "NGL", "FFL", "GROUND", "1F"):
+                return float(cand.elevation_m)
+    return float(lowest.elevation_m)
+
+
 def compute_seismic_coefficients(params: SeismicParameters) -> tuple[float, float, float, float, float]:
     """Return (z_factor, na, nv, ca, cv) per NSCP 2015 Tables 208-3 through 208-8."""
     z_factor = 0.40 if params.zone == 4 else 0.20
@@ -875,7 +899,7 @@ def generate_loads(
     density = sizing.material.density_kn_m3
 
     levels = sorted(project.levels, key=lambda lv: lv.elevation_m)
-    base_elev = levels[0].elevation_m if levels else min(n.y_m for n in model.nodes)
+    base_elev = resolve_seismic_base_elevation(levels) if levels else min(n.y_m for n in model.nodes)
     elev_by_level = {lv.id: lv.elevation_m for lv in levels}
 
     # --- 1. Gravity & Tributary Beam Loads ---

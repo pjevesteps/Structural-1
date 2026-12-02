@@ -214,3 +214,92 @@ def test_resolve_signatory_prefills_from_profile_and_preserves_overrides_auth_mo
 
     # Global profile remains untouched by per-user profile
     assert load_engineer_profile().full_name == "Engr. Maria Santos, CE"
+
+
+def test_obo_executive_template_sections_signature_and_rcdc_calc_sheets():
+    """Verify full Philippine OBO Executive template parity in both PDF and DOCX."""
+    import base64
+    import pymupdf
+    from docx import Document
+
+    p = _make_full_project("OBO-TPL-01")
+    p.reporting.signatory.project_owner = "Treasure Link Cooperative Society"
+    p.reporting.options.template_preset = "obo_executive"
+    p.reporting.options.appendix_depth = "full_obo"
+    p.reporting.options.include_detailing_plates = True
+    p.reporting.options.include_highlighted_3d_views = True
+    p.reporting.options.include_owner_conforme = True
+
+    # Create a tiny valid PNG signature image in-memory
+    sig_img = Image.new("RGBA", (120, 40), (255, 255, 255, 0))
+    sig_buf = io.BytesIO()
+    sig_img.save(sig_buf, format="PNG")
+    sig_b64 = "data:image/png;base64," + base64.b64encode(sig_buf.getvalue()).decode("ascii")
+
+    prof = EngineerProfile(
+        full_name="Engr. Paul John Elly V. Estepa, RCE",
+        prc_license_no="0147000",
+        prc_validity="2029-12-31",
+        ptr_no="86030797",
+        ptr_date_issued="2026-01-10",
+        ptr_place_issued="Baguio City",
+        tin="333-764-631",
+        initials="PJEVE",
+        signature_image_b64=sig_b64,
+        firm_logo_b64=sig_b64,
+        prc_id_image_b64=sig_b64,
+        ptr_receipt_image_b64=sig_b64,
+    )
+
+    pdf_bytes = build_calculation_report_pdf(p, profile=prof, include_bom=True)
+    docx_bytes = build_calculation_report_docx(p, profile=prof, include_bom=True)
+
+    pdf_doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        assert pdf_doc.page_count >= 12
+        pdf_toc = pdf_doc.get_toc()
+        assert len(pdf_toc) >= 6, f"Expected PDF sidebar bookmarks, got {len(pdf_toc)}"
+        pdf_text = "\n".join(pg.get_text("text") for pg in pdf_doc)
+    finally:
+        pdf_doc.close()
+
+    for expected in (
+        "TABLE OF CONTENTS",
+        "Document Revision & OBO Submittal History",
+        "NSCP 2015 OBO Permit Compliance Scorecard",
+        "A. LOADS AND MATERIALS",
+        "OWNER CONFORME",
+        "B. STANDARD RC DETAILING BEST-PRACTICE PLATES",
+        "C. EXECUTIVE DESIGN SUMMARY",
+        "D. 3D ANALYTICAL MODEL, BENDING DIAGRAMS & SECTION LOCATION MAPS",
+        "2D Key Framing Plans & Foundation Key Plan",
+        "4.0 Floor Diaphragm Mass, Center of Mass (CM) & Center of Rigidity (CR)",
+        "Stability Index (Q)",
+        "Bar Layer Arrangement",
+        "4-Corner Soil Bearing & Uplift",
+        "Overturning & Sliding Stability",
+        "Appendix B - Valid PRC License ID & Current-Year PTR Receipt",
+        "Treasure Link Cooperative Society",
+        "0147000",
+    ):
+        assert expected in pdf_text, f"Missing '{expected}' in OBO Executive PDF"
+
+    docx_doc = Document(io.BytesIO(docx_bytes))
+    docx_text = "\n".join(par.text for par in docx_doc.paragraphs) + "\n" + "\n".join(
+        cell.text for tbl in docx_doc.tables for row in tbl.rows for cell in row.cells
+    )
+    assert "A. LOADS AND MATERIALS" in docx_text
+    assert "C. EXECUTIVE DESIGN SUMMARY" in docx_text
+    assert "OWNER CONFORME" in docx_text
+    assert "4-Corner Soil Bearing & Uplift" in docx_text
+
+    # Also verify Standard Technical preset remains selectable and valid
+    p.reporting.options.template_preset = "standard_technical"
+    std_pdf = build_calculation_report_pdf(p, profile=prof, include_bom=False)
+    std_doc = pymupdf.open(stream=std_pdf, filetype="pdf")
+    try:
+        std_text = "\n".join(pg.get_text("text") for pg in std_doc)
+        assert "C. EXECUTIVE DESIGN SUMMARY" not in std_text
+        assert "Section 1 - Design Criteria & Material Specifications" in std_text
+    finally:
+        std_doc.close()

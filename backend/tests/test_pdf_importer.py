@@ -3403,4 +3403,93 @@ def test_sog_slab_x_cross_not_tagged_as_airwell_or_diagonal_beam(tmp_path, monke
     assert "AIRWELL" in openings[0]["label"].upper()
 
 
+def test_upload_staad_std_model_and_exact_transfer_to_module03_04(tmp_path, monkeypatch):
+    """
+    Verify STAAD.Pro .std upload in Module 02:
+      1. Parses UNIT METER / UNIT MMS switches, JOINT COORDINATES (; inline),
+         MEMBER INCIDENCES (- continuation), MEMBER PROPERTY PRIS YD/ZD, and SUPPORTS FIXED.
+      2. Renders floor plan sheets + elevation sheet with pre-confirmed scale, grids, columns,
+         diagonal beam candidate, and floor levels.
+      3. Transferring applies the exact 1:1 STAAD 3D StructuralModelState + MemberSizingState
+         to the project (exact nodes, members, supports, slab panels, and parsed section sizes).
+    """
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path / "projects")
+    client = TestClient(app)
+    pid = "STAAD-IMP-01"
+    assert client.post("/api/projects", json=_make_sample_project(pid)).status_code == 200
+
+    std_text = """STAAD SPACE
+START JOB INFORMATION
+ENGINEER DATE 02-Dec-26
+END JOB INFORMATION
+UNIT METER KN
+JOINT COORDINATES
+1 0 0 0; 2 5 0 0; 3 0 0 4; 4 5 0 4;
+5 0 3.2 0; 6 5 3.2 0; 7 0 3.2 4; 8 5 3.2 4;
+9 0 6.2 0; 10 5 6.2 0; 11 0 6.2 4; 12 5 6.2 4;
+MEMBER INCIDENCES
+* Columns GF->2F and 2F->ROOF
+1 1 5; 2 2 6; 3 3 7; 4 4 8;
+5 5 9; 6 6 10; 7 7 11; 8 8 12;
+* 2F Beams + 1 Diagonal Beam
+9 5 6; 10 6 8; 11 8 7; 12 7 5; 13 5 8;
+* ROOF Perimeter Beams
+14 9 10; 15 10 12; 16 12 11; 17 11 9;
+DEFINE MATERIAL START
+ISOTROPIC CONCRETE
+E 24870062
+POISSON 0.17
+DENSITY 23.54
+END DEFINE MATERIAL
+UNIT MMS KN
+MEMBER PROPERTY AMERICAN
+1 TO 8 PRIS YD 400 ZD 350
+9 TO 12 14 TO -
+17 PRIS YD 450 ZD 250
+13 PRIS YD 400 ZD 200
+SUPPORTS
+1 TO 4 FIXED
+PERFORM ANALYSIS
+FINISH
+"""
+    up = client.post(
+        f"/api/projects/{pid}/pdf-imports/upload-staad",
+        files={"file": ("benchmark_frame.std", std_text.encode("utf-8"), "text/plain")},
+    )
+    assert up.status_code == 200, up.text
+    doc_state = up.json()
+    doc_id = doc_state["doc_id"]
+    assert doc_state["source_format"] == "STAAD"
+    assert doc_state["page_count"] >= 3  # plan pages + elevation page
+    assert len(doc_state["detected_levels"]) == 3  # GF (0.0), 2F (3.2), ROOF (6.2)
+    assert len(doc_state["column_candidates"]) == 4
+    assert all(c["width_mm"] == 350.0 and c["depth_mm"] == 400.0 for c in doc_state["column_candidates"])
+    # Diagonal beam M13 on 2F should be surfaced in Module 02
+    assert any(b["beam_id"] == "M13" for b in doc_state["beam_candidates"])
+
+    # Transfer to Project -> exact 1:1 STAAD model in Module 03 & parsed sections in Module 04
+    tr = client.post(
+        f"/api/projects/{pid}/pdf-imports/{doc_id}/transfer",
+        json={"merge_mode": "replace_geometry"},
+    )
+    assert tr.status_code == 200, tr.text
+    proj = tr.json()["project"]
+    sm = proj["structural_model"]
+    assert len(sm["nodes"]) == 12
+    assert len(sm["members"]) == 17
+    fixed_nodes = sorted(n["node_id"] for n in sm["nodes"] if n["is_support"] and n["support_type"] == "FIXED")
+    assert fixed_nodes == [1, 2, 3, 4]
+    assert len(sm["slab_panels"]) >= 1
+    assert not any(iss["severity"] == "error" for iss in sm["validation_issues"])
+
+    ms = proj["member_sizing"]
+    assert len(ms["member_assignments"]) == 17
+    sec_by_id = {s["section_id"]: s for s in ms["sections"]}
+    asgn_by_mid = {a["member_id"]: sec_by_id[a["section_id"]] for a in ms["member_assignments"]}
+    assert asgn_by_mid[1]["width_mm"] == 350.0 and asgn_by_mid[1]["depth_mm"] == 400.0
+    assert asgn_by_mid[9]["width_mm"] == 250.0 and asgn_by_mid[9]["depth_mm"] == 450.0
+    assert asgn_by_mid[13]["width_mm"] == 200.0 and asgn_by_mid[13]["depth_mm"] == 400.0
+
+
+
 

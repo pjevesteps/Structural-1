@@ -3507,6 +3507,27 @@ def transfer_approved(
         sm_dict["manual_beams"] = [mb.model_dump() for mb in override_map.values()]
         updated_payload["structural_model"] = sm_dict
 
+    staad_note = ""
+    if state.source_format == "STAAD":
+        staad_model_path = _doc_dir(project_id, doc_id) / "staad_model.json"
+        if staad_model_path.is_file():
+            staad_bundle = json.loads(staad_model_path.read_text(encoding="utf-8"))
+            if staad_bundle.get("floor_levels"):
+                updated_payload["levels"] = staad_bundle["floor_levels"]
+            if staad_bundle.get("structural_model"):
+                updated_payload["structural_model"] = staad_bundle["structural_model"]
+            if staad_bundle.get("member_sizing"):
+                updated_payload["member_sizing"] = staad_bundle["member_sizing"]
+            for lv_c in state.detected_levels:
+                lv_c.transferred = True
+            n_nodes = len((staad_bundle.get("structural_model") or {}).get("nodes") or [])
+            n_mems = len((staad_bundle.get("structural_model") or {}).get("members") or [])
+            n_secs = len((staad_bundle.get("member_sizing") or {}).get("sections") or [])
+            staad_note = (
+                f" Applied exact 1:1 STAAD 3D model ({n_nodes} nodes, {n_mems} members, "
+                f"{n_secs} parsed section(s)) directly to Module 03 & Module 04."
+            )
+
     updated_project = ProjectState.model_validate(updated_payload)
 
     storage.save_project(updated_project)
@@ -3566,7 +3587,7 @@ def transfer_approved(
         notice=(
             f"Transferred {x_count} X-grid(s), {y_count} Y-grid(s), "
             f"{len(approved_cols)} column(s), {openings_transferred} opening(s){beam_note}{wall_note} "
-            f"into project '{project_id}'.{roof_note} Independent structural review remains required."
+            f"into project '{project_id}'.{roof_note}{staad_note} Independent structural review remains required."
         ),
         project=updated_project,
         document=state,

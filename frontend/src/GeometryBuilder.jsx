@@ -87,6 +87,89 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
   const [pitch, setPitch] = useState(0.46);
   const [zoom3d, setZoom3d] = useState(1.0);
 
+  // 2D Floor Plan Zoom & Pan state
+  const [zoom2d, setZoom2d] = useState(1.0);
+  const [pan2d, setPan2d] = useState({ x: 0, y: 0 });
+  const [show2dLabels, setShow2dLabels] = useState(true);
+  const pan2dRef = useRef({
+    dragging: false,
+    moved: false,
+    startX: 0,
+    startY: 0,
+    origPanX: 0,
+    origPanY: 0,
+  });
+
+  const vbW2d = 640 / zoom2d;
+  const vbH2d = 440 / zoom2d;
+  const vbX2d = (640 - vbW2d) * 0.5 + pan2d.x;
+  const vbY2d = (440 - vbH2d) * 0.5 + pan2d.y;
+
+  function handleZoom2dStep(factor) {
+    setZoom2d((z) => {
+      const next = Math.max(1.0, Math.min(8.0, Number((z * factor).toFixed(3))));
+      if (next <= 1.001) setPan2d({ x: 0, y: 0 });
+      return next;
+    });
+  }
+
+  function handleReset2dView() {
+    setZoom2d(1.0);
+    setPan2d({ x: 0, y: 0 });
+  }
+
+  function handleSvg2DWheel(e) {
+    e.preventDefault();
+    const svg = svg2dRef.current;
+    const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+    const nextZoom = Math.max(1.0, Math.min(8.0, Number((zoom2d * factor).toFixed(3))));
+    if (nextZoom === zoom2d) return;
+    if (nextZoom <= 1.001) {
+      setZoom2d(1.0);
+      setPan2d({ x: 0, y: 0 });
+      return;
+    }
+    if (svg) {
+      const rect = svg.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const fx = (e.clientX - rect.left) / rect.width;
+        const fy = (e.clientY - rect.top) / rect.height;
+        const curW = 640 / zoom2d;
+        const curH = 440 / zoom2d;
+        const curX = (640 - curW) * 0.5 + pan2d.x;
+        const curY = (440 - curH) * 0.5 + pan2d.y;
+        const focusX = curX + fx * curW;
+        const focusY = curY + fy * curH;
+        const newW = 640 / nextZoom;
+        const newH = 440 / nextZoom;
+        const newVbX = focusX - fx * newW;
+        const newVbY = focusY - fy * newH;
+        setPan2d({
+          x: newVbX - (640 - newW) * 0.5,
+          y: newVbY - (440 - newH) * 0.5,
+        });
+      }
+    }
+    setZoom2d(nextZoom);
+  }
+
+  function handleSvg2DMouseDown(e) {
+    if (e.button !== 0 && e.button !== 1) return;
+    if (e.button === 1) e.preventDefault();
+    pan2dRef.current = {
+      dragging: true,
+      moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      origPanX: pan2d.x,
+      origPanY: pan2d.y,
+    };
+  }
+
+  function handleSvg2DMouseUp() {
+    pan2dRef.current.dragging = false;
+  }
+
   function formatApiError(body, status) {
     const d = body?.detail;
     if (typeof d === "string" && d.trim()) return d;
@@ -1750,13 +1833,115 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                 </div>
               )}
 
+              {/* 2D Plan Zoom / Pan / Label Controls */}
+              <div
+                className="geom-subbar"
+                style={{ justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}
+              >
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+                  <small className="pdf-hint" style={{ fontWeight: 600 }}>
+                    2D Zoom:
+                  </small>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    title="Zoom Out 2D Plan"
+                    onClick={() => handleZoom2dStep(1 / 1.3)}
+                    disabled={zoom2d <= 1.01}
+                  >
+                    −
+                  </button>
+                  <span style={{ fontSize: 11, fontWeight: 700, minWidth: 42, textAlign: "center", color: "#cbd5e1" }}>
+                    {Math.round(zoom2d * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    title="Zoom In 2D Plan"
+                    onClick={() => handleZoom2dStep(1.3)}
+                    disabled={zoom2d >= 7.99}
+                  >
+                    +
+                  </button>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    title="Reset 2D Zoom & Pan"
+                    onClick={handleReset2dView}
+                    disabled={zoom2d <= 1.01 && pan2d.x === 0 && pan2d.y === 0}
+                  >
+                    Reset
+                  </button>
+                  <small className="pdf-hint" style={{ marginLeft: 4 }}>
+                    Scroll to zoom · Drag to pan
+                  </small>
+                </div>
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <button
+                    type="button"
+                    className={`mini-btn ${show2dLabels ? "on-approve" : ""}`}
+                    title="Toggle node & member text labels for clearer view on dense plans"
+                    onClick={() => setShow2dLabels((v) => !v)}
+                  >
+                    {show2dLabels ? "Labels: ON" : "Labels: OFF"}
+                  </button>
+                  <button
+                    type="button"
+                    className={`mini-btn ${viewLayout === "2d" ? "on-approve" : ""}`}
+                    title="Expand 2D plan to full width for easier node selection"
+                    onClick={() => setViewLayout((v) => (v === "2d" ? "split" : "2d"))}
+                  >
+                    {viewLayout === "2d" ? "Split 3D+2D" : "⤢ Expand 2D"}
+                  </button>
+                </div>
+              </div>
+
               <svg
                 ref={svg2dRef}
                 className="geom-svg-2d"
-                viewBox="0 0 640 440"
-                onClick={handleSvg2DClick}
-                onMouseMove={handleSvg2DMouseMove}
-                onMouseLeave={() => setBeamSnapPreview(null)}
+                viewBox={`${vbX2d} ${vbY2d} ${vbW2d} ${vbH2d}`}
+                style={{
+                  cursor: pan2dRef.current.dragging ? "grabbing" : zoom2d > 1.01 ? "grab" : "default",
+                  height: viewLayout === "2d" ? 620 : undefined,
+                  userSelect: "none",
+                }}
+                onWheel={handleSvg2DWheel}
+                onMouseDown={handleSvg2DMouseDown}
+                onMouseUp={handleSvg2DMouseUp}
+                onClick={(e) => {
+                  if (pan2dRef.current.moved) {
+                    pan2dRef.current.moved = false;
+                    return;
+                  }
+                  handleSvg2DClick(e);
+                }}
+                onMouseMove={(e) => {
+                  if (pan2dRef.current.dragging) {
+                    const dx = e.clientX - pan2dRef.current.startX;
+                    const dy = e.clientY - pan2dRef.current.startY;
+                    if (Math.hypot(dx, dy) > 4) {
+                      pan2dRef.current.moved = true;
+                    }
+                    const svg = svg2dRef.current;
+                    if (svg && pan2dRef.current.moved) {
+                      const rect = svg.getBoundingClientRect();
+                      if (rect.width > 0 && rect.height > 0) {
+                        const scaleX = vbW2d / rect.width;
+                        const scaleY = vbH2d / rect.height;
+                        setPan2d({
+                          x: pan2dRef.current.origPanX - dx * scaleX,
+                          y: pan2dRef.current.origPanY - dy * scaleY,
+                        });
+                      }
+                    }
+                    return;
+                  }
+                  handleSvg2DMouseMove(e);
+                }}
+                onMouseLeave={() => {
+                  pan2dRef.current.dragging = false;
+                  setBeamSnapPreview(null);
+                }}
               >
                 {/* Grid lines */}
                 {(fullProject?.grids?.x_grids || []).map((g) => {
@@ -2039,7 +2224,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                 {/* Nodes on Active Floor */}
                 {floorData.nodes.map((n) => {
                   const p = toSvg2D(n.x_m, n.z_m);
-                  const isStart = beamStartNodeId === n.node_id;
+                  const isStart = beamStartNodeId === n.node_id || rwStartNodeId === n.node_id;
                   const isDupNode = issueHighlight.duplicateNodes.has(n.node_id);
                   const isPrimNode = issueHighlight.primaryNodes.has(n.node_id);
                   const isWarnNode = issueHighlight.warnNodes.has(n.node_id);
@@ -2048,50 +2233,65 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                   const effectiveSupportNode = pedFtgNode || n;
                   const hasSupport =
                     effectiveSupportNode.is_support && effectiveSupportNode.support_type !== "NONE";
+                  const zScale = 1 / Math.sqrt(zoom2d);
+                  const lblFont = Math.max(3.2, 9.5 / Math.pow(zoom2d, 0.72));
                   return (
                     <g
                       key={n.node_id}
                       className="geom-clickable"
-                      onClick={(ev) => handleNode2DClick(n, ev)}
+                      onClick={(ev) => {
+                        if (pan2dRef.current.moved) {
+                          pan2dRef.current.moved = false;
+                          ev.stopPropagation();
+                          return;
+                        }
+                        handleNode2DClick(n, ev);
+                      }}
                     >
-                      {hiCol && (
+                      <title>
+                        N{n.node_id}
+                        {n.grid_ref ? ` (${n.grid_ref})` : ""} · ({n.x_m.toFixed(2)}m, {n.z_m.toFixed(2)}m)
+                      </title>
+                      {(hiCol || isStart) && (
                         <circle
                           cx={p.x}
                           cy={p.y}
-                          r={12}
-                          fill={hiCol}
-                          fillOpacity={0.2}
-                          stroke={hiCol}
-                          strokeWidth="2.4"
+                          r={12 * zScale}
+                          fill={hiCol || "#10b981"}
+                          fillOpacity={0.22}
+                          stroke={hiCol || "#10b981"}
+                          strokeWidth={2.4 * zScale}
                         />
                       )}
                       {hasSupport && (
                         <polygon
-                          points={`${p.x},${p.y + 3} ${p.x - 7},${p.y + 14} ${p.x + 7},${p.y + 14}`}
+                          points={`${p.x},${p.y + 3 * zScale} ${p.x - 7 * zScale},${p.y + 14 * zScale} ${p.x + 7 * zScale},${p.y + 14 * zScale}`}
                           fill={effectiveSupportNode.support_type === "FIXED" ? "#f87171" : "none"}
                           stroke="#f87171"
-                          strokeWidth="1.8"
+                          strokeWidth={1.8 * zScale}
                         />
                       )}
                       <circle
                         cx={p.x}
                         cy={p.y}
-                        r={hiCol ? 7 : isStart ? 7 : 5.5}
-                        fill={hiCol || (isStart ? "#45c9a8" : hasSupport ? "#fca5a5" : "#38bdf8")}
+                        r={(hiCol || isStart ? 7 : 5.5) * zScale}
+                        fill={hiCol || (isStart ? "#10b981" : hasSupport ? "#fca5a5" : "#38bdf8")}
                         stroke="#0b1220"
-                        strokeWidth="1.8"
+                        strokeWidth={1.8 * zScale}
                       />
-                      <text
-                        x={p.x + 8}
-                        y={p.y - 6}
-                        fill={hiCol || "#eaf0f6"}
-                        fontSize="9.5"
-                        fontWeight="700"
-                      >
-                        N{n.node_id}
-                        {n.grid_ref ? ` (${n.grid_ref})` : ""}
-                        {isDupNode ? " [DUP]" : isPrimNode ? " [PRIM]" : ""}
-                      </text>
+                      {show2dLabels && (
+                        <text
+                          x={p.x + 8 * zScale}
+                          y={p.y - 6 * zScale}
+                          fill={hiCol || "#eaf0f6"}
+                          fontSize={lblFont}
+                          fontWeight="700"
+                        >
+                          N{n.node_id}
+                          {n.grid_ref ? ` (${n.grid_ref})` : ""}
+                          {isDupNode ? " [DUP]" : isPrimNode ? " [PRIM]" : ""}
+                        </text>
+                      )}
                     </g>
                   );
                 })}

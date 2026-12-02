@@ -62,6 +62,7 @@ class _LazyModule:
 
 
 cad_importer = _LazyModule(".cad_importer", __package__)
+staad_importer = _LazyModule(".staad_importer", __package__)
 service = _LazyModule(".service", __package__)
 
 router = APIRouter(
@@ -89,6 +90,15 @@ async def upload_cad_plan_plural(project_id: str, file: UploadFile = File(...)):
     try:
         content = await file.read()
         return cad_importer.upload_cad_plan(project_id, file.filename or "plan.dxf", content)
+    except Exception as exc:
+        raise _handle_error(exc)
+
+
+@router.post("/upload-staad", response_model=ImportDocumentState)
+async def upload_staad_file(project_id: str, file: UploadFile = File(...)):
+    try:
+        content = await file.read()
+        return staad_importer.upload_staad_model(project_id, file.filename or "model.std", content)
     except Exception as exc:
         raise _handle_error(exc)
 

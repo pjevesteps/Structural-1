@@ -910,10 +910,21 @@ class BomSummary(BaseModel):
 
 class ReportGenerationOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    template_preset: Literal["obo_executive", "standard_technical"] = "obo_executive"
+    appendix_depth: Literal["compact", "full_obo"] = "compact"
+    include_toc: bool = True
+    include_compliance_scorecard: bool = True
+    include_engineering_charts: bool = True
+    include_prc_ptr_attachments: bool = True
     include_load_combinations: bool = True
     include_full_member_schedules: bool = True
     include_bom_cost_estimate: bool = True
     include_staad_snippet: bool = False
+    include_detailing_plates: bool = True
+    include_highlighted_3d_views: bool = True
+    include_owner_conforme: bool = True
+    custom_disclaimer: str = ""
+    revision_history: list[dict[str, str]] = Field(default_factory=list)
     report_revision: str = "Rev. 0 — For Building Permit Submission"
 
 

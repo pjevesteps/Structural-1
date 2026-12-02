@@ -1485,8 +1485,22 @@ def _draw_detail_item(
         _add_rect(msp, stx0, sty0, stx1, sty1, "S-REBAR")
         msp.add_line((stx1, sty1), (stx1 - hk, sty1 - hk * 0.6), dxfattribs={"layer": "S-REBAR"})
 
+        from ..design.rc_design import split_beam_bar_layers
+
         br = max(0.8 * k, (d_top * 0.5) * b_scale)
-        for row_n, ry in ((max(2, min(n_top, 5)), sty1 - br), (max(2, min(n_bot, 5)), sty0 + br)):
+        n_bot, d_bot = parse_bar_callout(rep_bm.bars_bot_mid if rep_bm else "3-16mm", 3, dp.main_bar_dia_beam_mm)
+        top_layers = split_beam_bar_layers(n_top, bb_mm, d_top, dp.clear_cover_beam_mm, dp.stirrup_tie_dia_mm)
+        bot_layers = split_beam_bar_layers(n_bot, bb_mm, d_bot, dp.clear_cover_beam_mm, dp.stirrup_tie_dia_mm)
+        row_pitch_top = max(2.6 * br, (d_top + max(25.0, d_top)) * b_scale)
+        row_pitch_bot = max(2.6 * br, (d_bot + max(25.0, d_bot)) * b_scale)
+        for l_idx, row_n in enumerate(top_layers):
+            ry = (sty1 - br) - l_idx * row_pitch_top
+            for i in range(row_n):
+                frac = i / max(row_n - 1, 1)
+                rx = (stx0 + br) + frac * max((stx1 - br) - (stx0 + br), 0.1)
+                msp.add_circle((rx, ry), radius=br, dxfattribs={"layer": "S-REBAR"})
+        for l_idx, row_n in enumerate(bot_layers):
+            ry = (sty0 + br) + l_idx * row_pitch_bot
             for i in range(row_n):
                 frac = i / max(row_n - 1, 1)
                 rx = (stx0 + br) + frac * max((stx1 - br) - (stx0 + br), 0.1)

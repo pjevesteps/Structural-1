@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
 from pathlib import Path
+import re
 import tempfile
 from typing import Any, Optional
 
@@ -16,6 +18,41 @@ logger = logging.getLogger(__name__)
 
 PROFILE_FILENAME = "engineer_profile.json"
 _PLACEHOLDERS = frozenset({"", "tbd", "n/a", "na", "-"})
+_TITLE_TOKENS = frozenset({"engr", "engr.", "mr", "mr.", "ms", "ms.", "dr", "dr.", "ce", "rce", "msce", "ph.d", "phd", "pe", "asep"})
+
+
+def derive_initials(full_name: str, explicit_initials: str = "") -> str:
+    """Return explicit initials if set, otherwise derive clean uppercase initials from full_name."""
+    clean = " ".join(str(explicit_initials or "").split()).strip().upper()
+    if clean:
+        return clean[:16]
+    raw = str(full_name or "").strip()
+    if not raw:
+        return ""
+    # Drop trailing credentials after comma (e.g., ", RCE")
+    raw = raw.split(",")[0]
+    tokens = [t.strip(".") for t in re.split(r"[\s]+", raw) if t.strip(".")]
+    letters = [t[0].upper() for t in tokens if t.lower() not in _TITLE_TOKENS and t[0].isalpha()]
+    return "".join(letters)[:12]
+
+
+def decode_signature_image_bytes(sig_b64: str) -> bytes | None:
+    """Safely decode an optional base64 / data-URI signature PNG/JPEG into raw image bytes."""
+    raw = str(sig_b64 or "").strip()
+    if not raw:
+        return None
+    if "," in raw and raw.lower().startswith("data:image/"):
+        raw = raw.split(",", 1)[1].strip()
+    try:
+        data = base64.b64decode(raw, validate=True)
+        # Basic magic-byte check for PNG or JPEG
+        if len(data) < 16:
+            return None
+        if data.startswith(b"\x89PNG\r\n\x1a\n") or data.startswith(b"\xff\xd8\xff"):
+            return data
+        return None
+    except Exception:
+        return None
 
 
 class EngineerProfile(BaseModel):
@@ -31,6 +68,11 @@ class EngineerProfile(BaseModel):
     firm_name: str = Field(default="", max_length=200)
     office_address: str = Field(default="", max_length=400)
     contact_info: str = Field(default="", max_length=200)
+    initials: str = Field(default="", max_length=24)
+    signature_image_b64: str = Field(default="", max_length=600_000)
+    firm_logo_b64: str = Field(default="", max_length=600_000)
+    prc_id_image_b64: str = Field(default="", max_length=900_000)
+    ptr_receipt_image_b64: str = Field(default="", max_length=900_000)
 
     @field_validator("*", mode="before")
     @classmethod
@@ -127,8 +169,9 @@ def resolve_signatory(
 
     prof = profile if profile is not None else EngineerProfile()
 
+    resolved_name = _pick(meta.get("engineer_name", ""), prof.full_name)
     return {
-        "engineer_name": _pick(meta.get("engineer_name", ""), prof.full_name),
+        "engineer_name": resolved_name,
         "title": _flatten_line(meta.get("title", "") or "Civil / Structural Engineer"),
         "prc_license_no": _pick(meta.get("prc_license_no", ""), prof.prc_license_no),
         "prc_validity": _pick(meta.get("prc_validity", ""), prof.prc_validity),
@@ -142,4 +185,9 @@ def resolve_signatory(
         "firm_name": _flatten_line(prof.firm_name),
         "office_address": _flatten_line(prof.office_address),
         "contact_info": _flatten_line(prof.contact_info),
+        "initials": derive_initials(resolved_name, prof.initials),
+        "signature_image_b64": str(prof.signature_image_b64 or "").strip(),
+        "firm_logo_b64": str(prof.firm_logo_b64 or "").strip(),
+        "prc_id_image_b64": str(prof.prc_id_image_b64 or "").strip(),
+        "ptr_receipt_image_b64": str(prof.ptr_receipt_image_b64 or "").strip(),
     }

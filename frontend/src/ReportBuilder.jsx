@@ -34,10 +34,21 @@ const DEFAULT_BOM_PARAMS = {
 };
 
 const DEFAULT_OPTIONS = {
+  template_preset: "obo_executive",
+  appendix_depth: "compact",
+  include_toc: true,
+  include_compliance_scorecard: true,
+  include_engineering_charts: true,
+  include_prc_ptr_attachments: true,
   include_load_combinations: true,
   include_full_member_schedules: true,
   include_bom_cost_estimate: true,
   include_staad_snippet: false,
+  include_detailing_plates: true,
+  include_highlighted_3d_views: true,
+  include_owner_conforme: true,
+  custom_disclaimer: "",
+  revision_history: [],
   report_revision: "Rev. 0 — For Building Permit Submission",
 };
 
@@ -1050,7 +1061,120 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
               <div className="geom-panel-head" style={{ borderTop: "1px solid #223147" }}>
                 <strong>Report Sections &amp; Appendices</strong>
               </div>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+                  gap: 10,
+                  marginBottom: 10,
+                }}
+              >
+                <label className="design-param-field">
+                  <span>Report Template Format</span>
+                  <select
+                    aria-label="Report Template Format"
+                    value={options.template_preset || "obo_executive"}
+                    onChange={(e) =>
+                      setOptions({ ...options, template_preset: e.target.value })
+                    }
+                  >
+                    <option value="obo_executive">
+                      Philippine OBO Executive Format (Cover 3D, Design Summary, Plates &amp; Maps)
+                    </option>
+                    <option value="standard_technical">
+                      Standard Technical Report (Compact Classic Layout)
+                    </option>
+                  </select>
+                </label>
+                <label className="design-param-field">
+                  <span>Calculation Appendix Depth</span>
+                  <select
+                    aria-label="Calculation Appendix Depth"
+                    value={options.appendix_depth || "compact"}
+                    onChange={(e) =>
+                      setOptions({ ...options, appendix_depth: e.target.value })
+                    }
+                  >
+                    <option value="compact">
+                      Compact OBO Submittal (Up to 12 governing section groups / type)
+                    </option>
+                    <option value="full_obo">
+                      Full OBO Archive (All section groups, maps &amp; RCDC calc sheets)
+                    </option>
+                  </select>
+                </label>
+              </div>
               <div className="report-toggles-grid">
+                <label className="loads-check-field">
+                  <input
+                    type="checkbox"
+                    checked={options.include_toc !== false}
+                    onChange={(e) =>
+                      setOptions({ ...options, include_toc: e.target.checked })
+                    }
+                  />
+                  <span>Include Auto Table of Contents, Revision Log &amp; PDF Bookmarks</span>
+                </label>
+                <label className="loads-check-field">
+                  <input
+                    type="checkbox"
+                    checked={options.include_compliance_scorecard !== false}
+                    onChange={(e) =>
+                      setOptions({ ...options, include_compliance_scorecard: e.target.checked })
+                    }
+                  />
+                  <span>Include 1-Page NSCP 2015 OBO Compliance Scorecard</span>
+                </label>
+                <label className="loads-check-field">
+                  <input
+                    type="checkbox"
+                    checked={options.include_engineering_charts !== false}
+                    onChange={(e) =>
+                      setOptions({ ...options, include_engineering_charts: e.target.checked })
+                    }
+                  />
+                  <span>Include Column P-M Curves, Beam Sections, Drift Charts &amp; 2D Key Plans</span>
+                </label>
+                <label className="loads-check-field">
+                  <input
+                    type="checkbox"
+                    checked={options.include_prc_ptr_attachments !== false}
+                    onChange={(e) =>
+                      setOptions({ ...options, include_prc_ptr_attachments: e.target.checked })
+                    }
+                  />
+                  <span>Append Uploaded PRC ID &amp; PTR Receipt Page (Appendix B)</span>
+                </label>
+                <label className="loads-check-field">
+                  <input
+                    type="checkbox"
+                    checked={options.include_owner_conforme !== false}
+                    onChange={(e) =>
+                      setOptions({ ...options, include_owner_conforme: e.target.checked })
+                    }
+                  />
+                  <span>Include Philippine OBO Legal Disclaimer &amp; Owner Conforme Block</span>
+                </label>
+                <label className="loads-check-field">
+                  <input
+                    type="checkbox"
+                    checked={options.include_detailing_plates !== false}
+                    onChange={(e) =>
+                      setOptions({ ...options, include_detailing_plates: e.target.checked })
+                    }
+                  />
+                  <span>Include Standard RC Detailing Reference Plates (Incorrect vs. Correct)</span>
+                </label>
+                <label className="loads-check-field">
+                  <input
+                    type="checkbox"
+                    checked={options.include_highlighted_3d_views !== false}
+                    onChange={(e) =>
+                      setOptions({ ...options, include_highlighted_3d_views: e.target.checked })
+                    }
+                  />
+                  <span>Include 3D Line/Rendered Model, Bending Diagrams &amp; Section Highlight Maps</span>
+                </label>
                 <label className="loads-check-field">
                   <input
                     type="checkbox"
