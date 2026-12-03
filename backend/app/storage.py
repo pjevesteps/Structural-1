@@ -195,19 +195,29 @@ def save_project(project: ProjectState):
     )
 
 
+def _migrate_project_dict(raw: dict) -> dict:
+    """Normalize legacy ProjectState JSON payloads before strict Pydantic validation."""
+    if not isinstance(raw, dict):
+        return raw
+    data = dict(raw)
+    # Strip legacy top-level schema_version metadata if present from older exports
+    data.pop("schema_version", None)
+    return data
+
+
 def load_project(project_id: str):
     path = project_path(project_id)
     if not path.exists():
         raise FileNotFoundError(project_id)
     try:
-        return ProjectState.model_validate(json.loads(path.read_text(encoding="utf-8")))
+        return ProjectState.model_validate(_migrate_project_dict(json.loads(path.read_text(encoding="utf-8"))))
     except Exception as primary_exc:
         # Attempt automatic recovery from most recent valid rolling backup
         try:
             bdir = _backups_dir(project_id)
             for snap in sorted(bdir.glob("*.json"), key=lambda p: p.name, reverse=True):
                 try:
-                    recovered = ProjectState.model_validate(json.loads(snap.read_text(encoding="utf-8")))
+                    recovered = ProjectState.model_validate(_migrate_project_dict(json.loads(snap.read_text(encoding="utf-8"))))
                     logger.warning("Recovered project %s from backup %s after primary load error: %s", project_id, snap.name, primary_exc)
                     return recovered
                 except Exception:

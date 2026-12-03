@@ -80,8 +80,9 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
           maxHeight: "90vh",
           overflowY: "auto",
           padding: 20,
+          background: "#0b1220",
           border: `1px solid ${isVerified ? "#10b981" : "#f59e0b"}`,
-          boxShadow: "0 20px 50px rgba(0,0,0,0.6)",
+          boxShadow: "0 20px 50px rgba(0,0,0,0.75)",
         }}
       >
         <div

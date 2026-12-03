@@ -1128,6 +1128,25 @@ def _collect_design_issues(
             )
         )
 
+    # NSCP 2015 Sec. 208.5.3.2: Dynamic RSA modal mass participation must reach >= 90% in each axis
+    if results is not None and results.response_spectrum_summary is not None:
+        rsa = results.response_spectrum_summary
+        if rsa.active and (
+            rsa.total_mass_participation_x_pct < 90.0
+            or rsa.total_mass_participation_z_pct < 90.0
+        ):
+            issues.append(
+                DesignCheckIssue(
+                    severity="error",
+                    code="RSA_LOW_MODAL_MASS",
+                    message=(
+                        f"Dynamic RSA cumulative modal mass participation is below NSCP Sec. 208.5.3.2 "
+                        f"90% threshold (X={rsa.total_mass_participation_x_pct:.1f}%, "
+                        f"Z={rsa.total_mass_participation_z_pct:.1f}%). Verify floor connectivity and diaphragm supports."
+                    ),
+                )
+            )
+
     fail_beams = [b for b in beams if b.status == "FAIL"]
     if fail_beams:
         issues.append(
