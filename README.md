@@ -106,5 +106,6 @@ On Windows you can also launch both servers together with `.\start_dev.ps1`.
 - [docs/LIMITATIONS.md](docs/LIMITATIONS.md) — Explicit analytical limitations and mandatory manual-check register
 - [docs/TESTING.md](docs/TESTING.md) — Running the 15 runtime V&V benchmarks, 21 V&V pytest tests, 133-test backend suite, and Playwright E2E
 - [docs/API.md](docs/API.md) — Complete REST API endpoint reference
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — Production deployment, RBAC, HTTPS, backup/restore & audit monitoring guide
 - [benchmarks/README.md](benchmarks/README.md) — Permanent reference benchmark building archive (ASEO + STAAD.Pro + hand calculations)
 - [CHANGELOG.md](CHANGELOG.md) — Chronological record of releases and changes

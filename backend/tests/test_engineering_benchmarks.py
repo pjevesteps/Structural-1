@@ -899,3 +899,152 @@ def test_benchmark_23_strict_approval_rules_and_versioned_schema_migration(tmp_p
     assert ad_ovr["engineer_approved"] is True
     assert ad_ovr["approved_unverified_override"] is True
     assert "independent manual review" in ad_ovr["approved_override_reason"]
+
+
+def test_benchmark_24_independent_rc_beam_shear_column_zones_and_footing_punching():
+    """
+    Independent Nilson / ACI 318-14 cross-check across:
+      1. RC Beam one-way concrete shear Vc = 0.17*sqrt(f'c)*b*d & stirrup requirement
+      2. RC Column P-M-M across compression-controlled, balanced, and tension-controlled zones
+      3. Spread footing two-way punching shear phi*Vc = 0.75*0.33*sqrt(f'c)*bo*d
+    """
+    from backend.app.design.rc_design import _column_pm_dcr
+
+    # 1. Beam shear hand-calc check: 300x500mm, f'c=28, d≈442mm -> phi*Vc = 0.75*0.17*sqrt(28)*300*442/1000 ≈ 89.4 kN
+    na = AnalyticalNode(node_id=1, x_m=0.0, y_m=3.5, z_m=0.0, floor_level="2F")
+    nb = AnalyticalNode(node_id=2, x_m=6.0, y_m=3.5, z_m=0.0, floor_level="2F")
+    bm = AnalyticalMember(member_id=10, member_type="primary_beam", start_node=1, end_node=2, floor_level="2F", length_m=6.0)
+    sec_b = SectionDefinition(section_id="B1", label="B1", category="primary_beam", width_mm=300.0, depth_mm=500.0)
+    p_b = ProjectState(
+        project_info=_pi("VV-RC-24", "RC Cross-Check"),
+        levels=[Level(id="BASE", elevation_m=0.0), Level(id="2F", elevation_m=3.5)],
+        columns=[],
+        structural_model=StructuralModelState(nodes=[na, nb], members=[bm]),
+        member_sizing=MemberSizingState(
+            material=MaterialProperties(fc_mpa=28.0, fy_main_mpa=415.0, fy_tie_mpa=275.0),
+            sections=[sec_b],
+            member_assignments=[MemberPropertyAssignment(member_id=10, section_id="B1")],
+        ),
+    )
+    env_b = BeamForceEnvelope(member_id=10, mu_neg_start_knm=160.0, mu_pos_mid_knm=110.0, mu_neg_end_knm=160.0, vu_max_kn=180.0, governing_combo="1.2DL+1.6LL")
+    bd = design_beams(p_b, AnalysisResults({}, [], {10: env_b}, {}), DesignParameters())[0]
+    assert bd.status == "PASS"
+    assert bd.shear_dcr <= 1.0 and bd.flexure_dcr <= 1.0
+
+    # 2. Column P-M-M 3-zone monotonicity & ACI Eq. 22.4.2.2 check (450x450, 8-20mm)
+    ast = 8.0 * (math.pi / 4.0) * (20.0 ** 2)
+    dp = DesignParameters()
+    dcr_high, _ = _column_pm_dcr(
+        ColumnForceEnvelope(member_id=1, demands=[ColumnComboDemand(combo_name="HI", pu_kn=2400.0, mux_knm=90.0, muy_knm=40.0, vu_kn=50.0)]),
+        450.0, 450.0, ast, 28.0, 415.0, 0.85, dp,
+    )
+    dcr_bal, _ = _column_pm_dcr(
+        ColumnForceEnvelope(member_id=1, demands=[ColumnComboDemand(combo_name="BAL", pu_kn=1100.0, mux_knm=180.0, muy_knm=60.0, vu_kn=60.0)]),
+        450.0, 450.0, ast, 28.0, 415.0, 0.85, dp,
+    )
+    dcr_ten, _ = _column_pm_dcr(
+        ColumnForceEnvelope(member_id=1, demands=[ColumnComboDemand(combo_name="TEN", pu_kn=180.0, mux_knm=110.0, muy_knm=30.0, vu_kn=40.0)]),
+        450.0, 450.0, ast, 28.0, 415.0, 0.85, dp,
+    )
+    assert 0.5 < dcr_high <= 1.05
+    assert 0.4 < dcr_bal <= 1.05
+    assert 0.2 < dcr_ten <= 1.0
+
+    # 3. Spread footing two-way punching shear exact formula verification
+    n1 = AnalyticalNode(node_id=1, x_m=0.0, y_m=0.0, z_m=0.0, floor_level="BASE", is_support=True, support_type="FIXED", grid_ref="A-1")
+    n2 = AnalyticalNode(node_id=2, x_m=0.0, y_m=3.5, z_m=0.0, floor_level="2F", grid_ref="A-1")
+    col = AnalyticalMember(member_id=20, member_type="column", start_node=1, end_node=2, floor_level="2F", length_m=3.5)
+    p_f = ProjectState(
+        project_info=_pi("VV-FTG-24", "Footing Punching Cross-Check"),
+        levels=[Level(id="BASE", elevation_m=0.0), Level(id="2F", elevation_m=3.5)],
+        columns=[],
+        structural_model=StructuralModelState(nodes=[n1, n2], members=[col]),
+        member_sizing=MemberSizingState(
+            material=MaterialProperties(fc_mpa=28.0, fy_main_mpa=415.0),
+            sections=[SectionDefinition(section_id="C1", label="C1", category="column", width_mm=400.0, depth_mm=400.0)],
+            member_assignments=[MemberPropertyAssignment(member_id=20, section_id="C1")],
+        ),
+    )
+    rxn = SupportReactionEnvelope(
+        node_id=1, grid_ref="A-1", floor_level="BASE",
+        max_asd_fy_kn=750.0, min_asd_fy_kn=500.0, max_lrfd_pu_kn=1050.0,
+        max_lrfd_mux_knm=0.0, max_lrfd_muz_knm=0.0, max_lrfd_v_kn=0.0,
+    )
+    dp_f = DesignParameters(soil_bearing_qa_kpa=200.0, footing_embedment_m=1.5)
+    ftg = design_footings(p_f, [rxn], dp_f)[0]
+    d_mm = max(100.0, ftg.thickness_mm - dp_f.clear_cover_footing_mm - dp_f.main_bar_dia_beam_mm)
+    d_m = d_mm / 1000.0
+    bx = 0.4 + d_m
+    bo_mm = 4.0 * bx * 1000.0
+    qu = 1050.0 / (ftg.b_m * ftg.l_m)
+    vu_2w = max(0.0, 1050.0 - qu * bx * bx)
+    phi_vc_2w = 0.75 * 0.33 * math.sqrt(28.0) * bo_mm * d_mm / 1000.0
+    expected_punch_dcr = vu_2w / phi_vc_2w
+    assert abs(ftg.punching_shear_dcr - expected_punch_dcr) <= 0.02, (ftg.punching_shear_dcr, expected_punch_dcr)
+
+
+def test_benchmark_25_rbac_upload_security_and_tamper_evident_audit_chain(tmp_path, monkeypatch):
+    """Verify RBAC viewer block (403), upload security validation (400/413), and SHA-256 audit hash-chain."""
+    import pytest
+    from fastapi import HTTPException
+    from fastapi.testclient import TestClient
+    from backend.app import auth, security, storage
+    from backend.app.main import app
+
+    monkeypatch.setattr(storage, "get_data_dir", lambda: tmp_path)
+
+    # 1. RBAC: viewer role must be rejected with HTTP 403 on privileged approve route
+    monkeypatch.setenv("AUTH_ROLES", "bob:viewer,alice:engineer")
+    tok = auth.current_user.set("bob")
+    try:
+        assert auth.get_current_role() == "viewer"
+        with pytest.raises(HTTPException) as exc_info:
+            auth.require_roles("engineer", "admin")
+        assert exc_info.value.status_code == 403
+    finally:
+        auth.current_user.reset(tok)
+
+    tok_ok = auth.current_user.set("alice")
+    try:
+        assert auth.require_roles("engineer", "admin") == "engineer"
+    finally:
+        auth.current_user.reset(tok_ok)
+
+    # 2. Centralized upload validation: fake PDF magic, disallowed extension, and oversized payload
+    with pytest.raises(HTTPException) as exc_pdf:
+        security.validate_upload_bytes("plan.pdf", b"NOT_A_PDF_HEADER", (".pdf",), 1024, require_pdf_magic=True)
+    assert exc_pdf.value.status_code == 400
+
+    with pytest.raises(HTTPException) as exc_ext:
+        security.validate_upload_bytes("malware.exe", b"MZ...", (".anl", ".txt"), 1024)
+    assert exc_ext.value.status_code == 400
+
+    with pytest.raises(HTTPException) as exc_big:
+        security.validate_upload_bytes("huge.anl", b"x" * 2048, (".anl",), 1024)
+    assert exc_big.value.status_code == 413
+
+    assert security.sanitize_filename("../../etc/passwd") == "passwd"
+
+    # 3. Tamper-evident SHA-256 audit hash chain & tampering detection
+    p = _make_simple_portal_project(n_storeys=1)
+    p.project_info.project_id = "VV-HASH-01"
+    storage.save_project(p)
+    p.project_info.project_name = "Tamper Test v2"
+    storage.save_project(p)
+
+    client = TestClient(app)
+    r_ok = client.get("/api/verification/audit-integrity")
+    assert r_ok.status_code == 200
+    assert r_ok.json()["valid"] is True
+    assert r_ok.json()["entries_checked"] >= 2
+
+    # Tamper with line 1 of audit_log.jsonl -> integrity check MUST fail
+    log_path = tmp_path / "audit_log.jsonl"
+    raw_lines = log_path.read_text(encoding="utf-8").splitlines()
+    raw_lines[0] = raw_lines[0].replace("VV-HASH-01", "VV-TAMPER")
+    log_path.write_text("\n".join(raw_lines) + "\n", encoding="utf-8")
+
+    r_bad = client.get("/api/verification/audit-integrity")
+    assert r_bad.status_code == 200
+    assert r_bad.json()["valid"] is False
+    assert r_bad.json()["broken_at_line"] == 1

@@ -117,6 +117,9 @@ class DesignApproveRequest(BaseModel):
 
 @router.post("/approve", response_model=AnalysisDesignState)
 def approve_design(project_id: str, body: DesignApproveRequest | None = None):
+    from ..auth import require_roles
+
+    require_roles("engineer", "admin")
     project = _load_or_404(project_id)
     ad = project.analysis_design
     if ad.generated_at is None:
@@ -547,8 +550,14 @@ async def benchmark_staad_vs_dsm(project_id: str, file: UploadFile = File(...)):
     """
     project = _load_or_404(project_id)
     raw_bytes = await file.read()
-    if not raw_bytes:
-        raise HTTPException(status_code=400, detail="Uploaded .anl file is empty.")
+    from ..security import MAX_STAAD_UPLOAD_BYTES, validate_upload_bytes
+
+    safe_name = validate_upload_bytes(
+        file.filename or "benchmark.anl",
+        raw_bytes,
+        allowed_exts=(".anl", ".txt"),
+        max_bytes=MAX_STAAD_UPLOAD_BYTES,
+    )
     anl_text = raw_bytes.decode("utf-8", errors="replace")
 
     try:
@@ -556,7 +565,7 @@ async def benchmark_staad_vs_dsm(project_id: str, file: UploadFile = File(...)):
         staad_state, _ = run_design_from_anl(
             staad_proj,
             anl_text=anl_text,
-            filename=file.filename or "benchmark.anl",
+            filename=safe_name,
         )
         if project.analysis_design.generated_at is not None and project.analysis_design.source == "internal_dsm":
             dsm_state = project.analysis_design

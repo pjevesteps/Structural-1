@@ -1,0 +1,58 @@
+"""
+Centralized Upload Validation & Security Guards
+===============================================
+Enforces strict file extension allowlists, maximum payload size limits,
+filename sanitization (anti path-traversal / null-byte injection), and
+magic-byte inspection for uploaded engineering files (.pdf, .dxf, .dwg, .std, .anl).
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from fastapi import HTTPException
+
+MAX_PDF_UPLOAD_BYTES = 50 * 1024 * 1024    # 50 MB
+MAX_CAD_UPLOAD_BYTES = 50 * 1024 * 1024    # 50 MB
+MAX_STAAD_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
+
+
+def sanitize_filename(filename: str | None, fallback: str = "upload.bin") -> str:
+    """Strip directory components, null bytes, and unsafe control characters."""
+    raw = (filename or "").replace("\x00", "").strip()
+    name = Path(raw).name if raw else fallback
+    safe = "".join(ch for ch in name if ch.isalnum() or ch in "._- ()")
+    return safe or fallback
+
+
+def validate_upload_bytes(
+    filename: str | None,
+    data: bytes,
+    allowed_exts: tuple[str, ...],
+    max_bytes: int,
+    require_pdf_magic: bool = False,
+) -> str:
+    """
+    Validate uploaded bytes and return a sanitized basename.
+    Raises HTTP 400 for empty/invalid/spoofed files and HTTP 413 for oversized payloads.
+    """
+    if not data:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(data) > max_bytes:
+        max_mb = max_bytes / (1024 * 1024)
+        raise HTTPException(
+            status_code=413,
+            detail=f"Uploaded file exceeds maximum allowed size ({max_mb:.0f} MB).",
+        )
+    safe_name = sanitize_filename(filename)
+    ext = Path(safe_name).suffix.lower()
+    allowed_norm = tuple(e.lower() for e in allowed_exts)
+    if ext not in allowed_norm:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type '{ext or 'none'}'. Allowed: {', '.join(allowed_norm)}.",
+        )
+    if require_pdf_magic and not data[:8].startswith(b"%PDF-"):
+        raise HTTPException(
+            status_code=400,
+            detail="Uploaded file failed PDF header validation (missing %PDF- signature).",
+        )
+    return safe_name

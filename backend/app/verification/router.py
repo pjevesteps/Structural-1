@@ -10,6 +10,15 @@ from .engine import (
 router = APIRouter(prefix="/api/verification", tags=["verification"])
 
 
+from ..storage import verify_audit_log_integrity
+
+
+@router.get("/audit-integrity")
+def api_audit_integrity():
+    """Verify SHA-256 tamper-evident hash chain across audit_log.jsonl."""
+    return verify_audit_log_integrity()
+
+
 @router.get("/status")
 def api_verification_status():
     """Return latest verification run, release gate status, and persisted run history."""

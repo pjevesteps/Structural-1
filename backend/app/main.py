@@ -11,6 +11,7 @@ from .auth import (
     clear_session_cookie,
     create_session_token,
     current_user,
+    get_role_for_user,
     is_auth_enabled,
     set_session_cookie,
     verify_credentials,

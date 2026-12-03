@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import gc
+import hashlib
 import json
 import logging
 import os
@@ -110,22 +111,82 @@ def _backups_dir(project_id: str) -> Path:
     return bdir
 
 
+def _compute_audit_hash(entry_without_hash: dict, prev_hash: str) -> str:
+    canonical = json.dumps(entry_without_hash, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(f"{prev_hash}|{canonical}".encode("utf-8")).hexdigest()
+
+
+def _last_audit_hash(log_path: Path) -> str:
+    if not log_path.exists():
+        return "GENESIS"
+    try:
+        lines = [ln.strip() for ln in log_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        if not lines:
+            return "GENESIS"
+        last = json.loads(lines[-1])
+        return str(last.get("entry_hash") or "GENESIS")
+    except Exception:
+        return "GENESIS"
+
+
 def _append_audit_event(action: str, project_id: str, details: dict | None = None) -> None:
-    """Append a structured JSONL audit event to <active_data_dir>/audit_log.jsonl."""
+    """Append a tamper-evident SHA-256 hash-chained JSONL event to <active_data_dir>/audit_log.jsonl."""
     try:
         log_path = get_active_data_dir() / "audit_log.jsonl"
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        entry = {
+        prev_hash = _last_audit_hash(log_path)
+        body = {
             "ts": datetime.now(timezone.utc).isoformat(),
             "user": current_user.get() or "local",
             "action": action,
             "project_id": project_id,
             "details": details or {},
+            "prev_hash": prev_hash,
         }
+        entry_hash = _compute_audit_hash(body, prev_hash)
+        entry = {**body, "entry_hash": entry_hash}
         with log_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
     except Exception as exc:
         logger.debug("Audit log write skipped for %s: %s", project_id, exc)
+
+
+def verify_audit_log_integrity() -> dict:
+    """Verify the SHA-256 hash chain across all hash-chained entries in audit_log.jsonl."""
+    log_path = get_active_data_dir() / "audit_log.jsonl"
+    if not log_path.exists():
+        return {"valid": True, "entries_checked": 0, "broken_at_line": None, "reason": "No audit log yet."}
+    lines = [ln.strip() for ln in log_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    expected_prev = "GENESIS"
+    checked = 0
+    for idx, line in enumerate(lines, start=1):
+        try:
+            obj = json.loads(line)
+        except Exception:
+            return {"valid": False, "entries_checked": checked, "broken_at_line": idx, "reason": "Malformed JSON line."}
+        if "entry_hash" not in obj:
+            continue
+        checked += 1
+        rec_prev = obj.get("prev_hash")
+        rec_hash = obj.get("entry_hash")
+        body = {k: v for k, v in obj.items() if k != "entry_hash"}
+        if rec_prev != expected_prev:
+            return {
+                "valid": False,
+                "entries_checked": checked,
+                "broken_at_line": idx,
+                "reason": f"Chain link mismatch at line {idx}.",
+            }
+        recomputed = _compute_audit_hash(body, expected_prev)
+        if recomputed != rec_hash:
+            return {
+                "valid": False,
+                "entries_checked": checked,
+                "broken_at_line": idx,
+                "reason": f"Hash mismatch (tampered entry) at line {idx}.",
+            }
+        expected_prev = rec_hash
+    return {"valid": True, "entries_checked": checked, "broken_at_line": None, "reason": "Hash chain intact."}
 
 
 def _rotate_backup(target: Path, project_id: str, keep: int = 3) -> None:

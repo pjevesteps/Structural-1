@@ -10,7 +10,7 @@ import secrets
 import time
 from typing import Optional
 
-from fastapi import Request, Response
+from fastapi import HTTPException, Request, Response
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +50,52 @@ def get_auth_secret() -> bytes:
         )
         _FALLBACK_WARNED = True
     return _FALLBACK_SECRET.encode("utf-8")
+
+
+VALID_ROLES = ("viewer", "engineer", "admin")
+
+
+def get_user_roles() -> dict[str, str]:
+    """Parse comma-separated username:role pairs from AUTH_ROLES (viewer|engineer|admin)."""
+    raw = os.getenv("AUTH_ROLES", "")
+    roles: dict[str, str] = {}
+    for entry in raw.split(","):
+        item = entry.strip()
+        if not item or ":" not in item:
+            continue
+        raw_user, raw_role = item.split(":", 1)
+        username = normalize_username(raw_user)
+        role = raw_role.strip().lower()
+        if is_valid_username(username) and role in VALID_ROLES:
+            roles[username] = role
+    return roles
+
+
+def get_role_for_user(username: str | None) -> str:
+    norm = normalize_username(username)
+    if norm:
+        mapped = get_user_roles().get(norm)
+        if mapped:
+            return mapped
+    return "engineer"
+
+
+def get_current_role() -> str:
+    return get_role_for_user(current_user.get())
+
+
+def require_roles(*allowed: str) -> str:
+    """Enforce Role-Based Access Control (RBAC) for privileged engineering actions."""
+    role = get_current_role()
+    if role not in allowed:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"Insufficient permissions: role '{role}' cannot perform this action. "
+                f"Required role: {', '.join(allowed)}."
+            ),
+        )
+    return role
 
 
 def get_beta_users() -> dict[str, str]:
