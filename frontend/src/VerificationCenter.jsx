@@ -162,8 +162,9 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
           </div>
           {latest && (
             <div style={{ fontSize: 12, color: "#94a3b8", textAlign: "right" }}>
-              Run <b>{latest.run_id}</b> · v{latest.app_version}
+              Run <b>{latest.run_id}</b> · v{latest.app_version} · Commit <code>{latest.git_commit || "unknown"}</code>
               <br />
+              Suite v{latest.suite_version || "1.1.0"} · Python {latest.python_version || "3.x"} ·{" "}
               {new Date(latest.timestamp).toLocaleString()} ({latest.duration_ms} ms)
             </div>
           )}

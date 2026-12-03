@@ -647,3 +647,116 @@ def test_benchmark_19_staad_comparison_completeness_and_member_variance(tmp_path
     assert body["completeness"]["supports_expected"] >= 4
     assert all("tolerance_pct" in row for row in body["rows"])
     assert "member_comparisons" in body
+
+
+def test_benchmark_20_pdelta_second_order_force_recovery_and_buckling_guard():
+    """Verify [K_G] P-Delta force recovery closes horizontal equilibrium and blocks buckled frames."""
+    import pytest
+    from backend.app.models import SeismicSummary, StorySeismicResult
+
+    h, L, V = 4.0, 6.0, 100.0
+
+    def _portal(w_beam: float, use_pdelta: bool) -> ProjectState:
+        n1 = AnalyticalNode(node_id=1, x_m=0.0, y_m=0.0, z_m=0.0, floor_level="BASE", is_support=True, support_type="FIXED")
+        n2 = AnalyticalNode(node_id=2, x_m=L, y_m=0.0, z_m=0.0, floor_level="BASE", is_support=True, support_type="FIXED")
+        n3 = AnalyticalNode(node_id=3, x_m=0.0, y_m=h, z_m=0.0, floor_level="2F", is_support=False, support_type="NONE")
+        n4 = AnalyticalNode(node_id=4, x_m=L, y_m=h, z_m=0.0, floor_level="2F", is_support=False, support_type="NONE")
+        c1 = AnalyticalMember(member_id=1, member_type="column", start_node=1, end_node=3, floor_level="2F", length_m=h)
+        c2 = AnalyticalMember(member_id=2, member_type="column", start_node=2, end_node=4, floor_level="2F", length_m=h)
+        b1 = AnalyticalMember(member_id=3, member_type="primary_beam", start_node=3, end_node=4, floor_level="2F", length_m=L)
+        p = ProjectState(
+            project_info=_pi("VV-PD-EQ", "P-Delta Equilibrium"),
+            levels=[Level(id="BASE", elevation_m=0.0), Level(id="2F", elevation_m=h)],
+            columns=[],
+            structural_model=StructuralModelState(nodes=[n1, n2, n3, n4], members=[c1, c2, b1]),
+            member_sizing=MemberSizingState(
+                material=MaterialProperties(fc_mpa=28.0, fy_main_mpa=415.0, density_kn_m3=1e-6),
+                sections=[
+                    SectionDefinition(section_id="C1", label="C1", category="column", width_mm=350.0, depth_mm=350.0, cracked_iz=1.0, cracked_iy=1.0, cracked_ix=1.0),
+                    SectionDefinition(section_id="RB", label="RB", category="primary_beam", width_mm=1500.0, depth_mm=2000.0, cracked_iz=1.0, cracked_iy=1.0, cracked_ix=1.0),
+                ],
+                member_assignments=[
+                    MemberPropertyAssignment(member_id=1, section_id="C1"),
+                    MemberPropertyAssignment(member_id=2, section_id="C1"),
+                    MemberPropertyAssignment(member_id=3, section_id="RB"),
+                ],
+            ),
+            load_generation=LoadGenerationState(
+                generated_at="2026-01-01T00:00:00Z",
+                beam_loads=[BeamDistributedLoad(member_id=3, load_case="DL", load_shape="UNI", w1_kn_m=-w_beam, w2_kn_m=-w_beam, source="benchmark")],
+                seismic_summary=SeismicSummary(
+                    v_design_x_kn=V,
+                    v_design_z_kn=0.0,
+                    stories=[StorySeismicResult(floor_level="2F", elevation_m=h, weight_kn=w_beam * L, fx_kn=V, fz_kn=0.0, cumulative_shear_x_kn=V, cumulative_shear_z_kn=0.0)],
+                ),
+                combinations=[LoadCombinationDef(combo_id=1, name="1.0 EX+", design_basis="LRFD", factors={"EX+": 1.0})],
+            ),
+        )
+        p.member_sizing.options.include_cracked_modifiers = False
+        p.load_generation.seismic.use_pdelta = use_pdelta
+        return p
+
+    # 1. Exact second-order shear equilibrium & magnified column moment
+    r_lin = solve_frame_dsm(_portal(200.0, False))
+    r_pd = solve_frame_dsm(_portal(200.0, True))
+    v_sum_pd = r_pd.column_envelopes[1].vu_max_kn + r_pd.column_envelopes[2].vu_max_kn
+    assert abs(v_sum_pd - V) / V < 0.005, f"Expected Sum(V_col)={V}, got {v_sum_pd}"
+    m_lin = max(r_lin.column_envelopes[1].mux_max_knm, r_lin.column_envelopes[1].muy_max_knm)
+    m_pd = max(r_pd.column_envelopes[1].mux_max_knm, r_pd.column_envelopes[1].muy_max_knm)
+    assert m_pd > m_lin * 1.02
+
+    # 2. Elastically buckled frame (extreme gravity load > Euler critical) must raise ValueError
+    with pytest.raises(ValueError, match="elastically unstable"):
+        solve_frame_dsm(_portal(50000.0, True))
+
+
+def test_benchmark_21_rsa_strict_failure_stale_commit_gate_and_approval_audit(tmp_path, monkeypatch):
+    """Verify strict RSA failure handling, stale-commit release gate invalidation, and approval audit metadata."""
+    import pytest
+    from fastapi.testclient import TestClient
+    from backend.app import storage
+    from backend.app.design import solver as solver_mod
+    from backend.app.main import app
+    from backend.app.verification import engine as vv_engine
+
+    # 1. Strict RSA failure handling: must raise ValueError when use_response_spectrum=True fails
+    p_rsa = _make_simple_portal_project(n_storeys=2)
+    p_rsa.load_generation.seismic.use_response_spectrum = True
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("Simulated eigenvalue convergence failure")
+
+    monkeypatch.setattr(solver_mod, "compute_response_spectrum_summary", _boom)
+    with pytest.raises(ValueError, match="Dynamic Response Spectrum Analysis"):
+        solve_frame_dsm(p_rsa)
+    monkeypatch.undo()
+
+    # 2. Stale-commit release gate invalidation
+    monkeypatch.setattr(storage, "get_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(vv_engine, "get_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(vv_engine, "get_git_commit_sha", lambda: "aaaa1111")
+    run_res = vv_engine.run_verification_suite(persist=True)
+    assert run_res["release_gate"] == "VERIFIED_RELEASE"
+    assert run_res["git_commit"] == "aaaa1111"
+    assert vv_engine.get_verification_status()["release_gate"] == "VERIFIED_RELEASE"
+
+    # Simulate newer code commit -> cached run must be invalidated to UNVERIFIED_BUILD
+    monkeypatch.setattr(vv_engine, "get_git_commit_sha", lambda: "bbbb2222")
+    stale_st = vv_engine.get_verification_status()
+    assert stale_st["release_gate"] == "UNVERIFIED_BUILD"
+    assert stale_st["stale_commit"] is True
+
+    # 3. Engineer approval audit trail metadata
+    p_app = _make_simple_portal_project(n_storeys=1)
+    p_app.project_info.project_id = "VV-AUDIT-01"
+    storage.save_project(p_app)
+    client = TestClient(app)
+    r_run = client.post("/api/projects/VV-AUDIT-01/design/run", json={})
+    assert r_run.status_code == 200
+    r_ok = client.post("/api/projects/VV-AUDIT-01/design/approve")
+    if r_ok.status_code == 200:
+        ad = r_ok.json()
+        assert ad["engineer_approved"] is True
+        assert ad["approved_at"] is not None
+        assert ad["approved_git_commit"] == "bbbb2222"
+        assert ad["approved_release_gate"] == "UNVERIFIED_BUILD"

@@ -170,7 +170,18 @@ def approve_design(project_id: str):
             )
         )
 
+    from datetime import datetime, timezone
+    from ..auth import current_user
+    from ..verification.engine import get_git_commit_sha, get_verification_status
+
+    vv_status = get_verification_status()
+    latest_vv = vv_status.get("latest_run") or {}
     ad.engineer_approved = True
+    ad.approved_at = datetime.now(timezone.utc).isoformat()
+    ad.approved_by = current_user.get() or "local_engineer"
+    ad.approved_git_commit = get_git_commit_sha()
+    ad.approved_verification_run_id = latest_vv.get("run_id")
+    ad.approved_release_gate = vv_status.get("release_gate", "UNVERIFIED_BUILD")
     storage.save_project(project)
     return ad
 

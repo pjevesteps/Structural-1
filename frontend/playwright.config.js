@@ -6,7 +6,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
 const backendDir = path.resolve(repoRoot, "backend");
 const tmpDataDir = path.resolve(__dirname, "e2e", ".tmp-data");
-const venvPython = path.resolve(repoRoot, ".venv", "Scripts", "python.exe");
+const defaultPython =
+  process.platform === "win32"
+    ? path.resolve(repoRoot, ".venv", "Scripts", "python.exe")
+    : "python3";
+const venvPython = process.env.PYTHON_BIN || defaultPython;
 
 export default defineConfig({
   testDir: "./e2e",

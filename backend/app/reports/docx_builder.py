@@ -14,6 +14,19 @@ from docx.shared import Inches, Pt, RGBColor
 from ..models import ProjectState
 from ..profile import EngineerProfile, decode_signature_image_bytes, resolve_signatory
 from ..staad import build_staad_text
+from ..verification.engine import APP_VERSION, get_git_commit_sha, get_verification_status
+
+
+def _software_vv_stamp() -> str:
+    try:
+        st = get_verification_status()
+        gate = st.get("release_gate", "UNVERIFIED_BUILD")
+        latest = st.get("latest_run") or {}
+        run_id = latest.get("run_id") or "NOT_RUN"
+        sha = st.get("current_git_commit") or get_git_commit_sha()
+        return f"ASEO v{APP_VERSION} (Commit {sha}) | Release Gate: {gate} | Run ID: {run_id}"
+    except Exception:
+        return f"ASEO v{APP_VERSION} | Release Gate: UNVERIFIED_BUILD"
 from .bom_engine import compute_bom_summary
 from .obo_visuals import (
     build_section_highlight_figures,
@@ -434,6 +447,7 @@ def build_calculation_report_docx(
                 ["III. Soil Bearing Capacity", f"Allowable Bearing qa = {eff_qa:.0f} kPa at Footing Depth Df = {eff_df:.2f} m below NGL"],
                 ["IV. Governing Code", "National Structural Code of the Philippines (NSCP 2015, Vol. 1, 7th Ed.) & ACI 318-14 / NBCP (PD 1096)"],
                 ["V. Engineering References", "NSCP 2015 Vol. 1; Nilson, Darwin & Dolan — Design of Concrete Structures; Besavilla — Reinforced Concrete & Steel Design"],
+                ["VI. Software Verification", _software_vv_stamp()],
             ],
             font_size=8.4,
         )

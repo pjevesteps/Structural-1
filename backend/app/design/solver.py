@@ -655,7 +655,23 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
 
     # NSCP 2015 Sec. 208.5.3 Dynamic Modal & Response Spectrum Analysis (CQC)
     rsa_summary: ResponseSpectrumSummary | None = None
+    is_vert_irregular = False
     if lg.seismic_summary is not None and lg.seismic_summary.stories:
+        sorted_st = sorted(lg.seismic_summary.stories, key=lambda s: s.elevation_m)
+        heights = []
+        prev_el = 0.0
+        for st_i in sorted_st:
+            h_st = st_i.elevation_m - prev_el
+            if h_st > 0.1:
+                heights.append(h_st)
+            prev_el = st_i.elevation_m
+            lvl_up = st_i.floor_level.upper()
+            if "MEZZ" in lvl_up or "SPLIT" in lvl_up:
+                is_vert_irregular = True
+        if len(heights) >= 2 and min(heights) > 0.1:
+            if (max(heights) / min(heights)) > 1.30:
+                is_vert_irregular = True
+
         try:
             rsa_summary, dyn_forces = compute_response_spectrum_summary(
                 K_ff,
@@ -665,14 +681,22 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
                 node_idx,
                 lg.seismic_summary,
                 lg.seismic,
-                is_irregular=False,
+                is_irregular=is_vert_irregular,
             )
             # When Dynamic RSA is enabled, drive EX+/EX-/EZ+/EZ- with CQC-scaled dynamic story forces
-            if lg.seismic.use_response_spectrum and dyn_forces:
+            if lg.seismic.use_response_spectrum:
+                if not dyn_forces or rsa_summary is None:
+                    raise ValueError(
+                        "Dynamic Response Spectrum Analysis produced no valid modal story forces."
+                    )
                 active_seismic_forces = dict(dyn_forces)
                 _apply_seismic_story_forces(active_seismic_forces)
                 F_f = F_glob[free_dofs, :]
-        except Exception:
+        except Exception as exc:
+            if lg.seismic.use_response_spectrum:
+                raise ValueError(
+                    f"Dynamic Response Spectrum Analysis (NSCP Sec. 208.5.3) failed: {exc}"
+                ) from exc
             rsa_summary = None
 
     try:
@@ -721,6 +745,21 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
                 needs_ax_resolve = True
 
         if needs_ax_resolve:
+            # NSCP 2015 Sec. 208.5.3.5: Torsional irregularity requires 100% static base-shear
+            # scaling for Dynamic RSA (instead of 90% regular scaling).
+            if lg.seismic.use_response_spectrum and not is_vert_irregular:
+                rsa_summary, dyn_forces_irr = compute_response_spectrum_summary(
+                    K_ff,
+                    free_dofs,
+                    n_dof,
+                    nodes,
+                    node_idx,
+                    lg.seismic_summary,
+                    lg.seismic,
+                    is_irregular=True,
+                )
+                if dyn_forces_irr:
+                    active_seismic_forces = dict(dyn_forces_irr)
             _apply_seismic_story_forces(active_seismic_forces, ax_map=ax_map)
             F_f = F_glob[free_dofs, :]
             lat_indices = [
@@ -738,11 +777,20 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
                 pass
 
     # Optional P-Delta second-order geometric stiffness [K + K_G] (NSCP 2015 Sec. 208.10.3 / 406.6.4.4)
+    pdelta_applied = False
+    K_geo: np.ndarray | None = None
+    lat_indices_pd = [
+        PRIMARY_IDX["EX+"],
+        PRIMARY_IDX["EX-"],
+        PRIMARY_IDX["EZ+"],
+        PRIMARY_IDX["EZ-"],
+    ]
     if lg.seismic.use_pdelta:
         # Pass 1 gravity axial compression P_g = 1.2*DL + 0.5*LL in every column
         K_geo = np.zeros((n_dof, n_dof), dtype=float)
         has_geo = False
         for ec in elem_cache:
+            ec["kg_loc"] = None
             if ec["member"].member_type != "column":
                 continue
             dofs = ec["dofs"]
@@ -755,28 +803,36 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
             p_comp = max(0.0, float(f_g[0]))  # +f_loc[0] is compression on start node
             if p_comp > 1e-3:
                 kg_loc = _local_geometric_stiffness_12x12(p_comp, ec["length"])
+                ec["kg_loc"] = kg_loc
                 K_geo[np.ix_(dofs, dofs)] += T.T @ kg_loc @ T
                 has_geo = True
 
         if has_geo:
             K_eff = K_ff + K_geo[np.ix_(free_dofs, free_dofs)]
-            lat_indices = [
-                PRIMARY_IDX["EX+"],
-                PRIMARY_IDX["EX-"],
-                PRIMARY_IDX["EZ+"],
-                PRIMARY_IDX["EZ-"],
-            ]
+            # Verify K_eff remains symmetric positive-definite (not past Euler buckling)
+            K_eff_sym = 0.5 * (K_eff + K_eff.T)
             try:
-                # Verify K_eff remains well-conditioned (not buckled) before applying
-                u_lat_pd = np.linalg.solve(K_eff, F_f[:, lat_indices])
-                if np.all(np.isfinite(u_lat_pd)):
-                    for col_pos, p_idx in enumerate(lat_indices):
-                        U_glob[free_dofs, p_idx] = u_lat_pd[:, col_pos]
-            except np.linalg.LinAlgError:
-                pass
+                np.linalg.cholesky(K_eff_sym)
+            except np.linalg.LinAlgError as exc:
+                raise ValueError(
+                    "Structure is elastically unstable under P-Delta gravity loads "
+                    "(effective stiffness [K + K_G] is not positive-definite). "
+                    "Upsize columns or reduce gravity load / story height."
+                ) from exc
+            try:
+                u_lat_pd = np.linalg.solve(K_eff, F_f[:, lat_indices_pd])
+            except np.linalg.LinAlgError as exc:
+                raise ValueError(f"P-Delta second-order solve failed: {exc}") from exc
+            if not np.all(np.isfinite(u_lat_pd)):
+                raise ValueError("P-Delta second-order solve produced non-finite displacements.")
+            for col_pos, p_idx in enumerate(lat_indices_pd):
+                U_glob[free_dofs, p_idx] = u_lat_pd[:, col_pos]
+            pdelta_applied = True
 
-    # Support reactions: R = K * U - F
+    # Support reactions: R = K * U - F (+ K_G * U_lat for second-order P-Delta equilibrium)
     R_glob = K_glob @ U_glob - F_glob
+    if pdelta_applied and K_geo is not None:
+        R_glob[:, lat_indices_pd] += K_geo @ U_glob[:, lat_indices_pd]
 
     # Primary vertical equilibrium diagnostics
     prim_vert_rxn: dict[str, float] = {}
@@ -798,6 +854,8 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
             )
 
     # Recover member local end forces for all 11 primary cases: shape (12, 11) per member
+    # For P-Delta lateral cases, include consistent geometric stiffness contribution [k_G] * u_loc
+    # so recovered column shears/moments satisfy exact second-order nodal & support equilibrium.
     member_prim_forces: dict[int, np.ndarray] = {}
     for ec in elem_cache:
         u_g = U_glob[ec["dofs"], :]
@@ -810,8 +868,12 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
                 ec["f_fe_raw"][rel, :] + ec["k_rk"] @ u_loc[kept, :]
             )
             f_loc = ec["k_loc"] @ u_loc_full + ec["f_fe_raw"]
+            u_eff = u_loc_full
         else:
             f_loc = ec["k_loc"] @ u_loc + ec["f_fe_raw"]
+            u_eff = u_loc
+        if pdelta_applied and ec.get("kg_loc") is not None:
+            f_loc[:, lat_indices_pd] += ec["kg_loc"] @ u_eff[:, lat_indices_pd]
         member_prim_forces[ec["member"].member_id] = f_loc
 
     combos = lg.combinations

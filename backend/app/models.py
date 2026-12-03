@@ -849,6 +849,11 @@ class AnalysisDesignState(BaseModel):
     roof_truss_designs: list[RoofTrussDesign] = Field(default_factory=list)
     validation_issues: list[DesignCheckIssue] = Field(default_factory=list)
     engineer_approved: bool = False
+    approved_at: str | None = None
+    approved_by: str | None = None
+    approved_git_commit: str | None = None
+    approved_verification_run_id: str | None = None
+    approved_release_gate: str | None = None
 
 
 class EngineerSignatory(BaseModel):

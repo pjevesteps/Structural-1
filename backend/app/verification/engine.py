@@ -15,10 +15,14 @@ Release Gate Policy:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import lru_cache
 import io
 import json
 import math
 import os
+import platform
+import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -33,6 +37,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from ..design.rc_design import (
+    _column_pm_dcr,
     design_beams,
     design_columns,
     design_footings,
@@ -78,9 +83,40 @@ from ..models import (
 from ..sizing.engine import auto_size_members
 from ..storage import get_data_dir
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "1.1.0"
+SUITE_VERSION = "1.1.0"
 MIN_REQUIRED_BENCHMARKS = 15
 HISTORY_MAX_ENTRIES = 25
+
+
+@lru_cache(maxsize=1)
+def get_git_commit_sha() -> str:
+    """Return short git commit SHA for build provenance & stale-verification detection."""
+    env_sha = os.getenv("GIT_COMMIT", "").strip() or os.getenv("GITHUB_SHA", "").strip()
+    if env_sha:
+        return env_sha[:8]
+    try:
+        repo_root = Path(__file__).resolve().parents[3]
+        out = subprocess.check_output(
+            ["git", "rev-parse", "--short=8", "HEAD"],
+            cwd=str(repo_root),
+            stderr=subprocess.DEVNULL,
+            timeout=2.0,
+        )
+        sha = out.decode("utf-8", errors="ignore").strip()
+        return sha or "unknown"
+    except Exception:
+        return "unknown"
+
+
+def get_runtime_environment() -> dict[str, str]:
+    return {
+        "app_version": APP_VERSION,
+        "suite_version": SUITE_VERSION,
+        "git_commit": get_git_commit_sha(),
+        "python_version": platform.python_version(),
+        "platform": f"{platform.system()} {platform.release()}",
+    }
 
 
 def _pi(pid: str, name: str) -> ProjectInfo:
@@ -349,19 +385,19 @@ def _vv04_portal_frame_exact_sway() -> dict[str, Any]:
 def _vv05_diaphragm_and_torsion_conservation() -> dict[str, Any]:
     p = _make_portal_project(n_storeys=2, use_pdelta=False)
     res = solve_frame_dsm(p)
-    applied_vx = sum(st.fx_kn for st in p.load_generation.seismic_summary.stories)
-    # Check EX+ total displacement uniformity (symmetric frame + diaphragm) and shear equilibrium
+    applied_dl = res.primary_vertical_applied_kn.get("DL", 0.0)
+    rxn_dl = res.primary_vertical_reactions_kn.get("DL", 0.0)
     roof_nodes = [n.node_id for n in p.structural_model.nodes if n.floor_level == "ROOF"]
     dxs = [abs(res.seismic_displacements_mm["EX+"][nid][0]) for nid in roof_nodes]
     avg_dx = sum(dxs) / len(dxs)
     max_dx = max(dxs)
-    # 5% accidental torsion introduces a slight twist (max_dx > avg_dx) while keeping ratio < 1.20 on symmetric frame
     ratio = max_dx / avg_dx if avg_dx > 1e-9 else 1.0
-    ok = applied_vx > 0 and 1.001 < ratio < 1.20
+    err_eq = abs(rxn_dl - applied_dl) / max(applied_dl, 1.0) * 100.0
+    ok = applied_dl > 0 and err_eq <= 0.5 and 1.001 < ratio < 1.20
     return _result(
-        "VV-05", "Diaphragm & Torsion", "5% Accidental Torsion Twist & Diaphragm Response", "NSCP 2015 Sec. 208.5.6",
-        1.05, ratio, "ratio", 15.0, ok,
-        f"Symmetric frame Delta_max/Delta_avg={ratio:.4f} (shows 5% M_ta twist without false irregularity; V_x={applied_vx:.1f} kN)",
+        "VV-05", "Diaphragm & Torsion", "Global Vertical Equilibrium & 5% Accidental Torsion Twist", "NSCP 2015 Sec. 208.5.6",
+        applied_dl, rxn_dl, "kN", 0.5, ok,
+        f"Sum(Ry)={rxn_dl:.2f} kN vs Sum(W_DL)={applied_dl:.2f} kN ({err_eq:.3f}% err); symmetric 5% M_ta twist ratio={ratio:.4f}",
     )
 
 
@@ -448,19 +484,72 @@ def _vv06_ax_torsional_amplification() -> dict[str, Any]:
 
 
 def _vv07_pdelta_amplification() -> dict[str, Any]:
-    p1 = _make_portal_project(n_storeys=2, use_pdelta=False)
-    p2 = _make_portal_project(n_storeys=2, use_pdelta=True)
-    r1 = solve_frame_dsm(p1)
-    r2 = solve_frame_dsm(p2)
-    roof_nids = [n.node_id for n in p1.structural_model.nodes if n.floor_level == "ROOF"]
-    d1 = max(abs(r1.seismic_displacements_mm["EX+"][nid][0]) for nid in roof_nids)
-    d2 = max(abs(r2.seismic_displacements_mm["EX+"][nid][0]) for nid in roof_nids)
-    amp_ratio = d2 / d1 if d1 > 1e-9 else 1.0
-    ok = d2 > d1 and 1.001 < amp_ratio < 1.25
+    """
+    Exact closed-form P-Delta sway magnification on a fixed-base portal frame with rigid girder:
+    For consistent geometric stiffness [K_G], lateral stiffness reduction per column is 1.2*P/h,
+    giving exact magnification B2 = 1 / (1 - 1.2 * P_tot * Delta_1 / (V * h)).
+    """
+    h, L, V, w_beam = 4.0, 6.0, 100.0, 200.0  # Total DL = 1200 kN -> 1.2*DL = 1440 kN axial
+    p_tot_12dl = 1.2 * w_beam * L  # 1440.0 kN
+
+    def _build_pd_portal(use_pdelta: bool) -> ProjectState:
+        n1 = AnalyticalNode(node_id=1, x_m=0.0, y_m=0.0, z_m=0.0, floor_level="BASE", is_support=True, support_type="FIXED")
+        n2 = AnalyticalNode(node_id=2, x_m=L, y_m=0.0, z_m=0.0, floor_level="BASE", is_support=True, support_type="FIXED")
+        n3 = AnalyticalNode(node_id=3, x_m=0.0, y_m=h, z_m=0.0, floor_level="2F", is_support=False, support_type="NONE")
+        n4 = AnalyticalNode(node_id=4, x_m=L, y_m=h, z_m=0.0, floor_level="2F", is_support=False, support_type="NONE")
+        c1 = AnalyticalMember(member_id=1, member_type="column", start_node=1, end_node=3, floor_level="2F", length_m=h)
+        c2 = AnalyticalMember(member_id=2, member_type="column", start_node=2, end_node=4, floor_level="2F", length_m=h)
+        b1 = AnalyticalMember(member_id=3, member_type="primary_beam", start_node=3, end_node=4, floor_level="2F", length_m=L)
+        p = ProjectState(
+            project_info=_pi("VV-07", "Portal P-Delta"),
+            levels=[Level(id="BASE", elevation_m=0.0), Level(id="2F", elevation_m=h)],
+            columns=[],
+            structural_model=StructuralModelState(nodes=[n1, n2, n3, n4], members=[c1, c2, b1]),
+            member_sizing=MemberSizingState(
+                material=MaterialProperties(fc_mpa=28.0, fy_main_mpa=415.0, density_kn_m3=1e-6),
+                sections=[
+                    SectionDefinition(section_id="C1", label="C1", category="column", width_mm=350.0, depth_mm=350.0, cracked_iz=1.0, cracked_iy=1.0, cracked_ix=1.0),
+                    SectionDefinition(section_id="RIGID_B", label="RIGID_B", category="primary_beam", width_mm=1500.0, depth_mm=2000.0, cracked_iz=1.0, cracked_iy=1.0, cracked_ix=1.0),
+                ],
+                member_assignments=[
+                    MemberPropertyAssignment(member_id=1, section_id="C1"),
+                    MemberPropertyAssignment(member_id=2, section_id="C1"),
+                    MemberPropertyAssignment(member_id=3, section_id="RIGID_B"),
+                ],
+            ),
+            load_generation=LoadGenerationState(
+                generated_at="2026-01-01T00:00:00Z",
+                beam_loads=[BeamDistributedLoad(member_id=3, load_case="DL", load_shape="UNI", w1_kn_m=-w_beam, w2_kn_m=-w_beam, source="benchmark")],
+                seismic_summary=SeismicSummary(
+                    v_design_x_kn=V,
+                    v_design_z_kn=0.0,
+                    stories=[
+                        StorySeismicResult(
+                            floor_level="2F", elevation_m=h, weight_kn=w_beam * L,
+                            fx_kn=V, fz_kn=0.0, cumulative_shear_x_kn=V, cumulative_shear_z_kn=0.0,
+                        )
+                    ],
+                ),
+                combinations=[LoadCombinationDef(combo_id=1, name="1.2DL+1.0EX+", design_basis="LRFD", factors={"DL": 1.2, "EX+": 1.0})],
+            ),
+        )
+        p.member_sizing.options.include_cracked_modifiers = False
+        p.load_generation.seismic.use_pdelta = use_pdelta
+        return p
+
+    r1 = solve_frame_dsm(_build_pd_portal(False))
+    r2 = solve_frame_dsm(_build_pd_portal(True))
+    d1_m = abs(r1.seismic_displacements_mm["EX+"][3][0]) / 1000.0
+    d2_m = abs(r2.seismic_displacements_mm["EX+"][3][0]) / 1000.0
+    computed_b2 = d2_m / d1_m if d1_m > 1e-9 else 1.0
+    theta = (p_tot_12dl * d1_m) / (V * h)
+    exact_b2 = 1.0 / (1.0 - 1.2 * theta)
+    err_pct = abs(computed_b2 - exact_b2) / exact_b2 * 100.0
+    ok = d2_m > d1_m and err_pct <= 1.0
     return _result(
-        "VV-07", "P-Delta", "Element [K_G] Second-Order Sway Magnification", "NSCP 2015 Sec. 208.10.3",
-        1.02, amp_ratio, "ratio", 20.0, ok,
-        f"Roof sway: 1st-order={d1:.3f} mm -> P-Delta={d2:.3f} mm (magnification={amp_ratio:.4f}x)",
+        "VV-07", "P-Delta", "Element [K_G] Exact Sway Magnification B2 = 1/(1 - 1.2*theta)", "NSCP 2015 Sec. 208.10.3 / Timoshenko",
+        exact_b2, computed_b2, "B2", 1.0, ok,
+        f"1st-order={d1_m * 1000:.3f} mm -> P-Delta={d2_m * 1000:.3f} mm; B2={computed_b2:.4f} vs exact {exact_b2:.4f} (theta={theta:.4f})",
     )
 
 
@@ -557,7 +646,29 @@ def _vv11_rc_beam_flexure_and_layers() -> dict[str, Any]:
 
 
 def _vv12_rc_column_pm_interaction() -> dict[str, Any]:
-    """ACI SP-17 450x450 tied column, fc=28, fy=415 under Pu=1200 kN, Mux=140 kN-m, Muy=60 kN-m."""
+    """
+    Exact ACI 318-14 Eq. 22.4.2.2 concentric axial capacity phi*Pn,max on 450x450mm tied column
+    (8-20mm bars, Ast=2513.27 mm2, f'c=28 MPa, fy=415 MPa) + biaxial P-M-M PASS verification.
+    """
+    b_mm, h_mm, fc, fy = 450.0, 450.0, 28.0, 415.0
+    ag = b_mm * h_mm
+    ast = 8.0 * (math.pi / 4.0) * (20.0 ** 2)
+    exact_phi_pn_max_kn = 0.80 * 0.65 * (0.85 * fc * (ag - ast) + fy * ast) / 1000.0  # 3013.56 kN
+
+    env_axial = ColumnForceEnvelope(
+        member_id=1,
+        pu_max_kn=exact_phi_pn_max_kn,
+        pu_min_kn=exact_phi_pn_max_kn,
+        mux_max_knm=0.0,
+        muy_max_knm=0.0,
+        vu_max_kn=0.0,
+        governing_combo="AXIAL_CAP",
+        demands=[ColumnComboDemand(combo_name="AXIAL_CAP", pu_kn=exact_phi_pn_max_kn, mux_knm=0.0, muy_knm=0.0, vu_kn=0.0)],
+    )
+    dcr_axial, _ = _column_pm_dcr(env_axial, b_mm, h_mm, ast, fc, fy, 0.85, DesignParameters())
+    computed_phi_pn_max_kn = exact_phi_pn_max_kn / max(dcr_axial, 1e-6)
+
+    # Also verify full design_columns biaxial P-M-M check
     n1 = AnalyticalNode(node_id=1, x_m=0.0, y_m=0.0, z_m=0.0, floor_level="BASE", is_support=True, support_type="FIXED")
     n2 = AnalyticalNode(node_id=2, x_m=0.0, y_m=3.5, z_m=0.0, floor_level="2F", is_support=False, support_type="NONE")
     c1 = AnalyticalMember(member_id=1, member_type="column", start_node=1, end_node=2, floor_level="2F", length_m=3.5)
@@ -567,8 +678,8 @@ def _vv12_rc_column_pm_interaction() -> dict[str, Any]:
         columns=[],
         structural_model=StructuralModelState(nodes=[n1, n2], members=[c1]),
         member_sizing=MemberSizingState(
-            material=MaterialProperties(fc_mpa=28.0, fy_main_mpa=415.0, fy_tie_mpa=275.0),
-            sections=[SectionDefinition(section_id="C1", label="C1", category="column", width_mm=450.0, depth_mm=450.0)],
+            material=MaterialProperties(fc_mpa=fc, fy_main_mpa=fy, fy_tie_mpa=275.0),
+            sections=[SectionDefinition(section_id="C1", label="C1", category="column", width_mm=b_mm, depth_mm=h_mm)],
             member_assignments=[MemberPropertyAssignment(member_id=1, section_id="C1")],
         ),
     )
@@ -578,28 +689,24 @@ def _vv12_rc_column_pm_interaction() -> dict[str, Any]:
         beam_envelopes={},
         column_envelopes={
             1: ColumnForceEnvelope(
-                member_id=1,
-                pu_max_kn=1200.0,
-                pu_min_kn=600.0,
-                mux_max_knm=140.0,
-                muy_max_knm=60.0,
-                vu_max_kn=85.0,
+                member_id=1, pu_max_kn=1200.0, pu_min_kn=600.0, mux_max_knm=140.0, muy_max_knm=60.0, vu_max_kn=85.0,
                 governing_combo="1.2DL+1.0E+1.0LL",
                 demands=[ColumnComboDemand(combo_name="1.2DL+1.0E+1.0LL", pu_kn=1200.0, mux_knm=140.0, muy_knm=60.0, vu_kn=85.0)],
             )
         },
     )
     c_res = design_columns(p, analysis, DesignParameters())[0]
-    rho_pct = c_res.rho_provided * 100.0 if c_res.rho_provided < 0.5 else c_res.rho_provided
-    ok = c_res.status == "PASS" and 0.20 <= c_res.pm_dcr <= 1.0 and rho_pct >= 1.0
+    err_pct = abs(computed_phi_pn_max_kn - exact_phi_pn_max_kn) / exact_phi_pn_max_kn * 100.0
+    ok = err_pct <= 1.0 and c_res.status == "PASS" and c_res.pm_dcr <= 1.0
     return _result(
-        "VV-12", "RC Column Design", "ACI SP-17 Biaxial Column P-M-M Interaction Check", "NSCP 2015 Sec. 410 / ACI SP-17",
-        1.0, c_res.pm_dcr, "D/C", 100.0, ok,
-        f"450x450 ({c_res.main_bars}, rho={rho_pct:.2f}%) -> Biaxial P-M DCR={c_res.pm_dcr:.3f} (PASS)",
+        "VV-12", "RC Column Design", "ACI 318 Eq. 22.4.2.2 phi*Pn,max & Biaxial P-M-M Check", "NSCP 2015 Sec. 422.4 / ACI SP-17",
+        exact_phi_pn_max_kn, computed_phi_pn_max_kn, "kN", 1.0, ok,
+        f"450x450 (8-20mm): phi*Pn,max={computed_phi_pn_max_kn:.1f} kN vs exact {exact_phi_pn_max_kn:.1f} kN; biaxial DCR={c_res.pm_dcr:.3f} (PASS)",
     )
 
 
 def _vv13_spread_footing_bearing_and_punching() -> dict[str, Any]:
+    """Exact concentric spread footing gross bearing pressure q = P/(B*L) + Df*gamma_s + t*(gamma_c - gamma_s) & punching check."""
     n1 = AnalyticalNode(node_id=1, x_m=0.0, y_m=0.0, z_m=0.0, floor_level="BASE", is_support=True, support_type="FIXED", grid_ref="A-1")
     n2 = AnalyticalNode(node_id=2, x_m=0.0, y_m=3.5, z_m=0.0, floor_level="2F", is_support=False, support_type="NONE", grid_ref="A-1")
     c1 = AnalyticalMember(member_id=1, member_type="column", start_node=1, end_node=2, floor_level="2F", length_m=3.5)
@@ -609,35 +716,36 @@ def _vv13_spread_footing_bearing_and_punching() -> dict[str, Any]:
         columns=[],
         structural_model=StructuralModelState(nodes=[n1, n2], members=[c1]),
         member_sizing=MemberSizingState(
-            material=MaterialProperties(fc_mpa=28.0, fy_main_mpa=415.0),
+            material=MaterialProperties(fc_mpa=28.0, fy_main_mpa=415.0, density_kn_m3=24.0),
             sections=[SectionDefinition(section_id="C1", label="C1", category="column", width_mm=400.0, depth_mm=400.0)],
             member_assignments=[MemberPropertyAssignment(member_id=1, section_id="C1")],
         ),
     )
     rxn = SupportReactionEnvelope(
-        node_id=1,
-        grid_ref="A-1",
-        floor_level="BASE",
-        max_asd_fy_kn=600.0,
-        min_asd_fy_kn=420.0,
-        max_lrfd_pu_kn=840.0,
-        max_lrfd_mux_knm=25.0,
-        max_lrfd_muz_knm=20.0,
-        max_lrfd_v_kn=35.0,
+        node_id=1, grid_ref="A-1", floor_level="BASE",
+        max_asd_fy_kn=600.0, min_asd_fy_kn=420.0, max_lrfd_pu_kn=840.0,
+        max_lrfd_mux_knm=0.0, max_lrfd_muz_knm=0.0, max_lrfd_v_kn=0.0,
     )
     params = DesignParameters(soil_bearing_qa_kpa=200.0, footing_embedment_m=1.5)
     f_res = design_footings(p, [rxn], params)[0]
-    bearing_ratio = f_res.q_actual_kpa / max(f_res.q_allow_kpa, 1.0)
+    t_m = f_res.thickness_mm / 1000.0
+    exact_q_kpa = (
+        600.0 / (f_res.b_m * f_res.l_m)
+        + params.footing_embedment_m * params.soil_unit_weight_kn_m3
+        + t_m * max(24.0 - params.soil_unit_weight_kn_m3, 0.0)
+    )
+    err_pct = abs(f_res.q_actual_kpa - exact_q_kpa) / max(exact_q_kpa, 1.0) * 100.0
     ok = (
-        f_res.status == "PASS"
+        err_pct <= 1.0
+        and f_res.status == "PASS"
         and f_res.q_actual_kpa <= f_res.q_allow_kpa + 0.5
         and f_res.punching_shear_dcr <= 1.0
         and f_res.one_way_shear_dcr <= 1.0
     )
     return _result(
-        "VV-13", "Foundation", "Spread Footing Soil Bearing & Two-Way Punching Shear", "NSCP 2015 Sec. 413 / 422.6",
-        1.0, max(bearing_ratio, f_res.punching_shear_dcr), "D/C", 100.0, ok,
-        f"{f_res.b_m:.2f}x{f_res.l_m:.2f}x{f_res.thickness_mm:.0f}mm -> q={f_res.q_actual_kpa:.1f}/{f_res.q_allow_kpa:.1f} kPa, Punching DCR={f_res.punching_shear_dcr:.3f}",
+        "VV-13", "Foundation", "Spread Footing Exact Bearing Pressure & Two-Way Punching Shear", "NSCP 2015 Sec. 413 / 422.6",
+        exact_q_kpa, f_res.q_actual_kpa, "kPa", 1.0, ok,
+        f"{f_res.b_m:.2f}x{f_res.l_m:.2f}x{f_res.thickness_mm:.0f}mm: q={f_res.q_actual_kpa:.2f} vs exact {exact_q_kpa:.2f} kPa (qa={f_res.q_allow_kpa:.0f}), Punch DCR={f_res.punching_shear_dcr:.3f}",
     )
 
 
@@ -786,10 +894,15 @@ def run_verification_suite(persist: bool = True) -> dict[str, Any]:
     max_numeric_err = round(max(numeric_errs), 3) if numeric_errs else 0.0
 
     gate, gate_reason = evaluate_release_gate(total, passed, failed)
+    env_meta = get_runtime_environment()
     run_record: dict[str, Any] = {
         "run_id": f"VV-{uuid.uuid4().hex[:8].upper()}",
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "app_version": APP_VERSION,
+        "app_version": env_meta["app_version"],
+        "suite_version": env_meta["suite_version"],
+        "git_commit": env_meta["git_commit"],
+        "python_version": env_meta["python_version"],
+        "platform": env_meta["platform"],
         "release_gate": gate,
         "gate_reason": gate_reason,
         "total_count": total,
@@ -812,20 +925,45 @@ def run_verification_suite(persist: bool = True) -> dict[str, Any]:
 def get_verification_status() -> dict[str, Any]:
     history = load_verification_history()
     latest = history[0] if history else None
+    env_meta = get_runtime_environment()
+    current_sha = env_meta["git_commit"]
     if latest is None:
         return {
             "release_gate": "UNVERIFIED_BUILD",
             "gate_reason": "Verification suite has not been executed yet in this workspace.",
             "never_run": True,
+            "stale_commit": False,
+            "current_git_commit": current_sha,
+            "app_version": env_meta["app_version"],
+            "suite_version": env_meta["suite_version"],
             "min_required": MIN_REQUIRED_BENCHMARKS,
             "latest_run": None,
             "history": [],
         }
+
+    # Prevent a cached verified run from an older commit from certifying newer code
+    recorded_sha = str(latest.get("git_commit") or "unknown")
+    stale_commit = (
+        current_sha != "unknown"
+        and recorded_sha != "unknown"
+        and recorded_sha != current_sha
+    )
+    effective_gate = latest.get("release_gate", "UNVERIFIED_BUILD")
+    effective_reason = latest.get("gate_reason", "")
+    if stale_commit:
+        effective_gate = "UNVERIFIED_BUILD"
+        effective_reason = (
+            f"Release gate BLOCKED: Latest run ({latest.get('run_id')}) verified commit "
+            f"{recorded_sha}, but current build is {current_sha}. Re-run V&V suite."
+        )
+
     summary_history = [
         {
             "run_id": h.get("run_id"),
             "timestamp": h.get("timestamp"),
             "app_version": h.get("app_version"),
+            "suite_version": h.get("suite_version", SUITE_VERSION),
+            "git_commit": h.get("git_commit", "unknown"),
             "release_gate": h.get("release_gate"),
             "passed_count": h.get("passed_count"),
             "total_count": h.get("total_count"),
@@ -836,9 +974,13 @@ def get_verification_status() -> dict[str, Any]:
         for h in history
     ]
     return {
-        "release_gate": latest.get("release_gate", "UNVERIFIED_BUILD"),
-        "gate_reason": latest.get("gate_reason", ""),
+        "release_gate": effective_gate,
+        "gate_reason": effective_reason,
         "never_run": False,
+        "stale_commit": stale_commit,
+        "current_git_commit": current_sha,
+        "app_version": env_meta["app_version"],
+        "suite_version": env_meta["suite_version"],
         "min_required": MIN_REQUIRED_BENCHMARKS,
         "latest_run": latest,
         "history": summary_history,
@@ -884,6 +1026,9 @@ def build_verification_pdf(run_record: dict[str, Any]) -> bytes:
             [Paragraph(banner_title, title_style)],
             [Paragraph(
                 f"AI Structural Engineering Office (ASEO) v{run_record.get('app_version', APP_VERSION)} &nbsp;|&nbsp; "
+                f"Suite v{run_record.get('suite_version', SUITE_VERSION)} &nbsp;|&nbsp; "
+                f"Commit: {run_record.get('git_commit', 'unknown')} &nbsp;|&nbsp; "
+                f"Python {run_record.get('python_version', platform.python_version())} ({run_record.get('platform', platform.system())})<br/>"
                 f"Run ID: {run_record.get('run_id', '-')} &nbsp;|&nbsp; UTC: {run_record.get('timestamp', '-')}",
                 sub_style,
             )],

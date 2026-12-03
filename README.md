@@ -5,7 +5,7 @@ Local-first structural engineering workspace: React/Vite frontend + FastAPI back
 Repository: https://github.com/pjevesteps/Structural-1
 
 ## Engineering Notice & Governance
-All calculations target **NSCP 2015 (Vol. 1, 7th Ed.)**, **ACI 318-14**, **NBCP (PD 1096) Sec. 302-5**, and **PNS 49:2020** and are continuously verified against a 16-problem independent Verification & Validation (V&V) benchmark suite (`backend/tests/test_engineering_benchmarks.py`). See [docs/ENGINEERING_BASIS.md](docs/ENGINEERING_BASIS.md) for governing equations, assumptions, and explicit scope boundaries. Independent review, verification, signature, and dry seal by a licensed Civil/Structural Engineer of Record remain mandatory prior to OBO permit submittal or construction.
+All calculations target **NSCP 2015 (Vol. 1, 7th Ed.)**, **ACI 318-14**, **NBCP (PD 1096) Sec. 302-5**, and **PNS 49:2020** and are continuously verified by **15 live runtime analytical benchmarks** in the Engineering Verification Center (`backend/app/verification/engine.py`) and **21 automated V&V pytest tests** (`backend/tests/test_engineering_benchmarks.py`). See [docs/ENGINEERING_BASIS.md](docs/ENGINEERING_BASIS.md) for governing equations, assumptions, and explicit scope boundaries, and [benchmarks/README.md](benchmarks/README.md) for the permanent reference building library. Independent review, verification, signature, and dry seal by a licensed Civil/Structural Engineer of Record remain mandatory prior to OBO permit submittal or construction.
 
 ## Run on Windows
 Requirements: Python 3.10+, Node.js 20+, npm.
@@ -117,8 +117,9 @@ Connect tablet and PC to the same trusted Wi-Fi. Run `ipconfig` on Windows, then
   - **Appendix B PRC ID & PTR Receipt Attachments** and PNS 49:2020 **Bill of Materials & PHP Cost Estimate** (`backend/app/reports/bom_engine.py`)
 
 ### Engineering Verification & Data Reliability
-- **16-Problem Independent V&V Benchmark Suite** (`backend/tests/test_engineering_benchmarks.py`): closed-form analytical & NSCP 2015 checks (Fixed-Fixed Beam, Cantilever, Clapeyron 2-Span Continuous Beam, 3D Equilibrium & 5% Torsion, Element $[K_G]$ $P-\Delta$, Slab Diaphragm Coupling, NSCP Seismic Base Shear, Dynamic RSA CQC & SDOF Exact Period, RC Beam Flexure/Multi-Layer, ACI SP-17 Column P-M, Spread Footing Bearing/Punching, Retaining Wall $K_a/K_{ae}$, and STAAD Benchmark Diff API)
-- **Production Storage Hardening** (`backend/app/storage.py`): atomic `temp + fsync + os.replace` project persistence, rolling 3-snapshot backups with automatic corruption recovery, and structured JSONL audit logging (`audit_log.jsonl`)
+- **Engineering Verification Center & Release Gate** (`backend/app/verification/engine.py`, `frontend/src/VerificationCenter.jsx`): **15 live runtime analytical benchmarks** (`VV-01`–`VV-15`) covering Fixed-Fixed Beam, Cantilever, Clapeyron 2-Span Continuous Beam, Fixed-Base Portal Frame Sway ($24EI_c/h^3$), Global Equilibrium & 5% Torsion, NSCP Eq. 208-18 $A_x$ Torsional Amplification, Exact Element $[K_G]$ $P-\Delta$ ($B_2 = 1/(1 - 1.2\theta)$), NSCP Seismic Base Shear, Dynamic RSA Fig. 208-3 / CQC / Sec. 208.5.3.5 Scaling, RC Beam Flexure & Multi-Layer Rebar, ACI 318 Eq. 22.4.2.2 Column $\phi P_{n,\max}$ & Biaxial P-M-M, Spread Footing Exact Bearing & Punching Shear, Retaining Wall Rankine $K_a$/$K_{ae}$, and Atomic Storage Integrity. Enforces `VERIFIED_RELEASE` vs. `UNVERIFIED_BUILD` (with commit-traceable stale-run invalidation and downloadable V&V Certificate PDF).
+- **21 Automated V&V Pytest Benchmarks** (`backend/tests/test_engineering_benchmarks.py`) + full backend test collection (`pytest backend/tests/ -v`) and Playwright E2E CI (`.github/workflows/ci.yml`).
+- **Production Storage Hardening** (`backend/app/storage.py`): atomic `temp + fsync + os.replace` project persistence, rolling 3-snapshot backups with automatic corruption recovery, engineer approval audit metadata, and structured JSONL audit logging (`audit_log.jsonl`).
 
 ## API
 
@@ -202,5 +203,6 @@ Connect tablet and PC to the same trusted Wi-Fi. Run `ipconfig` on Windows, then
 - `POST /api/projects/{project_id}/reports/bom/generate` — Generate PNS 49:2020 Bill of Materials & PHP Cost Estimate
 
 ## Documentation & History
-- [docs/ENGINEERING_BASIS.md](docs/ENGINEERING_BASIS.md) — Versioned Engineering Basis, governing formulas, explicit scope boundaries, and 16-problem V&V benchmark matrix
+- [docs/ENGINEERING_BASIS.md](docs/ENGINEERING_BASIS.md) — Versioned Engineering Basis, governing formulas, explicit scope boundaries, and V&V benchmark matrix
+- [benchmarks/README.md](benchmarks/README.md) — Permanent reference benchmark building archive (ASEO + STAAD.Pro + hand calculations)
 - [CHANGELOG.md](CHANGELOG.md) — Chronological record of changes

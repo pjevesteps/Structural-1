@@ -1060,7 +1060,7 @@ def _collect_design_issues(
         if tor_floors:
             applied_ax = any(
                 (v.get("ax_x", 1.0) > 1.001 or v.get("ax_z", 1.0) > 1.001)
-                for v in (analysis.torsional_ax_by_floor or {}).values()
+                for v in (results.torsional_ax_by_floor or {}).values()
             )
             ax_action_note = (
                 f"Accidental torsion M_ta was automatically amplified by Ax (max {max_ax_val:.2f}) inside the 3D DSM solve (NSCP Eq. 208-18)."
