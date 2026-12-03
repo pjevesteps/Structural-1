@@ -1,5 +1,7 @@
 # ASEO Production Deployment, Security & Operations Guide
 
+> For Railway cloud and tablet deployment setup, see [DEPLOYMENT.md](../DEPLOYMENT.md).
+
 This guide covers deploying **ASEO** securely for an engineering office or controlled team environment (HTTPS, RBAC, secrets management, persistent storage backups, audit integrity monitoring, and release verification).
 
 ---

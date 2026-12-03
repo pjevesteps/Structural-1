@@ -1,5 +1,7 @@
 # Cloud & Tablet Deployment Guide (Railway)
 
+> For production RBAC, security headers, and backup/audit operations, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
 This repository packages **Structural AI Office** as a single-container full-stack service (FastAPI backend + compiled React/Vite frontend) designed for 24/7 cloud and tablet access on [Railway](https://railway.app/).
 
 ## 1. Deploy on Railway

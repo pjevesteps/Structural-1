@@ -6,7 +6,11 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..", "..");
 const tmpDataDir = path.resolve(__dirname, ".tmp-data");
-const venvPython = path.resolve(repoRoot, ".venv", "Scripts", "python.exe");
+const defaultPython =
+  process.platform === "win32"
+    ? path.resolve(repoRoot, ".venv", "Scripts", "python.exe")
+    : "python3";
+const venvPython = process.env.PYTHON_BIN || defaultPython;
 const fixtureScript = path.resolve(__dirname, "generate_fixture.py");
 const samplePdf = path.resolve(tmpDataDir, "sample_plan.pdf");
 

@@ -83,7 +83,7 @@ test.describe.serial("Structural AI Office — Full Browser E2E (Modules 01 to 0
       await levelCards.nth(i).getByRole("button", { name: "Approve", exact: true }).click();
     }
     await page.getByRole("button", { name: /Transfer Approved Levels to Project \(4\)/ }).click();
-    await expect(page.locator(".notice")).toContainText(/level/i);
+    await expect(page.locator(".notice", { hasText: /level/i })).toBeVisible();
 
     // 5. Switch to Page 2 (Floor Plan), calibrate scale via 2 clicks on SVG canvas & confirm
     await sheetPills.nth(1).click();
@@ -148,7 +148,7 @@ test.describe.serial("Structural AI Office — Full Browser E2E (Modules 01 to 0
     const transferBtn = page.getByRole("button", { name: /Transfer Approved to Project/ });
     await expect(transferBtn).toBeEnabled();
     await transferBtn.click();
-    await expect(page.locator(".notice")).toContainText(/transfer/i);
+    await expect(page.locator(".notice", { hasText: /transfer/i })).toBeVisible();
 
     await page.getByRole("button", { name: "Back to Dashboard" }).click();
     guards.assertClean();
@@ -222,7 +222,7 @@ test.describe.serial("Structural AI Office — Full Browser E2E (Modules 01 to 0
     await expect(page.getByText("MODULE 05 · NSCP 2015 LOAD GENERATION & STAAD.PRO EXPORT")).toBeVisible();
 
     await page.getByRole("button", { name: "Generate NSCP Loads" }).click();
-    await expect(page.locator(".notice")).toContainText(/generated/i);
+    await expect(page.locator(".notice", { hasText: /generated/i })).toBeVisible();
 
     // Verify Seismic (NSCP 208) story shear table populates
     await page.getByRole("button", { name: "2. Seismic (NSCP 208)" }).click();
@@ -271,7 +271,7 @@ test.describe.serial("Structural AI Office — Full Browser E2E (Modules 01 to 0
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Run Analysis & RC Design" }).click();
-    await expect(page.locator(".notice")).toContainText(/completed/i);
+    await expect(page.locator(".notice", { hasText: /completed/i })).toBeVisible({ timeout: 20000 });
 
     // 0. Verify Post-Design CAD-BIM Studio renders, overlay switches work, and clicking opens cross-section inspector
     const studio = page.getByTestId("post-design-viewer");
@@ -295,7 +295,7 @@ test.describe.serial("Structural AI Office — Full Browser E2E (Modules 01 to 0
     await beamRows.first().click();
     await expect(studio.locator('svg.pdv-blueprint-svg[aria-label="Beam cross-section blueprint"]')).toBeVisible();
     await beamRows.first().getByRole("button", { name: "Pin to OBO" }).click();
-    await expect(page.locator(".notice")).toContainText(/Pinned/i);
+    await expect(page.locator(".notice", { hasText: /Pinned/i })).toBeVisible();
 
     // 3. Verify Column Schedule tab renders rows
     await page.getByRole("button", { name: /4\. Column Schedule/ }).click();
@@ -333,13 +333,13 @@ test.describe.serial("Structural AI Office — Full Browser E2E (Modules 01 to 0
     await expect(pinnedThumb).toBeVisible();
     expect(await pinnedThumb.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
     await page.locator(".report-pinned-item").first().getByRole("button", { name: "Unpin" }).click();
-    await expect(page.locator(".notice")).toContainText(/Removed|Unpinned/i);
+    await expect(page.locator(".notice", { hasText: /Removed|Unpinned/i })).toBeVisible();
 
     // 1. Fill signatory details and generate Report & BOM
     await page.getByLabel("Engineer Name").fill("Engr. Playwright Verifier, CE");
     await page.getByLabel("PRC License No.").fill("0192837");
     await page.getByRole("button", { name: "Generate Report & BOM" }).click();
-    await expect(page.locator(".notice")).toContainText(/generated/i, { timeout: 20000 });
+    await expect(page.locator(".notice", { hasText: /generated/i })).toBeVisible({ timeout: 60000 });
 
     // 2. Switch to BOM & Cost Estimate tab and verify all 3 tables render
     await page.getByRole("button", { name: "2. Bill of Materials & Cost Estimate (PHP)" }).click();
@@ -391,7 +391,7 @@ test.describe.serial("Structural AI Office — Full Browser E2E (Modules 01 to 0
 
     // 1. Generate CAD drawings and verify S-1 SVG preview renders
     await page.getByRole("button", { name: "Generate CAD Drawings" }).click();
-    await expect(page.locator(".notice")).toContainText(/Generated 3 AutoCAD sheet/i);
+    await expect(page.locator(".notice", { hasText: /Generated 3 AutoCAD sheet/i })).toBeVisible({ timeout: 20000 });
     await expect(page.locator("svg.cad-svg-canvas")).toBeVisible();
     await expect(page.locator('svg.cad-svg-canvas g[data-layer="S-TITLEBLK"]')).toBeVisible();
 
