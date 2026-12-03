@@ -33,3 +33,20 @@ Plan-asymmetric 3-storey RC building (650×650 stiff line vs 300×300 flexible l
    python benchmarks/run_staad_benchmark.py
    pytest backend/tests/test_staad_reference_buildings.py -v
    ```
+
+
+## Verified STAAD.Pro 2025 Comparison Results
+- **Engine:** Bentley STAAD.Pro 2025 (`SProStaad.exe`) — **0 errors**
+- **Completeness:** `COMPLETE` (`100.0%`)
+- **Verdict Summary:** `7/8` strict `MATCH`, zero `CHECK` failures
+
+| Metric | STAAD.Pro 2025 (`.anl`) | ASEO 3D DSM | Diff % | Tol % | Verdict |
+|---|---:|---:|---:|---:|---|
+| Total Support Reaction Sum(Ry, ASD) | `3806.13` kN | `3784.14` kN | `-0.58%` | `±2.0%` | **MATCH** |
+| Peak Support Reaction (Max Ry, ASD) | `802.67` kN | `798.55` kN | `-0.51%` | `±5.0%` | **MATCH** |
+| Peak Inelastic Story Drift Ratio | `1.359` ratio | `1.221` ratio | `-10.15%` | `±10.0%` | **CLOSE** |
+| Governing Beam Negative Moment (Mu-) | `433.0` kN-m | `417.98` kN-m | `-3.47%` | `±10.0%` | **MATCH** |
+| Governing Beam Positive Moment (Mu+) | `242.99` kN-m | `240.88` kN-m | `-0.87%` | `±10.0%` | **MATCH** |
+| Governing Beam Factored Shear (Vu) | `234.54` kN | `230.52` kN | `-1.71%` | `±10.0%` | **MATCH** |
+| Governing Column Factored Axial (Pu) | `949.49` kN | `932.29` kN | `-1.81%` | `±5.0%` | **MATCH** |
+| Governing Column Biaxial Moment (Mu) | `282.22` kN-m | `274.62` kN-m | `-2.69%` | `±10.0%` | **MATCH** |

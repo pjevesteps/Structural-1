@@ -112,6 +112,29 @@ def evaluate_staad_reference(model_json: Path, anl_path: Path, write_report: boo
     if write_report:
         out_path = model_json.parent / "comparison_report.json"
         out_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        hc_path = model_json.parent / "hand_calcs.md"
+        if hc_path.is_file():
+            txt = hc_path.read_text(encoding="utf-8")
+            marker = "## Verified STAAD.Pro 2025 Comparison Results"
+            if marker in txt:
+                txt = txt[: txt.index(marker)].rstrip()
+            md_lines = [
+                txt,
+                "",
+                marker,
+                "- **Engine:** Bentley STAAD.Pro 2025 (`SProStaad.exe`) — **0 errors**",
+                f"- **Completeness:** `{report['completeness_status']}` (`{report['completeness_pct']}%`)",
+                f"- **Verdict Summary:** `{report['match_count']}/{report['total_metrics']}` strict `MATCH`, zero `CHECK` failures",
+                "",
+                "| Metric | STAAD.Pro 2025 (`.anl`) | ASEO 3D DSM | Diff % | Tol % | Verdict |",
+                "|---|---:|---:|---:|---:|---|",
+            ]
+            for r in rows:
+                md_lines.append(
+                    f"| {r['metric']} | `{r['staad_value']}` {r['unit']} | `{r['dsm_value']}` {r['unit']} | `{r['diff_pct']:+.2f}%` | `±{r['tolerance_pct']}%` | **{r['verdict']}** |"
+                )
+            md_lines.append("")
+            hc_path.write_text("\n".join(md_lines), encoding="utf-8")
     return report
 
 

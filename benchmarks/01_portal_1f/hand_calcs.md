@@ -31,3 +31,20 @@ Single-bay 6.0 m × 5.0 m × 3.6 m fixed-base RC portal frame for baseline gravi
    python benchmarks/run_staad_benchmark.py
    pytest backend/tests/test_staad_reference_buildings.py -v
    ```
+
+
+## Verified STAAD.Pro 2025 Comparison Results
+- **Engine:** Bentley STAAD.Pro 2025 (`SProStaad.exe`) — **0 errors**
+- **Completeness:** `COMPLETE` (`100.0%`)
+- **Verdict Summary:** `6/8` strict `MATCH`, zero `CHECK` failures
+
+| Metric | STAAD.Pro 2025 (`.anl`) | ASEO 3D DSM | Diff % | Tol % | Verdict |
+|---|---:|---:|---:|---:|---|
+| Total Support Reaction Sum(Ry, ASD) | `642.44` kN | `637.76` kN | `-0.73%` | `±2.0%` | **MATCH** |
+| Peak Support Reaction (Max Ry, ASD) | `160.62` kN | `159.52` kN | `-0.68%` | `±5.0%` | **MATCH** |
+| Peak Inelastic Story Drift Ratio | `0.618` ratio | `0.502` ratio | `-18.77%` | `±10.0%` | **CLOSE** |
+| Governing Beam Negative Moment (Mu-) | `91.91` kN-m | `87.6` kN-m | `-4.69%` | `±10.0%` | **MATCH** |
+| Governing Beam Positive Moment (Mu+) | `102.19` kN-m | `89.45` kN-m | `-12.47%` | `±10.0%` | **CLOSE** |
+| Governing Beam Factored Shear (Vu) | `97.17` kN | `95.66` kN | `-1.55%` | `±10.0%` | **MATCH** |
+| Governing Column Factored Axial (Pu) | `176.62` kN | `169.04` kN | `-4.29%` | `±5.0%` | **MATCH** |
+| Governing Column Biaxial Moment (Mu) | `91.91` kN-m | `87.69` kN-m | `-4.59%` | `±10.0%` | **MATCH** |

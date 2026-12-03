@@ -1,0 +1,92 @@
+{
+  "benchmark_slug": "03_irregular_5f",
+  "anl_file": "model.anl",
+  "git_commit": "0c171df9",
+  "timestamp": "2026-12-03T13:57:52.759102+00:00",
+  "completeness_pct": 100.0,
+  "completeness_status": "COMPLETE",
+  "match_count": 7,
+  "total_metrics": 8,
+  "rows": [
+    {
+      "key": "sum_ry_asd_kn",
+      "metric": "Total Support Reaction Sum(Ry, ASD)",
+      "unit": "kN",
+      "staad_value": 7545.73,
+      "dsm_value": 7495.51,
+      "diff_pct": -0.67,
+      "tolerance_pct": 2.0,
+      "verdict": "MATCH"
+    },
+    {
+      "key": "max_ry_asd_kn",
+      "metric": "Peak Support Reaction (Max Ry, ASD)",
+      "unit": "kN",
+      "staad_value": 1558.0,
+      "dsm_value": 1547.11,
+      "diff_pct": -0.7,
+      "tolerance_pct": 5.0,
+      "verdict": "MATCH"
+    },
+    {
+      "key": "max_drift_ratio",
+      "metric": "Peak Inelastic Story Drift Ratio",
+      "unit": "ratio",
+      "staad_value": 2.966,
+      "dsm_value": 2.766,
+      "diff_pct": -6.74,
+      "tolerance_pct": 10.0,
+      "verdict": "MATCH"
+    },
+    {
+      "key": "max_beam_mu_neg_knm",
+      "metric": "Governing Beam Negative Moment (Mu-)",
+      "unit": "kN-m",
+      "staad_value": 658.92,
+      "dsm_value": 635.64,
+      "diff_pct": -3.53,
+      "tolerance_pct": 10.0,
+      "verdict": "MATCH"
+    },
+    {
+      "key": "max_beam_mu_pos_knm",
+      "metric": "Governing Beam Positive Moment (Mu+)",
+      "unit": "kN-m",
+      "staad_value": 338.16,
+      "dsm_value": 303.84,
+      "diff_pct": -10.15,
+      "tolerance_pct": 10.0,
+      "verdict": "CLOSE"
+    },
+    {
+      "key": "max_beam_vu_kn",
+      "metric": "Governing Beam Factored Shear (Vu)",
+      "unit": "kN",
+      "staad_value": 288.25,
+      "dsm_value": 282.22,
+      "diff_pct": -2.09,
+      "tolerance_pct": 10.0,
+      "verdict": "MATCH"
+    },
+    {
+      "key": "max_col_pu_kn",
+      "metric": "Governing Column Factored Axial (Pu)",
+      "unit": "kN",
+      "staad_value": 1941.43,
+      "dsm_value": 1906.11,
+      "diff_pct": -1.82,
+      "tolerance_pct": 5.0,
+      "verdict": "MATCH"
+    },
+    {
+      "key": "max_col_mu_knm",
+      "metric": "Governing Column Biaxial Moment (Mu)",
+      "unit": "kN-m",
+      "staad_value": 484.89,
+      "dsm_value": 472.55,
+      "diff_pct": -2.54,
+      "tolerance_pct": 10.0,
+      "verdict": "MATCH"
+    }
+  ]
+}

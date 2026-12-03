@@ -358,6 +358,7 @@ def _append_phase5_loads(lines: list[str], project: ProjectState) -> None:
         lines.append(f"PDELTA {lg.seismic.pdelta_iterations} ANALYSIS PRINT STATICS CHECK")
     else:
         lines.append("PERFORM ANALYSIS PRINT STATICS CHECK")
+    lines.append("LOAD LIST ALL")
     lines.append("PRINT SUPPORT REACTIONS")
     lines.append("PRINT JOINT DISPLACEMENTS")
     lines.append("PRINT MEMBER FORCES")

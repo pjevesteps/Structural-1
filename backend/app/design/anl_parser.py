@@ -7,6 +7,7 @@ from .solver import (
     BeamForceEnvelope,
     ColumnComboDemand,
     ColumnForceEnvelope,
+    _max_positive_span_moment,
 )
 
 _FLOAT_RE = r"[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"
@@ -54,23 +55,44 @@ def parse_staad_anl(anl_text: str, project: ProjectState) -> AnalysisResults:
 
     for ln in lines:
         up = ln.upper()
+        stripped_up = up.strip()
+        if "PRINT " in stripped_up and stripped_up.split()[0].rstrip(".").isdigit():
+            # Ignore STAAD's echoed input command lines (e.g. "218. PRINT SUPPORT REACTIONS")
+            continue
         if "JOINT DISPLACEMENT" in up:
-            section = "DISP"
-            cur_node = None
-            disp_scale_to_mm = 1000.0 if ("METER" in up or "METRE" in up) and "MM" not in up else 1.0
+            if section != "DISP":
+                section = "DISP"
+                cur_node = None
+            if "MM" in up:
+                disp_scale_to_mm = 1.0
+            elif "(CM" in up or " CM " in up:
+                disp_scale_to_mm = 10.0
+            elif "METER" in up or "METRE" in up:
+                disp_scale_to_mm = 1000.0
+            elif "(IN" in up or "INCH" in up:
+                disp_scale_to_mm = 25.4
             continue
         if "SUPPORT REACTION" in up:
-            section = "RXN"
-            cur_node = None
+            if section != "RXN":
+                section = "RXN"
+                cur_node = None
             continue
         if "BEAM END FORCE" in up or "MEMBER END FORCE" in up:
-            section = "BEAM"
-            cur_beam = None
-            cur_lc = None
+            if section != "BEAM":
+                section = "BEAM"
+                cur_beam = None
+                cur_lc = None
             continue
-        if section == "DISP" and ("METER" in up or "METRE" in up) and "MM" not in up and "TRANS" not in up:
-            disp_scale_to_mm = 1000.0
-            continue
+        if section == "DISP" and "TRANS" not in up:
+            if "MM" in up:
+                disp_scale_to_mm = 1.0
+                continue
+            if "(CM" in up or " CM " in up:
+                disp_scale_to_mm = 10.0
+                continue
+            if "METER" in up or "METRE" in up:
+                disp_scale_to_mm = 1000.0
+                continue
         if section and any(
             stopper in up
             for stopper in (
@@ -177,9 +199,11 @@ def parse_staad_anl(anl_text: str, project: ProjectState) -> AnalysisResults:
             return combo_by_id[lc_id].name
         return f"LC {lc_id}"
 
-    # 1. Seismic Displacements (EX+ = LC 1, EZ+ = LC 3)
+    # 1. Seismic Displacements (EX+ = LC 1, EZ+ = LC 3) — ignore STAAD diaphragm master nodes
     seismic_disps: dict[str, dict[int, tuple[float, float, float]]] = {"EX+": {}, "EZ+": {}}
     for (nid, lc), xyz in joint_disps.items():
+        if node_by_id and nid not in node_by_id:
+            continue
         if lc == 1:
             seismic_disps["EX+"][nid] = xyz
         elif lc == 3:
@@ -188,6 +212,8 @@ def parse_staad_anl(anl_text: str, project: ProjectState) -> AnalysisResults:
     # 2. Support Reaction Envelopes
     rxns_by_node: dict[int, list[tuple[int, tuple[float, float, float, float, float, float]]]] = {}
     for (nid, lc), vals in support_rxns.items():
+        if node_by_id and nid not in node_by_id:
+            continue
         rxns_by_node.setdefault(nid, []).append((lc, vals))
 
     support_envelopes: list[SupportReactionEnvelope] = []
@@ -234,6 +260,22 @@ def parse_staad_anl(anl_text: str, project: ProjectState) -> AnalysisResults:
     beam_envelopes: dict[int, BeamForceEnvelope] = {}
     column_envelopes: dict[int, ColumnForceEnvelope] = {}
 
+    # Build per-member gravity/trapezoidal distributed load segments (same sign convention as solver.py)
+    sec_by_id = {s.section_id: s for s in project.member_sizing.sections}
+    asgn_by_mid = {a.member_id: a for a in project.member_sizing.member_assignments}
+    density = float(project.member_sizing.material.density_kn_m3 or 24.0)
+    raw_wy_by_member: dict[int, dict[str, list[tuple[float, float, float, float]]]] = {}
+    for bl in lg.beam_loads:
+        m_obj = member_by_id.get(bl.member_id)
+        if m_obj is None:
+            continue
+        length_m = max(float(m_obj.length_m or 0.0), 1e-6)
+        d1 = max(0.0, float(bl.d1_m or 0.0))
+        d2 = length_m if (bl.d2_m is None or bl.d2_m <= d1) else min(length_m, float(bl.d2_m))
+        raw_wy_by_member.setdefault(bl.member_id, {}).setdefault(bl.load_case, []).append(
+            (d1, d2, float(bl.w1_kn_m), float(bl.w2_kn_m))
+        )
+
     for mid, lc_list in forces_by_member.items():
         m = member_by_id.get(mid)
         lrfd_lcs = [(lc, rows) for lc, rows in lc_list if _case_basis(lc) == "LRFD"]
@@ -273,14 +315,38 @@ def parse_staad_anl(anl_text: str, project: ProjectState) -> AnalysisResults:
             env_b = BeamForceEnvelope(member_id=mid)
             best_m = -1.0
             length_m = m.length_m if m else 4.0
+            asgn = asgn_by_mid.get(mid)
+            sec = sec_by_id.get(asgn.section_id) if asgn else None
+            dl_sw = -(density * (sec.width_mm / 1000.0) * (sec.depth_mm / 1000.0)) if sec else 0.0
+            mem_segs = raw_wy_by_member.get(mid, {})
             for lc, rows in active:
                 r_start = rows[0]
                 r_end = rows[-1] if len(rows) > 1 else rows[0]
+                if m is not None and len(rows) > 1 and rows[-1][0] == m.start_node:
+                    r_start, r_end = rows[-1], rows[0]
                 mu_start = abs(r_start[6])
                 mu_end = abs(r_end[6])
                 vu = max(abs(r_start[2]), abs(r_end[2]))
-                # Conservative midspan estimate from end shear & end hogging moments when STAAD prints end forces only
-                mu_pos = max(0.0, 0.25 * vu * length_m - 0.5 * (mu_start + mu_end))
+                cdef = combo_by_id.get(lc)
+                if cdef is not None and (mem_segs or abs(dl_sw) > 1e-6):
+                    scaled_segs: list[tuple[float, float, float, float]] = []
+                    dl_fac = cdef.factors.get("DL", 0.0)
+                    if abs(dl_fac) > 1e-6 and abs(dl_sw) > 1e-6:
+                        scaled_segs.append((0.0, length_m, dl_sw * dl_fac, dl_sw * dl_fac))
+                    for g_key, segs in mem_segs.items():
+                        fac = cdef.factors.get(g_key, 0.0)
+                        if abs(fac) > 1e-6:
+                            for d1, d2, wy1, wy2 in segs:
+                                scaled_segs.append((d1, d2, wy1 * fac, wy2 * fac))
+                    mu_pos = _max_positive_span_moment(
+                        length_m=length_m,
+                        v_start=float(r_start[2]),
+                        m_start_hog=float(r_start[6]),
+                        load_segs_wy=scaled_segs,
+                    )
+                else:
+                    # Fallback estimate when no load segments/combinations are attached
+                    mu_pos = max(0.0, 0.25 * vu * length_m - 0.5 * (mu_start + mu_end))
                 env_b.mu_neg_start_knm = max(env_b.mu_neg_start_knm, mu_start)
                 env_b.mu_neg_end_knm = max(env_b.mu_neg_end_knm, mu_end)
                 env_b.mu_pos_mid_knm = max(env_b.mu_pos_mid_knm, mu_pos)

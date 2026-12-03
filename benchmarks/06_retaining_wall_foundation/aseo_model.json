@@ -89,7 +89,7 @@
   "openings": [],
   "chb_walls": [],
   "structural_model": {
-    "generated_at": "2026-12-03T03:41:48.834648+00:00",
+    "generated_at": "2026-12-03T13:36:18.523075+00:00",
     "options": {
       "snap_tolerance_m": 0.05,
       "default_support_type": "FIXED",
@@ -480,7 +480,7 @@
     "engineer_approved": false
   },
   "member_sizing": {
-    "generated_at": "2026-12-03T03:41:48.835641+00:00",
+    "generated_at": "2026-12-03T13:36:18.524063+00:00",
     "material": {
       "name": "CONCRETE",
       "fc_mpa": 28.0,
@@ -749,7 +749,7 @@
     "engineer_approved": false
   },
   "load_generation": {
-    "generated_at": "2026-12-03T03:41:48.838696+00:00",
+    "generated_at": "2026-12-03T13:36:18.527048+00:00",
     "floor_loads": [
       {
         "floor_level": "2F",
@@ -1660,7 +1660,7 @@
     "engineer_approved": false
   },
   "analysis_design": {
-    "generated_at": "2026-12-03T03:41:48.910151+00:00",
+    "generated_at": "2026-12-03T13:36:18.600450+00:00",
     "source": "internal_dsm",
     "source_filename": "",
     "params": {

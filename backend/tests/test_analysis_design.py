@@ -283,6 +283,52 @@ def test_staad_anl_parser_upload_and_error_handling(isolated_env):
     assert "error" in bad.json()["detail"].lower()
 
 
+def test_staad_anl_parser_page_break_continuation_and_cm_units(isolated_env):
+    """
+    STAAD.Pro 2025 .anl files print (CM   RADIANS) displacements and repeat table
+    headers at page breaks without reprinting the current node/member ID or echoed
+    PRINT commands. Continuation rows must retain cur_node / cur_beam and scale cm -> mm.
+    """
+    client, _ = isolated_env
+    pid = "P6-ANL-PB"
+    proj = _setup_loaded_project(client, pid)
+
+    f2_node = next(n for n in proj.structural_model.nodes if n.floor_level == "2F")
+    beam_m = next(m for m in proj.structural_model.members if m.member_type == "primary_beam")
+
+    anl_text = f"""
+    STAAD.Pro 2025
+    120. PRINT JOINT DISPLACEMENTS
+    JOINT DISPLACEMENT (CM   RADIANS)
+    JOINT  LOAD    X-TRANS    Y-TRANS    Z-TRANS    X-ROTAN    Y-ROTAN    Z-ROTAN
+    {f2_node.node_id}       1      1.250     -0.020      0.050      0.000      0.000      0.000
+
+           JOINT DISPLACEMENT (CM   RADIANS)
+           JOINT  LOAD    X-TRANS    Y-TRANS    Z-TRANS    X-ROTAN    Y-ROTAN    Z-ROTAN
+             3      0.100     -0.020      1.100      0.000      0.000      0.000
+
+    121. PRINT MEMBER FORCES
+    MEMBER END FORCES   STRUCTURE TYPE = SPACE
+    ALL UNITS ARE -- KN   METE
+    MEMBER  LOAD    JT      AXIAL      SHEAR-Y    SHEAR-Z    TORSION    MOM-Y      MOM-Z
+    {beam_m.member_id}     101    {beam_m.start_node}      2.000     60.000      0.000      0.000      0.000     50.000
+                  {beam_m.end_node}     -2.000     60.000      0.000      0.000      0.000    -40.000
+
+           MEMBER END FORCES   STRUCTURE TYPE = SPACE
+           ALL UNITS ARE -- KN   METE
+           MEMBER  LOAD    JT      AXIAL      SHEAR-Y    SHEAR-Z    TORSION    MOM-Y      MOM-Z
+             102    {beam_m.start_node}      4.000    120.000      0.000      0.000      0.000    150.000
+                  {beam_m.end_node}     -4.000    120.000      0.000      0.000      0.000   -110.000
+    FINISH
+    """
+
+    parsed = parse_staad_anl(anl_text, proj)
+    assert parsed.seismic_displacements_mm["EX+"][f2_node.node_id][0] == pytest.approx(12.5)
+    assert parsed.seismic_displacements_mm["EZ+"][f2_node.node_id][2] == pytest.approx(11.0)
+    assert parsed.beam_envelopes[beam_m.member_id].vu_max_kn == pytest.approx(120.0)
+    assert parsed.beam_envelopes[beam_m.member_id].mu_neg_start_knm == pytest.approx(150.0)
+
+
 def test_csv_export_staad_concrete_design_block_and_legacy_json_compat(isolated_env):
     """
     5. CSV schedule export returns valid Beam/Column/Footing rows, STAAD .std includes
