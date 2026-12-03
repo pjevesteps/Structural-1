@@ -47,6 +47,13 @@ server {
 
 ASEO persists projects atomically (`temp file → flush → fsync → os.replace`) with 3 rolling per-project backups under `<DATA_DIR>/backups/<project_id>/` and automatic recovery if a primary JSON is corrupted.
 
+### Automated Backup & Restore Drill Script
+Run the built-in operational drill script (archives `<DATA_DIR>`, verifies `audit_log.jsonl` SHA-256 hash chain, validates every restored `ProjectState` JSON in an isolated temp folder, and checks the `VERIFIED_RELEASE` gate):
+
+```bash
+python scripts/backup_and_verify.py --out-dir /var/backups/aseo
+```
+
 ### Recommended Daily Off-Host Backup Drill
 1. Snapshot `<STRUCTURAL_AI_DATA_DIR>` nightly (encrypted `tar.gz` or volume snapshot to S3/GCS/B2).
 2. Retain at least 30 daily + 12 monthly archives.

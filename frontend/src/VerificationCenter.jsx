@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 
 export default function VerificationCenter({ open, onClose, onStatusChange }) {
   const [data, setData] = useState(null);
+  const [auditInfo, setAuditInfo] = useState(null);
   const [loading, setLoading] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
@@ -11,10 +12,16 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/verification/status", { credentials: "include" });
+      const [res, auditRes] = await Promise.all([
+        fetch("/api/verification/status", { credentials: "include" }),
+        fetch("/api/verification/audit-integrity", { credentials: "include" }).catch(() => null),
+      ]);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       setData(json);
+      if (auditRes && auditRes.ok) {
+        setAuditInfo(await auditRes.json());
+      }
       if (onStatusChange) onStatusChange(json);
     } catch (err) {
       setError(err.message || "Failed to load verification status.");
@@ -207,6 +214,20 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
           <div className="geom-panel" style={{ padding: 12 }}>
             <small style={{ color: "#94a3b8" }}>Recorded Runs</small>
             <div style={{ fontSize: 20, fontWeight: 700 }}>{(data?.history || []).length}</div>
+          </div>
+          <div className="geom-panel" style={{ padding: 12 }}>
+            <small style={{ color: "#94a3b8" }}>Audit Hash Chain</small>
+            <div
+              style={{
+                fontSize: 16,
+                fontWeight: 700,
+                color: auditInfo ? (auditInfo.valid ? "#34d399" : "#f87171") : "#94a3b8",
+                marginTop: 2,
+              }}
+              title={auditInfo?.reason || ""}
+            >
+              {auditInfo ? (auditInfo.valid ? `INTACT (${auditInfo.entries_checked})` : "TAMPERED") : "—"}
+            </div>
           </div>
         </div>
 

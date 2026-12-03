@@ -86,15 +86,21 @@ def auto_resolve_design(project_id: str, payload: AutoResolveRequest | None = No
 async def upload_staad_anl(project_id: str, file: UploadFile = File(...)):
     project = _load_or_404(project_id)
     raw_bytes = await file.read()
-    if not raw_bytes:
-        raise HTTPException(status_code=400, detail="Uploaded .anl file is empty.")
+    from ..security import MAX_STAAD_UPLOAD_BYTES, validate_upload_bytes
+
+    safe_name = validate_upload_bytes(
+        file.filename or "uploaded.anl",
+        raw_bytes,
+        allowed_exts=(".anl", ".txt"),
+        max_bytes=MAX_STAAD_UPLOAD_BYTES,
+    )
     anl_text = raw_bytes.decode("utf-8", errors="replace")
 
     try:
         state, _ = run_design_from_anl(
             project,
             anl_text=anl_text,
-            filename=file.filename or "uploaded.anl",
+            filename=safe_name,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

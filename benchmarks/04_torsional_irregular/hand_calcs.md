@@ -1,0 +1,35 @@
+# 3-Storey Torsional-Irregular RC Building Benchmark (`04_torsional_irregular`)
+
+## Overview
+Plan-asymmetric 3-storey RC building (650×650 stiff line vs 300×300 flexible line) verifying torsional irregularity (Delta_max/Delta_avg > 1.20), NSCP Eq. 208-18 Ax amplification, and extreme corner drift.
+
+- **Nodes:** 24 | **Members:** 46 | **Supports:** 6
+- **Materials:** $f'_c = 28.0\,\text{MPa}$, $f_y = 415.0\,\text{MPa}$, $\gamma_c = 24.0\,\text{kN/m}^3$
+- **NSCP 2015 Static Base Shear:** $W = 2622.3\,\text{kN}$, $T = 0.411\,\text{s}$, $V_x = 407.23\,\text{kN}$
+
+## ASEO 3D DSM Baseline Summary (for Side-by-Side STAAD.Pro Verification)
+
+| Metric | ASEO 3D DSM | STAAD.Pro (`.anl`) | Tolerance |
+|---|---:|---:|---:|
+| Total Support Reaction $\sum R_y$ (ASD) | `3784.14 kN` | *Run `staad/model.std`* | `±2.0%` |
+| Peak Support Reaction $\max R_y$ (ASD) | `798.55 kN` | *Run `staad/model.std`* | `±5.0%` |
+| Governing Beam $M_u^-$ | `417.98 kN·m` | *Run `staad/model.std`* | `±10.0%` |
+| Governing Beam $M_u^+$ | `240.88 kN·m` | *Run `staad/model.std`* | `±10.0%` |
+| Governing Beam $V_u$ | `230.52 kN` | *Run `staad/model.std`* | `±10.0%` |
+| Governing Column $P_u$ | `932.29 kN` | *Run `staad/model.std`* | `±5.0%` |
+| Peak Inelastic Story Drift Ratio | `1.2211` | *Run `staad/model.std`* | `±10.0%` |
+
+## Torsional Amplification ($A_x$, NSCP Eq. 208-18)
+- `2F`: ratio_x=1.031, Ax_x=1.0 | ratio_z=1.093, Ax_z=1.0
+- `3F`: ratio_x=1.029, Ax_x=1.0 | ratio_z=1.095, Ax_z=1.0
+- `ROOF`: ratio_x=1.033, Ax_x=1.0 | ratio_z=1.101, Ax_z=1.0
+
+## How to Complete STAAD.Pro External Validation
+1. Open `benchmarks/04_torsional_irregular/staad/model.std` in **STAAD.Pro**.
+2. Click **Run Analysis** (ensure no syntax warnings).
+3. Copy the unmodified output file to `benchmarks/04_torsional_irregular/staad/model.anl`.
+4. Run:
+   ```bash
+   python benchmarks/run_staad_benchmark.py
+   pytest backend/tests/test_staad_reference_buildings.py -v
+   ```

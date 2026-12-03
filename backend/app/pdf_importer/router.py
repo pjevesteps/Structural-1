@@ -110,11 +110,20 @@ async def upload_pdf_plan(
     append: bool = Query(False),
     doc_id: str | None = Query(None),
 ):
+    from ..security import MAX_PDF_UPLOAD_BYTES, validate_upload_bytes
+
+    content = await file.read()
+    safe_name = validate_upload_bytes(
+        file.filename or ("appended.pdf" if append else "plan.pdf"),
+        content,
+        allowed_exts=(".pdf",),
+        max_bytes=MAX_PDF_UPLOAD_BYTES,
+        require_pdf_magic=True,
+    )
     try:
-        content = await file.read()
         if append:
-            return service.append_pdf(project_id, doc_id, file.filename or "appended.pdf", content)
-        return service.upload_pdf(project_id, file.filename or "plan.pdf", content)
+            return service.append_pdf(project_id, doc_id, safe_name, content)
+        return service.upload_pdf(project_id, safe_name, content)
     except Exception as exc:
         raise _handle_error(exc)
 
