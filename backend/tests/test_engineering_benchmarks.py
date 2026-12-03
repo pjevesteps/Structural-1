@@ -1048,3 +1048,54 @@ def test_benchmark_25_rbac_upload_security_and_tamper_evident_audit_chain(tmp_pa
     assert r_bad.status_code == 200
     assert r_bad.json()["valid"] is False
     assert r_bad.json()["broken_at_line"] == 1
+
+
+def test_benchmark_26_security_headers_concurrent_audit_lock_and_all_six_benchmark_packages(tmp_path, monkeypatch):
+    """Verify HTTP security headers, thread-safe audit hash chain under concurrent saves, and all 6 benchmark packages."""
+    from concurrent.futures import ThreadPoolExecutor
+    from fastapi.testclient import TestClient
+    from backend.app import storage
+    from backend.app.main import app
+
+    monkeypatch.setattr(storage, "get_data_dir", lambda: tmp_path)
+
+    # 1. HTTP security headers & RBAC role on /api/auth/me
+    client = TestClient(app)
+    r_h = client.get("/api/health")
+    assert r_h.status_code == 200
+    assert r_h.headers.get("x-content-type-options") == "nosniff"
+    assert r_h.headers.get("x-frame-options") == "DENY"
+    assert r_h.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+
+    r_me = client.get("/api/auth/me")
+    assert r_me.status_code == 200
+    assert r_me.json()["role"] == "engineer"
+
+    # 2. Thread-safe concurrent saves must maintain an intact SHA-256 audit hash chain
+    def _save_worker(idx: int) -> None:
+        p = _make_simple_portal_project(n_storeys=1)
+        p.project_info.project_id = f"VV-CONC-{idx:02d}"
+        storage.save_project(p)
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        list(ex.map(_save_worker, range(8)))
+
+    integrity = storage.verify_audit_log_integrity()
+    assert integrity["valid"] is True, integrity
+    assert integrity["entries_checked"] == 8
+
+    # 3. All 6 permanent STAAD benchmark packages exist with aseo_model.json, staad/model.std, and hand_calcs.md
+    bench_root = ROOT / "benchmarks"
+    expected_slugs = [
+        "01_portal_1f",
+        "02_rc_frame_3f",
+        "03_irregular_5f",
+        "04_torsional_irregular",
+        "05_split_level_mezzanine",
+        "06_retaining_wall_foundation",
+    ]
+    for slug in expected_slugs:
+        d = bench_root / slug
+        assert (d / "aseo_model.json").is_file(), f"Missing {slug}/aseo_model.json"
+        assert (d / "staad" / "model.std").is_file(), f"Missing {slug}/staad/model.std"
+        assert (d / "hand_calcs.md").is_file(), f"Missing {slug}/hand_calcs.md"

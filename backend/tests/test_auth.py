@@ -38,7 +38,7 @@ def test_auth_disabled_keeps_api_open_with_existing_data_dir_layout(tmp_path, mo
     client = TestClient(app)
     me = client.get("/api/auth/me")
     assert me.status_code == 200
-    assert me.json() == {"auth_enabled": False, "authenticated": False, "username": None}
+    assert me.json() == {"auth_enabled": False, "authenticated": False, "username": None, "role": "engineer"}
     assert "no-store" in (me.headers.get("cache-control") or "")
 
     r_save = client.post("/api/projects", json=_sample_project("LOCAL-01", "Local Open Project"))
@@ -67,7 +67,7 @@ def test_auth_enabled_gates_api_and_isolates_per_user_storage(tmp_path, monkeypa
     assert h.status_code == 200
     me_anon = anon.get("/api/auth/me")
     assert me_anon.status_code == 200
-    assert me_anon.json() == {"auth_enabled": True, "authenticated": False, "username": None}
+    assert me_anon.json() == {"auth_enabled": True, "authenticated": False, "username": None, "role": None}
     assert "no-store" in (me_anon.headers.get("cache-control") or "")
 
     # OPTIONS preflight is never blocked with 401
@@ -96,7 +96,7 @@ def test_auth_enabled_gates_api_and_isolates_per_user_storage(tmp_path, monkeypa
     assert SESSION_COOKIE_NAME in alice_client.cookies
 
     me_alice = alice_client.get("/api/auth/me")
-    assert me_alice.json() == {"auth_enabled": True, "authenticated": True, "username": "alice"}
+    assert me_alice.json() == {"auth_enabled": True, "authenticated": True, "username": "alice", "role": "engineer"}
 
     r_alice_save = alice_client.post(
         "/api/projects", json=_sample_project("ALICE-01", "Alice Tower")
@@ -131,7 +131,7 @@ def test_auth_enabled_gates_api_and_isolates_per_user_storage(tmp_path, monkeypa
     bot_client = TestClient(app)
     r_bot_me = bot_client.get("/api/auth/me", headers={"X-API-Key": "super-bot-key-xyz"})
     assert r_bot_me.status_code == 200
-    assert r_bot_me.json() == {"auth_enabled": True, "authenticated": True, "username": "paul"}
+    assert r_bot_me.json() == {"auth_enabled": True, "authenticated": True, "username": "paul", "role": "engineer"}
 
     r_bot_save = bot_client.post(
         "/api/projects",

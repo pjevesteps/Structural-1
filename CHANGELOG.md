@@ -2,6 +2,27 @@
 
 All notable changes to **AI Structural Engineering Office** are documented in this file.
 
+## [1.1.0] - 2026-12-03 — Engineering Verification & Reliability Release
+
+### Added
+- **Engineering Verification Center & Release Gate (`backend/app/verification/`, `frontend/src/VerificationCenter.jsx`)**:
+  - 15 live closed-form analytical benchmarks (`VV-01`–`VV-15`) covering Euler-Bernoulli beams, Clapeyron 2-span, fixed-base portal sway ($24EI_c/h^3$), vertical equilibrium & 5% torsion, NSCP Eq. 208-18 $A_x$ amplification, exact Timoshenko `[K_G]` $P-\Delta$ ($B_2 = 1/(1-1.2\theta)$), NSCP static base shear, Dynamic RSA CQC & scaling, ACI 318 beam flexure, ACI Eq. 22.4.2.2 column $\phi P_{n,\max}$, spread footing bearing/punching, Rankine/Mononobe-Okabe retaining wall, and atomic persistence.
+  - Strict `VERIFIED_RELEASE` vs. `UNVERIFIED_BUILD` gate with `git_commit` / `suite_version` / `python_version` provenance, automatic stale-commit invalidation, downloadable A4 Software V&V Certificate PDF, and live Audit Hash Chain integrity card.
+- **26 Automated Engineering V&V Pytest Benchmarks (`backend/tests/test_engineering_benchmarks.py`)**:
+  - Covers all analytical references plus 5-storey irregular RSA (`VV-22`), strict approval & `v0 → v2` schema migration (`VV-23`), independent RC/foundation cross-checks (`VV-24`), RBAC/upload security/audit chain (`VV-25`), and concurrency locks/security headers/benchmark archive (`VV-26`).
+- **Permanent STAAD.Pro Benchmark Archive & Automated Harness (`benchmarks/`, `backend/tests/test_staad_reference_buildings.py`)**:
+  - Generated all 6 ready-to-run STAAD.Pro reference packages (`01_portal_1f`, `02_rc_frame_3f`, `03_irregular_5f`, `04_torsional_irregular`, `05_split_level_mezzanine`, `06_retaining_wall_foundation`) with `aseo_model.json`, `staad/model.std`, `hand_calcs.md`, and `benchmarks/run_staad_benchmark.py`.
+- **Production Security, RBAC, Concurrency & Operational Readiness (`backend/app/security.py`, `auth.py`, `storage.py`, `scripts/backup_and_verify.py`, `docs/DEPLOYMENT.md`)**:
+  - Role-Based Access Control (`viewer` | `engineer` | `admin`), centralized upload validation (`400`/`413` + `%PDF-` magic-byte check), SHA-256 tamper-evident `audit_log.jsonl` hash chain, thread-safe write/audit locks, HTTP security headers (`nosniff`, `DENY`, `Referrer-Policy`), and automated backup/restore drill CLI.
+- **Modular Engineering Documentation & Live Screenshots (`README.md`, `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/TESTING.md`, `docs/LIMITATIONS.md`, `docs/VALIDATION_MATRIX.md`, `docs/screenshots/`)**:
+  - Redesigned `README.md` with 4 live ASEO screenshots, Mermaid workflow diagram, deterministic-vs-AI boundary, and 3-tier verification honesty matrix.
+- **Full Automated CI (`.github/workflows/ci.yml`)**:
+  - Runs V&V Release Gate, full backend test collection (`pytest backend/tests/ -v`), frontend Vite production build, and Playwright Chromium E2E suite on every push/PR to `main`.
+
+### Fixed & Hardened
+- **3D DSM Solver (`backend/app/design/solver.py`)**: Connected NSCP Eq. 208-18 $A_x$ amplification to actual seismic force redistribution before $P-\Delta$; added `[K_G]` contribution to recovered second-order member forces and support reactions; added Cholesky positive-definiteness buckling guard; enforced strict `ValueError` on Dynamic RSA failure when `use_response_spectrum=True`; auto-detected vertical/torsional irregularity for `100%` NSCP Sec. 208.5.3.5 RSA scaling.
+- **Strict Engineering Approval (`backend/app/design/router.py`, `rc_design.py`)**: Escalated `SLAB_FAIL` and `RETAINING_WALL_FAIL` to blocking `error` (`HTTP 400`); required explicit documented override (`allow_unverified_override=true` + `override_reason`) for `UNVERIFIED_BUILD` (`HTTP 409`); stamped `approved_at`, `approved_by`, `git_commit`, and `release_gate` onto project audit trail and OBO PDF/DOCX reports.
+
 ## [Unreleased]
 
 ### Fixed

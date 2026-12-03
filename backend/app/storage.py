@@ -8,10 +8,13 @@ from pathlib import Path
 import shutil
 import stat
 import tempfile
+import threading
 from .auth import current_user, is_valid_username
 from .models import ProjectState
 
 logger = logging.getLogger(__name__)
+_AUDIT_LOG_LOCK = threading.RLock()
+_STORAGE_WRITE_LOCK = threading.RLock()
 
 _DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[2] / "data"
 _DEFAULT_PROJECTS_DIR = _DEFAULT_DATA_ROOT / "projects"
@@ -132,21 +135,23 @@ def _last_audit_hash(log_path: Path) -> str:
 def _append_audit_event(action: str, project_id: str, details: dict | None = None) -> None:
     """Append a tamper-evident SHA-256 hash-chained JSONL event to <active_data_dir>/audit_log.jsonl."""
     try:
-        log_path = get_active_data_dir() / "audit_log.jsonl"
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        prev_hash = _last_audit_hash(log_path)
-        body = {
-            "ts": datetime.now(timezone.utc).isoformat(),
-            "user": current_user.get() or "local",
-            "action": action,
-            "project_id": project_id,
-            "details": details or {},
-            "prev_hash": prev_hash,
-        }
-        entry_hash = _compute_audit_hash(body, prev_hash)
-        entry = {**body, "entry_hash": entry_hash}
-        with log_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
+        with _AUDIT_LOG_LOCK:
+            log_path = get_active_data_dir() / "audit_log.jsonl"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            prev_hash = _last_audit_hash(log_path)
+            body = {
+                "ts": datetime.now(timezone.utc).isoformat(),
+                "user": current_user.get() or "local",
+                "action": action,
+                "project_id": project_id,
+                "details": details or {},
+                "prev_hash": prev_hash,
+            }
+            entry_hash = _compute_audit_hash(body, prev_hash)
+            entry = {**body, "entry_hash": entry_hash}
+            with log_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
+                fh.flush()
     except Exception as exc:
         logger.debug("Audit log write skipped for %s: %s", project_id, exc)
 
@@ -217,33 +222,34 @@ def save_project(project: ProjectState):
     target.parent.mkdir(parents=True, exist_ok=True)
     payload_str = project.model_dump_json(indent=2)
 
-    _rotate_backup(target, pid, keep=3)
+    with _STORAGE_WRITE_LOCK:
+        _rotate_backup(target, pid, keep=3)
 
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=str(target.parent),
-            prefix=f".{pid}_",
-            suffix=".tmp",
-            delete=False,
-        ) as fh:
-            tmp_path = Path(fh.name)
-            fh.write(payload_str)
-            fh.flush()
-            try:
-                os.fsync(fh.fileno())
-            except OSError:
-                pass
-        os.replace(str(tmp_path), str(target))
-        tmp_path = None
-    finally:
-        if tmp_path is not None and tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=str(target.parent),
+                prefix=f".{pid}_",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                tmp_path = Path(fh.name)
+                fh.write(payload_str)
+                fh.flush()
+                try:
+                    os.fsync(fh.fileno())
+                except OSError:
+                    pass
+            os.replace(str(tmp_path), str(target))
+            tmp_path = None
+        finally:
+            if tmp_path is not None and tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
 
     _append_audit_event(
         "save_project",

@@ -88,6 +88,7 @@ export default function App() {
   const [authEnabled, setAuthEnabled] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [authUsername, setAuthUsername] = useState("");
+  const [authRole, setAuthRole] = useState("engineer");
   const [loginUser, setLoginUser] = useState("");
   const [loginPass, setLoginPass] = useState("");
   const [loginError, setLoginError] = useState("");
@@ -230,6 +231,7 @@ export default function App() {
         setAuthEnabled(enabled);
         setAuthenticated(authed);
         setAuthUsername(data.username || "");
+        setAuthRole(data.role || "engineer");
         setAuthChecked(true);
         if (!enabled || authed) {
           await refresh();
@@ -735,7 +737,10 @@ export default function App() {
               onClick={() => setUserMenuOpen((v) => !v)}
               data-testid="user-menu-button"
             >
-              {(authEnabled && authenticated && authUsername) || "Account"} ▾
+              {(authEnabled && authenticated && authUsername)
+                ? `${authUsername} (${authRole})`
+                : "Account"}{" "}
+              ▾
             </button>
             {userMenuOpen && (
               <div className="user-menu-panel" role="menu" data-testid="user-menu-panel">

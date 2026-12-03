@@ -184,6 +184,81 @@ def main() -> None:
     )
     _build_package("04_torsional_irregular", p3, "Plan-asymmetric 3-storey RC building (650×650 stiff line vs 300×300 flexible line) verifying torsional irregularity (Delta_max/Delta_avg > 1.20), NSCP Eq. 208-18 Ax amplification, and extreme corner drift.")
 
+    # 4. 03_irregular_5f (5-storey irregular RSA with tall ground story & asymmetric stiffness)
+    p4 = ProjectState(
+        project_info=_pi("BENCH-IRR-5F", "5-Storey Irregular RC Building (Dynamic RSA Benchmark)"),
+        levels=[
+            Level(id="BASE", elevation_m=0.0),
+            Level(id="2F", elevation_m=4.5),
+            Level(id="3F", elevation_m=7.5),
+            Level(id="4F", elevation_m=10.5),
+            Level(id="5F", elevation_m=13.5),
+            Level(id="ROOF", elevation_m=16.5),
+        ],
+        grids=Grids(
+            x_grids=[GridLine(label="A", coord_m=0.0), GridLine(label="B", coord_m=6.0), GridLine(label="C", coord_m=12.0)],
+            y_grids=[GridLine(label="1", coord_m=0.0), GridLine(label="2", coord_m=8.0)],
+        ),
+        columns=[
+            Column(id="C1", grid="A-1", x_m=0.0, y_m=0.0, width_mm=600, depth_mm=600),
+            Column(id="C2", grid="B-1", x_m=6.0, y_m=0.0, width_mm=600, depth_mm=600),
+            Column(id="C3", grid="C-1", x_m=12.0, y_m=0.0, width_mm=600, depth_mm=600),
+            Column(id="C4", grid="A-2", x_m=0.0, y_m=8.0, width_mm=400, depth_mm=400),
+            Column(id="C5", grid="B-2", x_m=6.0, y_m=8.0, width_mm=400, depth_mm=400),
+            Column(id="C6", grid="C-2", x_m=12.0, y_m=8.0, width_mm=400, depth_mm=400),
+        ],
+    )
+    p4.load_generation.seismic.use_response_spectrum = True
+    _build_package("03_irregular_5f", p4, "5-storey vertically & torsionally irregular RC building (4.5 m tall ground story + asymmetric stiffness) verifying NSCP Sec. 208.5.3 Dynamic RSA CQC, >=90% modal mass participation, and automatic 100% irregular base-shear scaling.")
+
+    # 5. 05_split_level_mezzanine
+    p5 = ProjectState(
+        project_info=_pi("BENCH-MEZZ-2F", "Split-Level Mezzanine RC Building Benchmark"),
+        levels=[
+            Level(id="BASE", elevation_m=0.0),
+            Level(id="MEZZ", elevation_m=2.4),
+            Level(id="2F", elevation_m=4.2),
+            Level(id="ROOF", elevation_m=7.4),
+        ],
+        grids=Grids(
+            x_grids=[GridLine(label="A", coord_m=0.0), GridLine(label="B", coord_m=5.0), GridLine(label="C", coord_m=10.0)],
+            y_grids=[GridLine(label="1", coord_m=0.0), GridLine(label="2", coord_m=6.0)],
+        ),
+        columns=[
+            Column(id="C1", grid="A-1", x_m=0.0, y_m=0.0, width_mm=450, depth_mm=450),
+            Column(id="C2", grid="B-1", x_m=5.0, y_m=0.0, width_mm=450, depth_mm=450),
+            Column(id="C3", grid="C-1", x_m=10.0, y_m=0.0, width_mm=450, depth_mm=450),
+            Column(id="C4", grid="A-2", x_m=0.0, y_m=6.0, width_mm=450, depth_mm=450),
+            Column(id="C5", grid="B-2", x_m=5.0, y_m=6.0, width_mm=450, depth_mm=450),
+            Column(id="C6", grid="C-2", x_m=10.0, y_m=6.0, width_mm=450, depth_mm=450),
+        ],
+    )
+    p5.load_generation.seismic.use_response_spectrum = True
+    _build_package("05_split_level_mezzanine", p5, "Split-level / mezzanine RC frame (MEZZ at +2.4 m, 2F at +4.2 m, ROOF at +7.4 m) testing irregular 100% RSA scaling, short-story stiffness contrast, and soft-story diagnostics.")
+
+    # 6. 06_retaining_wall_foundation
+    from backend.app.models import RetainingWallInput
+    p6 = ProjectState(
+        project_info=_pi("BENCH-RW-FTG", "Retaining Wall & Spread Foundation Benchmark"),
+        levels=[Level(id="BASE", elevation_m=0.0), Level(id="2F", elevation_m=3.5), Level(id="ROOF", elevation_m=6.7)],
+        grids=Grids(
+            x_grids=[GridLine(label="A", coord_m=0.0), GridLine(label="B", coord_m=5.5)],
+            y_grids=[GridLine(label="1", coord_m=0.0), GridLine(label="2", coord_m=5.0)],
+        ),
+        columns=[
+            Column(id="C1", grid="A-1", x_m=0.0, y_m=0.0, width_mm=400, depth_mm=400),
+            Column(id="C2", grid="B-1", x_m=5.5, y_m=0.0, width_mm=400, depth_mm=400),
+            Column(id="C3", grid="A-2", x_m=0.0, y_m=5.0, width_mm=400, depth_mm=400),
+            Column(id="C4", grid="B-2", x_m=5.5, y_m=5.0, width_mm=400, depth_mm=400),
+        ],
+    )
+    p6.soil_investigation.friction_angle_deg = 30.0
+    p6.soil_investigation.allowable_bearing_kpa = 200.0
+    p6.analysis_design.retaining_wall_inputs = [
+        RetainingWallInput(wall_id="RW-01", retained_height_m=3.0, total_length_m=10.0, base_width_m=2.6)
+    ]
+    _build_package("06_retaining_wall_foundation", p6, "2-storey RC frame with spread footings (qa = 200 kPa) and 3.0 m cantilever retaining wall (phi = 30 deg, Rankine Ka = 0.333, Mononobe-Okabe Kae) for geotechnical & foundation validation.")
+
 
 if __name__ == "__main__":
     main()

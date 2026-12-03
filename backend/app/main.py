@@ -66,7 +66,16 @@ def _build_cors_config() -> tuple[list[str], bool]:
 
 _cors_origins, _cors_credentials = _build_cors_config()
 
-app = FastAPI(title="AI Structural Engineering Office", version="0.1.0", lifespan=_lifespan)
+app = FastAPI(title="AI Structural Engineering Office", version="1.1.0", lifespan=_lifespan)
+
+
+@app.middleware("http")
+async def _security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
 
 
 @app.middleware("http")
@@ -119,7 +128,7 @@ class LoginRequest(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": "0.1.0", "data_dir": str(get_data_dir())}
+    return {"status": "ok", "version": "1.1.0", "data_dir": str(get_data_dir())}
 
 
 @app.get("/api/auth/me")
@@ -131,6 +140,7 @@ def auth_me(request: Request):
             "auth_enabled": enabled,
             "authenticated": bool(user) if enabled else False,
             "username": user if enabled else None,
+            "role": get_role_for_user(user) if (enabled and user) else ("engineer" if not enabled else None),
         },
         headers={"Cache-Control": "no-store"},
     )

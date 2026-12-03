@@ -1,0 +1,5609 @@
+{
+  "schema_version": 2,
+  "project_info": {
+    "project_id": "BENCH-MEZZ-2F",
+    "project_name": "Split-Level Mezzanine RC Building Benchmark",
+    "location": "Baguio City, Philippines",
+    "design_code": "NSCP 2015",
+    "materials": {
+      "fc_mpa": 28.0,
+      "fy_mpa": 415.0,
+      "concrete_density_kn_m3": 24.0
+    }
+  },
+  "levels": [
+    {
+      "id": "BASE",
+      "elevation_m": 0.0
+    },
+    {
+      "id": "MEZZ",
+      "elevation_m": 2.4
+    },
+    {
+      "id": "2F",
+      "elevation_m": 4.2
+    },
+    {
+      "id": "ROOF",
+      "elevation_m": 7.4
+    }
+  ],
+  "grids": {
+    "x_grids": [
+      {
+        "label": "A",
+        "coord_m": 0.0
+      },
+      {
+        "label": "B",
+        "coord_m": 5.0
+      },
+      {
+        "label": "C",
+        "coord_m": 10.0
+      }
+    ],
+    "y_grids": [
+      {
+        "label": "1",
+        "coord_m": 0.0
+      },
+      {
+        "label": "2",
+        "coord_m": 6.0
+      }
+    ]
+  },
+  "columns": [
+    {
+      "id": "C1",
+      "grid": "A-1",
+      "floor_level": "",
+      "x_m": 0.0,
+      "y_m": 0.0,
+      "width_mm": 450.0,
+      "depth_mm": 450.0
+    },
+    {
+      "id": "C2",
+      "grid": "B-1",
+      "floor_level": "",
+      "x_m": 5.0,
+      "y_m": 0.0,
+      "width_mm": 450.0,
+      "depth_mm": 450.0
+    },
+    {
+      "id": "C3",
+      "grid": "C-1",
+      "floor_level": "",
+      "x_m": 10.0,
+      "y_m": 0.0,
+      "width_mm": 450.0,
+      "depth_mm": 450.0
+    },
+    {
+      "id": "C4",
+      "grid": "A-2",
+      "floor_level": "",
+      "x_m": 0.0,
+      "y_m": 6.0,
+      "width_mm": 450.0,
+      "depth_mm": 450.0
+    },
+    {
+      "id": "C5",
+      "grid": "B-2",
+      "floor_level": "",
+      "x_m": 5.0,
+      "y_m": 6.0,
+      "width_mm": 450.0,
+      "depth_mm": 450.0
+    },
+    {
+      "id": "C6",
+      "grid": "C-2",
+      "floor_level": "",
+      "x_m": 10.0,
+      "y_m": 6.0,
+      "width_mm": 450.0,
+      "depth_mm": 450.0
+    }
+  ],
+  "beams": [],
+  "openings": [],
+  "chb_walls": [],
+  "structural_model": {
+    "generated_at": "2026-12-03T03:41:48.571081+00:00",
+    "options": {
+      "snap_tolerance_m": 0.05,
+      "default_support_type": "FIXED",
+      "include_base_tie_beams": true,
+      "max_beam_span_m": 12.0,
+      "skip_beams_through_openings": true,
+      "auto_detect_slab_panels": true,
+      "include_roof_slab": false,
+      "footing_depth_m": 0.0,
+      "roof_framing_style": "full_grid"
+    },
+    "nodes": [
+      {
+        "node_id": 1,
+        "x_m": 0.0,
+        "y_m": 0.0,
+        "z_m": 0.0,
+        "floor_level": "BASE",
+        "grid_ref": "A-1",
+        "is_support": true,
+        "support_type": "FIXED"
+      },
+      {
+        "node_id": 2,
+        "x_m": 0.0,
+        "y_m": 2.4,
+        "z_m": 0.0,
+        "floor_level": "MEZZ",
+        "grid_ref": "A-1",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 3,
+        "x_m": 0.0,
+        "y_m": 4.2,
+        "z_m": 0.0,
+        "floor_level": "2F",
+        "grid_ref": "A-1",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 4,
+        "x_m": 0.0,
+        "y_m": 7.4,
+        "z_m": 0.0,
+        "floor_level": "ROOF",
+        "grid_ref": "A-1",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 5,
+        "x_m": 5.0,
+        "y_m": 0.0,
+        "z_m": 0.0,
+        "floor_level": "BASE",
+        "grid_ref": "B-1",
+        "is_support": true,
+        "support_type": "FIXED"
+      },
+      {
+        "node_id": 6,
+        "x_m": 5.0,
+        "y_m": 2.4,
+        "z_m": 0.0,
+        "floor_level": "MEZZ",
+        "grid_ref": "B-1",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 7,
+        "x_m": 5.0,
+        "y_m": 4.2,
+        "z_m": 0.0,
+        "floor_level": "2F",
+        "grid_ref": "B-1",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 8,
+        "x_m": 5.0,
+        "y_m": 7.4,
+        "z_m": 0.0,
+        "floor_level": "ROOF",
+        "grid_ref": "B-1",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 9,
+        "x_m": 10.0,
+        "y_m": 0.0,
+        "z_m": 0.0,
+        "floor_level": "BASE",
+        "grid_ref": "C-1",
+        "is_support": true,
+        "support_type": "FIXED"
+      },
+      {
+        "node_id": 10,
+        "x_m": 10.0,
+        "y_m": 2.4,
+        "z_m": 0.0,
+        "floor_level": "MEZZ",
+        "grid_ref": "C-1",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 11,
+        "x_m": 10.0,
+        "y_m": 4.2,
+        "z_m": 0.0,
+        "floor_level": "2F",
+        "grid_ref": "C-1",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 12,
+        "x_m": 10.0,
+        "y_m": 7.4,
+        "z_m": 0.0,
+        "floor_level": "ROOF",
+        "grid_ref": "C-1",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 13,
+        "x_m": 0.0,
+        "y_m": 0.0,
+        "z_m": 6.0,
+        "floor_level": "BASE",
+        "grid_ref": "A-2",
+        "is_support": true,
+        "support_type": "FIXED"
+      },
+      {
+        "node_id": 14,
+        "x_m": 0.0,
+        "y_m": 2.4,
+        "z_m": 6.0,
+        "floor_level": "MEZZ",
+        "grid_ref": "A-2",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 15,
+        "x_m": 0.0,
+        "y_m": 4.2,
+        "z_m": 6.0,
+        "floor_level": "2F",
+        "grid_ref": "A-2",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 16,
+        "x_m": 0.0,
+        "y_m": 7.4,
+        "z_m": 6.0,
+        "floor_level": "ROOF",
+        "grid_ref": "A-2",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 17,
+        "x_m": 5.0,
+        "y_m": 0.0,
+        "z_m": 6.0,
+        "floor_level": "BASE",
+        "grid_ref": "B-2",
+        "is_support": true,
+        "support_type": "FIXED"
+      },
+      {
+        "node_id": 18,
+        "x_m": 5.0,
+        "y_m": 2.4,
+        "z_m": 6.0,
+        "floor_level": "MEZZ",
+        "grid_ref": "B-2",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 19,
+        "x_m": 5.0,
+        "y_m": 4.2,
+        "z_m": 6.0,
+        "floor_level": "2F",
+        "grid_ref": "B-2",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 20,
+        "x_m": 5.0,
+        "y_m": 7.4,
+        "z_m": 6.0,
+        "floor_level": "ROOF",
+        "grid_ref": "B-2",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 21,
+        "x_m": 10.0,
+        "y_m": 0.0,
+        "z_m": 6.0,
+        "floor_level": "BASE",
+        "grid_ref": "C-2",
+        "is_support": true,
+        "support_type": "FIXED"
+      },
+      {
+        "node_id": 22,
+        "x_m": 10.0,
+        "y_m": 2.4,
+        "z_m": 6.0,
+        "floor_level": "MEZZ",
+        "grid_ref": "C-2",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 23,
+        "x_m": 10.0,
+        "y_m": 4.2,
+        "z_m": 6.0,
+        "floor_level": "2F",
+        "grid_ref": "C-2",
+        "is_support": false,
+        "support_type": "NONE"
+      },
+      {
+        "node_id": 24,
+        "x_m": 10.0,
+        "y_m": 7.4,
+        "z_m": 6.0,
+        "floor_level": "ROOF",
+        "grid_ref": "C-2",
+        "is_support": false,
+        "support_type": "NONE"
+      }
+    ],
+    "members": [
+      {
+        "member_id": 1,
+        "start_node": 1,
+        "end_node": 2,
+        "member_type": "column",
+        "floor_level": "BASE",
+        "grid_ref": "A-1",
+        "length_m": 2.4,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 2,
+        "start_node": 2,
+        "end_node": 3,
+        "member_type": "column",
+        "floor_level": "MEZZ",
+        "grid_ref": "A-1",
+        "length_m": 1.8,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 3,
+        "start_node": 3,
+        "end_node": 4,
+        "member_type": "column",
+        "floor_level": "2F",
+        "grid_ref": "A-1",
+        "length_m": 3.2,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 4,
+        "start_node": 5,
+        "end_node": 6,
+        "member_type": "column",
+        "floor_level": "BASE",
+        "grid_ref": "B-1",
+        "length_m": 2.4,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 5,
+        "start_node": 6,
+        "end_node": 7,
+        "member_type": "column",
+        "floor_level": "MEZZ",
+        "grid_ref": "B-1",
+        "length_m": 1.8,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 6,
+        "start_node": 7,
+        "end_node": 8,
+        "member_type": "column",
+        "floor_level": "2F",
+        "grid_ref": "B-1",
+        "length_m": 3.2,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 7,
+        "start_node": 9,
+        "end_node": 10,
+        "member_type": "column",
+        "floor_level": "BASE",
+        "grid_ref": "C-1",
+        "length_m": 2.4,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 8,
+        "start_node": 10,
+        "end_node": 11,
+        "member_type": "column",
+        "floor_level": "MEZZ",
+        "grid_ref": "C-1",
+        "length_m": 1.8,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 9,
+        "start_node": 11,
+        "end_node": 12,
+        "member_type": "column",
+        "floor_level": "2F",
+        "grid_ref": "C-1",
+        "length_m": 3.2,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 10,
+        "start_node": 13,
+        "end_node": 14,
+        "member_type": "column",
+        "floor_level": "BASE",
+        "grid_ref": "A-2",
+        "length_m": 2.4,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 11,
+        "start_node": 14,
+        "end_node": 15,
+        "member_type": "column",
+        "floor_level": "MEZZ",
+        "grid_ref": "A-2",
+        "length_m": 1.8,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 12,
+        "start_node": 15,
+        "end_node": 16,
+        "member_type": "column",
+        "floor_level": "2F",
+        "grid_ref": "A-2",
+        "length_m": 3.2,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 13,
+        "start_node": 17,
+        "end_node": 18,
+        "member_type": "column",
+        "floor_level": "BASE",
+        "grid_ref": "B-2",
+        "length_m": 2.4,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 14,
+        "start_node": 18,
+        "end_node": 19,
+        "member_type": "column",
+        "floor_level": "MEZZ",
+        "grid_ref": "B-2",
+        "length_m": 1.8,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 15,
+        "start_node": 19,
+        "end_node": 20,
+        "member_type": "column",
+        "floor_level": "2F",
+        "grid_ref": "B-2",
+        "length_m": 3.2,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 16,
+        "start_node": 21,
+        "end_node": 22,
+        "member_type": "column",
+        "floor_level": "BASE",
+        "grid_ref": "C-2",
+        "length_m": 2.4,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 17,
+        "start_node": 22,
+        "end_node": 23,
+        "member_type": "column",
+        "floor_level": "MEZZ",
+        "grid_ref": "C-2",
+        "length_m": 1.8,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 18,
+        "start_node": 23,
+        "end_node": 24,
+        "member_type": "column",
+        "floor_level": "2F",
+        "grid_ref": "C-2",
+        "length_m": 3.2,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 19,
+        "start_node": 1,
+        "end_node": 5,
+        "member_type": "tie_beam",
+        "floor_level": "BASE",
+        "grid_ref": "A-1-B-1",
+        "length_m": 5.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 20,
+        "start_node": 5,
+        "end_node": 9,
+        "member_type": "tie_beam",
+        "floor_level": "BASE",
+        "grid_ref": "B-1-C-1",
+        "length_m": 5.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 21,
+        "start_node": 13,
+        "end_node": 17,
+        "member_type": "tie_beam",
+        "floor_level": "BASE",
+        "grid_ref": "A-2-B-2",
+        "length_m": 5.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 22,
+        "start_node": 17,
+        "end_node": 21,
+        "member_type": "tie_beam",
+        "floor_level": "BASE",
+        "grid_ref": "B-2-C-2",
+        "length_m": 5.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 23,
+        "start_node": 1,
+        "end_node": 13,
+        "member_type": "tie_beam",
+        "floor_level": "BASE",
+        "grid_ref": "A-1-A-2",
+        "length_m": 6.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 24,
+        "start_node": 5,
+        "end_node": 17,
+        "member_type": "tie_beam",
+        "floor_level": "BASE",
+        "grid_ref": "B-1-B-2",
+        "length_m": 6.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 25,
+        "start_node": 9,
+        "end_node": 21,
+        "member_type": "tie_beam",
+        "floor_level": "BASE",
+        "grid_ref": "C-1-C-2",
+        "length_m": 6.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 26,
+        "start_node": 2,
+        "end_node": 6,
+        "member_type": "primary_beam",
+        "floor_level": "MEZZ",
+        "grid_ref": "A-1-B-1",
+        "length_m": 5.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 27,
+        "start_node": 6,
+        "end_node": 10,
+        "member_type": "primary_beam",
+        "floor_level": "MEZZ",
+        "grid_ref": "B-1-C-1",
+        "length_m": 5.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 28,
+        "start_node": 14,
+        "end_node": 18,
+        "member_type": "primary_beam",
+        "floor_level": "MEZZ",
+        "grid_ref": "A-2-B-2",
+        "length_m": 5.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 29,
+        "start_node": 18,
+        "end_node": 22,
+        "member_type": "primary_beam",
+        "floor_level": "MEZZ",
+        "grid_ref": "B-2-C-2",
+        "length_m": 5.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 30,
+        "start_node": 2,
+        "end_node": 14,
+        "member_type": "primary_beam",
+        "floor_level": "MEZZ",
+        "grid_ref": "A-1-A-2",
+        "length_m": 6.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 31,
+        "start_node": 6,
+        "end_node": 18,
+        "member_type": "primary_beam",
+        "floor_level": "MEZZ",
+        "grid_ref": "B-1-B-2",
+        "length_m": 6.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 32,
+        "start_node": 10,
+        "end_node": 22,
+        "member_type": "primary_beam",
+        "floor_level": "MEZZ",
+        "grid_ref": "C-1-C-2",
+        "length_m": 6.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 33,
+        "start_node": 3,
+        "end_node": 7,
+        "member_type": "primary_beam",
+        "floor_level": "2F",
+        "grid_ref": "A-1-B-1",
+        "length_m": 5.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 34,
+        "start_node": 7,
+        "end_node": 11,
+        "member_type": "primary_beam",
+        "floor_level": "2F",
+        "grid_ref": "B-1-C-1",
+        "length_m": 5.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 35,
+        "start_node": 15,
+        "end_node": 19,
+        "member_type": "primary_beam",
+        "floor_level": "2F",
+        "grid_ref": "A-2-B-2",
+        "length_m": 5.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 36,
+        "start_node": 19,
+        "end_node": 23,
+        "member_type": "primary_beam",
+        "floor_level": "2F",
+        "grid_ref": "B-2-C-2",
+        "length_m": 5.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 37,
+        "start_node": 3,
+        "end_node": 15,
+        "member_type": "primary_beam",
+        "floor_level": "2F",
+        "grid_ref": "A-1-A-2",
+        "length_m": 6.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 38,
+        "start_node": 7,
+        "end_node": 19,
+        "member_type": "primary_beam",
+        "floor_level": "2F",
+        "grid_ref": "B-1-B-2",
+        "length_m": 6.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 39,
+        "start_node": 11,
+        "end_node": 23,
+        "member_type": "primary_beam",
+        "floor_level": "2F",
+        "grid_ref": "C-1-C-2",
+        "length_m": 6.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 40,
+        "start_node": 4,
+        "end_node": 8,
+        "member_type": "primary_beam",
+        "floor_level": "ROOF",
+        "grid_ref": "A-1-B-1",
+        "length_m": 5.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 41,
+        "start_node": 8,
+        "end_node": 12,
+        "member_type": "primary_beam",
+        "floor_level": "ROOF",
+        "grid_ref": "B-1-C-1",
+        "length_m": 5.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 42,
+        "start_node": 16,
+        "end_node": 20,
+        "member_type": "primary_beam",
+        "floor_level": "ROOF",
+        "grid_ref": "A-2-B-2",
+        "length_m": 5.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 43,
+        "start_node": 20,
+        "end_node": 24,
+        "member_type": "primary_beam",
+        "floor_level": "ROOF",
+        "grid_ref": "B-2-C-2",
+        "length_m": 5.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 44,
+        "start_node": 4,
+        "end_node": 16,
+        "member_type": "primary_beam",
+        "floor_level": "ROOF",
+        "grid_ref": "A-1-A-2",
+        "length_m": 6.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 45,
+        "start_node": 8,
+        "end_node": 20,
+        "member_type": "primary_beam",
+        "floor_level": "ROOF",
+        "grid_ref": "B-1-B-2",
+        "length_m": 6.0,
+        "manual_override": false,
+        "is_pedestal": false
+      },
+      {
+        "member_id": 46,
+        "start_node": 12,
+        "end_node": 24,
+        "member_type": "primary_beam",
+        "floor_level": "ROOF",
+        "grid_ref": "C-1-C-2",
+        "length_m": 6.0,
+        "manual_override": false,
+        "is_pedestal": false
+      }
+    ],
+    "manual_beams": [],
+    "slab_panels": [
+      {
+        "panel_id": "S-MEZZ-1",
+        "floor_level": "MEZZ",
+        "polygon_m": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            5.0,
+            0.0
+          ],
+          [
+            5.0,
+            6.0
+          ],
+          [
+            0.0,
+            6.0
+          ]
+        ],
+        "lx_m": 5.0,
+        "ly_m": 6.0,
+        "gross_area_sqm": 30.0,
+        "opening_deduction_sqm": 0.0,
+        "net_area_sqm": 30.0,
+        "slab_action": "two_way"
+      },
+      {
+        "panel_id": "S-MEZZ-2",
+        "floor_level": "MEZZ",
+        "polygon_m": [
+          [
+            5.0,
+            0.0
+          ],
+          [
+            10.0,
+            0.0
+          ],
+          [
+            10.0,
+            6.0
+          ],
+          [
+            5.0,
+            6.0
+          ]
+        ],
+        "lx_m": 5.0,
+        "ly_m": 6.0,
+        "gross_area_sqm": 30.0,
+        "opening_deduction_sqm": 0.0,
+        "net_area_sqm": 30.0,
+        "slab_action": "two_way"
+      },
+      {
+        "panel_id": "S-2F-1",
+        "floor_level": "2F",
+        "polygon_m": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            5.0,
+            0.0
+          ],
+          [
+            5.0,
+            6.0
+          ],
+          [
+            0.0,
+            6.0
+          ]
+        ],
+        "lx_m": 5.0,
+        "ly_m": 6.0,
+        "gross_area_sqm": 30.0,
+        "opening_deduction_sqm": 0.0,
+        "net_area_sqm": 30.0,
+        "slab_action": "two_way"
+      },
+      {
+        "panel_id": "S-2F-2",
+        "floor_level": "2F",
+        "polygon_m": [
+          [
+            5.0,
+            0.0
+          ],
+          [
+            10.0,
+            0.0
+          ],
+          [
+            10.0,
+            6.0
+          ],
+          [
+            5.0,
+            6.0
+          ]
+        ],
+        "lx_m": 5.0,
+        "ly_m": 6.0,
+        "gross_area_sqm": 30.0,
+        "opening_deduction_sqm": 0.0,
+        "net_area_sqm": 30.0,
+        "slab_action": "two_way"
+      }
+    ],
+    "validation_issues": [],
+    "engineer_approved": false
+  },
+  "member_sizing": {
+    "generated_at": "2026-12-03T03:41:48.573048+00:00",
+    "material": {
+      "name": "CONCRETE",
+      "fc_mpa": 28.0,
+      "fy_main_mpa": 415.0,
+      "fy_tie_mpa": 275.0,
+      "ec_kn_m2": 24870062.32,
+      "poisson": 0.17,
+      "density_kn_m3": 23.54,
+      "alpha": 0.00001,
+      "damp": 0.05
+    },
+    "options": {
+      "seismic_smrf_zone4": true,
+      "include_cracked_modifiers": true,
+      "pin_secondary_beams": true,
+      "beam_span_depth_ratio": 12.0,
+      "round_increment_mm": 50
+    },
+    "sections": [
+      {
+        "section_id": "C1",
+        "label": "C1 (400x400)",
+        "category": "column",
+        "width_mm": 400.0,
+        "depth_mm": 400.0,
+        "material_name": "CONCRETE",
+        "color_hex": "#38bdf8",
+        "cracked_ix": 0.7,
+        "cracked_iy": 0.7,
+        "cracked_iz": 0.7
+      },
+      {
+        "section_id": "C2",
+        "label": "C2 (300x300)",
+        "category": "column",
+        "width_mm": 300.0,
+        "depth_mm": 300.0,
+        "material_name": "CONCRETE",
+        "color_hex": "#0ea5e9",
+        "cracked_ix": 0.7,
+        "cracked_iy": 0.7,
+        "cracked_iz": 0.7
+      },
+      {
+        "section_id": "B1",
+        "label": "B1 (250x500)",
+        "category": "primary_beam",
+        "width_mm": 250.0,
+        "depth_mm": 500.0,
+        "material_name": "CONCRETE",
+        "color_hex": "#45c9a8",
+        "cracked_ix": 0.35,
+        "cracked_iy": 0.35,
+        "cracked_iz": 0.35
+      },
+      {
+        "section_id": "B2",
+        "label": "B2 (250x450)",
+        "category": "primary_beam",
+        "width_mm": 250.0,
+        "depth_mm": 450.0,
+        "material_name": "CONCRETE",
+        "color_hex": "#10b981",
+        "cracked_ix": 0.35,
+        "cracked_iy": 0.35,
+        "cracked_iz": 0.35
+      },
+      {
+        "section_id": "TB1",
+        "label": "TB1 (300x500)",
+        "category": "tie_beam",
+        "width_mm": 300.0,
+        "depth_mm": 500.0,
+        "material_name": "CONCRETE",
+        "color_hex": "#f59e0b",
+        "cracked_ix": 0.35,
+        "cracked_iy": 0.35,
+        "cracked_iz": 0.35
+      },
+      {
+        "section_id": "TB2",
+        "label": "TB2 (300x450)",
+        "category": "tie_beam",
+        "width_mm": 300.0,
+        "depth_mm": 450.0,
+        "material_name": "CONCRETE",
+        "color_hex": "#d97706",
+        "cracked_ix": 0.35,
+        "cracked_iy": 0.35,
+        "cracked_iz": 0.35
+      }
+    ],
+    "member_assignments": [
+      {
+        "member_id": 1,
+        "section_id": "C1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 2,
+        "section_id": "C1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 3,
+        "section_id": "C2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 4,
+        "section_id": "C1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 5,
+        "section_id": "C1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 6,
+        "section_id": "C2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 7,
+        "section_id": "C1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 8,
+        "section_id": "C1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 9,
+        "section_id": "C2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 10,
+        "section_id": "C1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 11,
+        "section_id": "C1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 12,
+        "section_id": "C2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 13,
+        "section_id": "C1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 14,
+        "section_id": "C1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 15,
+        "section_id": "C2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 16,
+        "section_id": "C1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 17,
+        "section_id": "C1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 18,
+        "section_id": "C2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 19,
+        "section_id": "TB2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 20,
+        "section_id": "TB2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 21,
+        "section_id": "TB2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 22,
+        "section_id": "TB2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 23,
+        "section_id": "TB1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 24,
+        "section_id": "TB1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 25,
+        "section_id": "TB1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 26,
+        "section_id": "B2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 27,
+        "section_id": "B2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 28,
+        "section_id": "B2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 29,
+        "section_id": "B2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 30,
+        "section_id": "B1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 31,
+        "section_id": "B1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 32,
+        "section_id": "B1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 33,
+        "section_id": "B2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 34,
+        "section_id": "B2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 35,
+        "section_id": "B2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 36,
+        "section_id": "B2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 37,
+        "section_id": "B1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 38,
+        "section_id": "B1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 39,
+        "section_id": "B1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 40,
+        "section_id": "B2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 41,
+        "section_id": "B2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 42,
+        "section_id": "B2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 43,
+        "section_id": "B2",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 44,
+        "section_id": "B1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 45,
+        "section_id": "B1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      },
+      {
+        "member_id": 46,
+        "section_id": "B1",
+        "beta_angle_deg": 0.0,
+        "release_start_moment": false,
+        "release_end_moment": false,
+        "manual_override": false
+      }
+    ],
+    "slab_assignments": [
+      {
+        "panel_id": "S-MEZZ-1",
+        "floor_level": "MEZZ",
+        "slab_tag": "S1",
+        "thickness_mm": 130.0,
+        "min_code_thickness_mm": 122.2,
+        "manual_override": false
+      },
+      {
+        "panel_id": "S-MEZZ-2",
+        "floor_level": "MEZZ",
+        "slab_tag": "S1",
+        "thickness_mm": 130.0,
+        "min_code_thickness_mm": 122.2,
+        "manual_override": false
+      },
+      {
+        "panel_id": "S-2F-1",
+        "floor_level": "2F",
+        "slab_tag": "S1",
+        "thickness_mm": 130.0,
+        "min_code_thickness_mm": 122.2,
+        "manual_override": false
+      },
+      {
+        "panel_id": "S-2F-2",
+        "floor_level": "2F",
+        "slab_tag": "S1",
+        "thickness_mm": 130.0,
+        "min_code_thickness_mm": 122.2,
+        "manual_override": false
+      }
+    ],
+    "validation_issues": [],
+    "engineer_approved": false
+  },
+  "load_generation": {
+    "generated_at": "2026-12-03T03:41:48.579512+00:00",
+    "floor_loads": [
+      {
+        "floor_level": "MEZZ",
+        "occupancy_preset": "residential",
+        "sdl_finish_kpa": 1.2,
+        "sdl_ceiling_mep_kpa": 0.5,
+        "sdl_partitions_kpa": 1.0,
+        "live_load_kpa": 1.9,
+        "is_roof": false,
+        "exterior_wall_line_kn_m": 7.5,
+        "interior_wall_line_kn_m": 4.5,
+        "apply_exterior_wall_perimeter": true,
+        "apply_interior_wall_beams": false
+      },
+      {
+        "floor_level": "2F",
+        "occupancy_preset": "residential",
+        "sdl_finish_kpa": 1.2,
+        "sdl_ceiling_mep_kpa": 0.5,
+        "sdl_partitions_kpa": 1.0,
+        "live_load_kpa": 1.9,
+        "is_roof": false,
+        "exterior_wall_line_kn_m": 7.5,
+        "interior_wall_line_kn_m": 4.5,
+        "apply_exterior_wall_perimeter": true,
+        "apply_interior_wall_beams": false
+      },
+      {
+        "floor_level": "ROOF",
+        "occupancy_preset": "roof_non_accessible",
+        "sdl_finish_kpa": 0.5,
+        "sdl_ceiling_mep_kpa": 0.5,
+        "sdl_partitions_kpa": 0.0,
+        "live_load_kpa": 1.0,
+        "is_roof": true,
+        "exterior_wall_line_kn_m": 0.0,
+        "interior_wall_line_kn_m": 0.0,
+        "apply_exterior_wall_perimeter": false,
+        "apply_interior_wall_beams": false
+      }
+    ],
+    "seismic": {
+      "zone": 4,
+      "soil_profile": "SD",
+      "occupancy_category": "IV_STANDARD",
+      "importance_factor_i": 1.0,
+      "seismic_source_type": "A",
+      "fault_distance_km": 5.0,
+      "r_factor_x": 8.5,
+      "r_factor_z": 8.5,
+      "ct_coeff": 0.0731,
+      "redundancy_rho": 1.0,
+      "include_vertical_ev": true,
+      "live_load_seismic_fraction": 0.0,
+      "staad_seismic_method": "ubc_auto",
+      "use_method_b_period": false,
+      "computed_rayleigh_tx_sec": null,
+      "computed_rayleigh_tz_sec": null,
+      "use_pdelta": false,
+      "pdelta_iterations": 3,
+      "use_response_spectrum": true
+    },
+    "wind": {
+      "basic_wind_speed_kph": 250.0,
+      "exposure_category": "B",
+      "topographic_kzt": 1.0,
+      "directionality_kd": 0.85,
+      "gust_factor_g": 0.85,
+      "cp_windward": 0.8,
+      "cp_leeward_x": -0.5,
+      "cp_leeward_z": -0.5
+    },
+    "options": {
+      "include_rigid_diaphragm": true,
+      "use_repeat_load_combos": false,
+      "include_lrfd_combos": true,
+      "include_asd_combos": true,
+      "f1_live_load_factor": 0.5
+    },
+    "beam_loads": [
+      {
+        "member_id": 26,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -7.6505,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 26,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 28,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -7.6505,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 28,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 30,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -7.6505,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 30,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": -7.6505,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 30,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 31,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -7.6505,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 31,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": -7.6505,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 31,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 26,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -6.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 26,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 28,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -6.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 28,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 30,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -6.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 30,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": -6.75,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 30,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 31,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -6.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 31,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": -6.75,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 31,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 26,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -4.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 26,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 28,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -4.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 28,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 30,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -4.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 30,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": -4.75,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 30,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 31,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -4.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 31,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": -4.75,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 31,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 27,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -7.6505,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 27,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 29,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -7.6505,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 29,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 31,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -7.6505,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 31,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": -7.6505,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 31,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 32,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -7.6505,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 32,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": -7.6505,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 32,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 27,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -6.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 27,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 29,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -6.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 29,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 31,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -6.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 31,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": -6.75,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 31,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 32,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -6.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 32,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": -6.75,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 32,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 27,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -4.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 27,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 29,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -4.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 29,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 31,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -4.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 31,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": -4.75,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 31,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 32,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -4.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 32,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": -4.75,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 32,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 33,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -7.6505,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 33,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 35,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -7.6505,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 35,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 37,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -7.6505,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 37,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": -7.6505,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 37,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 38,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -7.6505,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 38,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": -7.6505,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 38,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 33,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -6.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 33,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 35,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -6.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 35,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 37,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -6.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 37,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": -6.75,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 37,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 38,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -6.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 38,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": -6.75,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 38,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 33,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -4.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 33,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 35,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -4.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 35,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 37,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -4.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 37,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": -4.75,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 37,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 38,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -4.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 38,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": -4.75,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 38,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 34,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -7.6505,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 34,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 36,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -7.6505,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 36,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 38,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -7.6505,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 38,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": -7.6505,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 38,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 39,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -7.6505,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 39,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": -7.6505,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 39,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -7.6505,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_dl"
+      },
+      {
+        "member_id": 34,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -6.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 34,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 36,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -6.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 36,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 38,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -6.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 38,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": -6.75,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 38,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 39,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -6.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 39,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": -6.75,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 39,
+        "load_case": "DL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -6.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_sdl"
+      },
+      {
+        "member_id": 34,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -4.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 34,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 36,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -4.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 36,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 2.5,
+        "d2_m": 4.999,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 38,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -4.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 38,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": -4.75,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 38,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 39,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": 0.0,
+        "w2_kn_m": -4.75,
+        "d1_m": 0.0,
+        "d2_m": 2.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 39,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": -4.75,
+        "d1_m": 2.5,
+        "d2_m": 3.5,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 39,
+        "load_case": "LL",
+        "load_shape": "TRAP",
+        "w1_kn_m": -4.75,
+        "w2_kn_m": 0.0,
+        "d1_m": 3.5,
+        "d2_m": 5.999,
+        "source": "slab_ll"
+      },
+      {
+        "member_id": 26,
+        "load_case": "DL",
+        "load_shape": "UNI",
+        "w1_kn_m": -7.5,
+        "w2_kn_m": 0.0,
+        "d1_m": 0.0,
+        "d2_m": 0.0,
+        "source": "ext_chb_wall"
+      },
+      {
+        "member_id": 27,
+        "load_case": "DL",
+        "load_shape": "UNI",
+        "w1_kn_m": -7.5,
+        "w2_kn_m": 0.0,
+        "d1_m": 0.0,
+        "d2_m": 0.0,
+        "source": "ext_chb_wall"
+      },
+      {
+        "member_id": 28,
+        "load_case": "DL",
+        "load_shape": "UNI",
+        "w1_kn_m": -7.5,
+        "w2_kn_m": 0.0,
+        "d1_m": 0.0,
+        "d2_m": 0.0,
+        "source": "ext_chb_wall"
+      },
+      {
+        "member_id": 29,
+        "load_case": "DL",
+        "load_shape": "UNI",
+        "w1_kn_m": -7.5,
+        "w2_kn_m": 0.0,
+        "d1_m": 0.0,
+        "d2_m": 0.0,
+        "source": "ext_chb_wall"
+      },
+      {
+        "member_id": 30,
+        "load_case": "DL",
+        "load_shape": "UNI",
+        "w1_kn_m": -7.5,
+        "w2_kn_m": 0.0,
+        "d1_m": 0.0,
+        "d2_m": 0.0,
+        "source": "ext_chb_wall"
+      },
+      {
+        "member_id": 32,
+        "load_case": "DL",
+        "load_shape": "UNI",
+        "w1_kn_m": -7.5,
+        "w2_kn_m": 0.0,
+        "d1_m": 0.0,
+        "d2_m": 0.0,
+        "source": "ext_chb_wall"
+      },
+      {
+        "member_id": 33,
+        "load_case": "DL",
+        "load_shape": "UNI",
+        "w1_kn_m": -7.5,
+        "w2_kn_m": 0.0,
+        "d1_m": 0.0,
+        "d2_m": 0.0,
+        "source": "ext_chb_wall"
+      },
+      {
+        "member_id": 34,
+        "load_case": "DL",
+        "load_shape": "UNI",
+        "w1_kn_m": -7.5,
+        "w2_kn_m": 0.0,
+        "d1_m": 0.0,
+        "d2_m": 0.0,
+        "source": "ext_chb_wall"
+      },
+      {
+        "member_id": 35,
+        "load_case": "DL",
+        "load_shape": "UNI",
+        "w1_kn_m": -7.5,
+        "w2_kn_m": 0.0,
+        "d1_m": 0.0,
+        "d2_m": 0.0,
+        "source": "ext_chb_wall"
+      },
+      {
+        "member_id": 36,
+        "load_case": "DL",
+        "load_shape": "UNI",
+        "w1_kn_m": -7.5,
+        "w2_kn_m": 0.0,
+        "d1_m": 0.0,
+        "d2_m": 0.0,
+        "source": "ext_chb_wall"
+      },
+      {
+        "member_id": 37,
+        "load_case": "DL",
+        "load_shape": "UNI",
+        "w1_kn_m": -7.5,
+        "w2_kn_m": 0.0,
+        "d1_m": 0.0,
+        "d2_m": 0.0,
+        "source": "ext_chb_wall"
+      },
+      {
+        "member_id": 39,
+        "load_case": "DL",
+        "load_shape": "UNI",
+        "w1_kn_m": -7.5,
+        "w2_kn_m": 0.0,
+        "d1_m": 0.0,
+        "d2_m": 0.0,
+        "source": "ext_chb_wall"
+      }
+    ],
+    "seismic_summary": {
+      "z_factor": 0.4,
+      "na": 1.2,
+      "nv": 1.6,
+      "ca": 0.528,
+      "cv": 1.024,
+      "building_height_m": 7.4,
+      "period_t_sec": 0.328,
+      "total_seismic_weight_kn": 1597.487,
+      "v_design_x_kn": 248.08,
+      "v_design_z_kn": 248.08,
+      "v_max_kn": 248.08,
+      "v_min_kn": 92.782,
+      "v_min_z4_kn": 96.225,
+      "ft_x_kn": 0.0,
+      "ft_z_kn": 0.0,
+      "base_shear_ratio_x": 0.1553,
+      "base_shear_ratio_z": 0.1553,
+      "stories": [
+        {
+          "floor_level": "MEZZ",
+          "elevation_m": 2.4,
+          "weight_kn": 738.999,
+          "fx_kn": 76.08,
+          "fz_kn": 76.08,
+          "cumulative_shear_x_kn": 248.08,
+          "cumulative_shear_z_kn": 248.08
+        },
+        {
+          "floor_level": "2F",
+          "elevation_m": 4.2,
+          "weight_kn": 732.219,
+          "fx_kn": 131.919,
+          "fz_kn": 131.919,
+          "cumulative_shear_x_kn": 172.0,
+          "cumulative_shear_z_kn": 172.0
+        },
+        {
+          "floor_level": "ROOF",
+          "elevation_m": 7.4,
+          "weight_kn": 126.269,
+          "fx_kn": 40.082,
+          "fz_kn": 40.082,
+          "cumulative_shear_x_kn": 40.082,
+          "cumulative_shear_z_kn": 40.082
+        }
+      ]
+    },
+    "wind_summary": {
+      "base_shear_x_kn": 63.998,
+      "base_shear_z_kn": 106.664,
+      "stories": [
+        {
+          "floor_level": "MEZZ",
+          "elevation_m": 2.4,
+          "kz": 0.5721,
+          "qz_kpa": 1.4376,
+          "fx_kn": 21.191,
+          "fz_kn": 35.319
+        },
+        {
+          "floor_level": "2F",
+          "elevation_m": 4.2,
+          "kz": 0.5721,
+          "qz_kpa": 1.4376,
+          "fx_kn": 25.228,
+          "fz_kn": 42.046
+        },
+        {
+          "floor_level": "ROOF",
+          "elevation_m": 7.4,
+          "kz": 0.6595,
+          "qz_kpa": 1.6572,
+          "fx_kn": 17.579,
+          "fz_kn": 29.299
+        }
+      ]
+    },
+    "combinations": [
+      {
+        "combo_id": 101,
+        "name": "1.4 DL",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 1.4
+        }
+      },
+      {
+        "combo_id": 102,
+        "name": "1.2 DL + 1.6 LL + 0.5 LR",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 1.2,
+          "LL": 1.6,
+          "LR": 0.5
+        }
+      },
+      {
+        "combo_id": 103,
+        "name": "1.2 DL + 1.6 LR + 0.5 LL",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 1.2,
+          "LR": 1.6,
+          "LL": 0.5
+        }
+      },
+      {
+        "combo_id": 104,
+        "name": "1.2 DL + 1.0 WX+ + 0.5 LL + 0.5 LR",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 1.2,
+          "WX+": 1.0,
+          "LL": 0.5,
+          "LR": 0.5
+        }
+      },
+      {
+        "combo_id": 105,
+        "name": "1.2 DL + 1.0 WX- + 0.5 LL + 0.5 LR",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 1.2,
+          "WX-": 1.0,
+          "LL": 0.5,
+          "LR": 0.5
+        }
+      },
+      {
+        "combo_id": 106,
+        "name": "1.2 DL + 1.0 WZ+ + 0.5 LL + 0.5 LR",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 1.2,
+          "WZ+": 1.0,
+          "LL": 0.5,
+          "LR": 0.5
+        }
+      },
+      {
+        "combo_id": 107,
+        "name": "1.2 DL + 1.0 WZ- + 0.5 LL + 0.5 LR",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 1.2,
+          "WZ-": 1.0,
+          "LL": 0.5,
+          "LR": 0.5
+        }
+      },
+      {
+        "combo_id": 108,
+        "name": "0.9 DL + 1.0 WX+",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 0.9,
+          "WX+": 1.0
+        }
+      },
+      {
+        "combo_id": 109,
+        "name": "0.9 DL + 1.0 WX-",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 0.9,
+          "WX-": 1.0
+        }
+      },
+      {
+        "combo_id": 110,
+        "name": "0.9 DL + 1.0 WZ+",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 0.9,
+          "WZ+": 1.0
+        }
+      },
+      {
+        "combo_id": 111,
+        "name": "0.9 DL + 1.0 WZ-",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 0.9,
+          "WZ-": 1.0
+        }
+      },
+      {
+        "combo_id": 112,
+        "name": "1.464 DL + 1 EX+ + 0.5 LL",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 1.464,
+          "EX+": 1.0,
+          "LL": 0.5
+        }
+      },
+      {
+        "combo_id": 113,
+        "name": "1.464 DL + 1 EX- + 0.5 LL",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 1.464,
+          "EX-": 1.0,
+          "LL": 0.5
+        }
+      },
+      {
+        "combo_id": 114,
+        "name": "1.464 DL + 1 EZ+ + 0.5 LL",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 1.464,
+          "EZ+": 1.0,
+          "LL": 0.5
+        }
+      },
+      {
+        "combo_id": 115,
+        "name": "1.464 DL + 1 EZ- + 0.5 LL",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 1.464,
+          "EZ-": 1.0,
+          "LL": 0.5
+        }
+      },
+      {
+        "combo_id": 116,
+        "name": "0.636 DL + 1 EX+",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 0.636,
+          "EX+": 1.0
+        }
+      },
+      {
+        "combo_id": 117,
+        "name": "0.636 DL + 1 EX-",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 0.636,
+          "EX-": 1.0
+        }
+      },
+      {
+        "combo_id": 118,
+        "name": "0.636 DL + 1 EZ+",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 0.636,
+          "EZ+": 1.0
+        }
+      },
+      {
+        "combo_id": 119,
+        "name": "0.636 DL + 1 EZ-",
+        "design_basis": "LRFD",
+        "factors": {
+          "DL": 0.636,
+          "EZ-": 1.0
+        }
+      },
+      {
+        "combo_id": 201,
+        "name": "1.0 DL",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.0
+        }
+      },
+      {
+        "combo_id": 202,
+        "name": "1.0 DL + 1.0 LL",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.0,
+          "LL": 1.0
+        }
+      },
+      {
+        "combo_id": 203,
+        "name": "1.0 DL + 0.75 LL + 0.75 LR",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.0,
+          "LL": 0.75,
+          "LR": 0.75
+        }
+      },
+      {
+        "combo_id": 204,
+        "name": "1.0 DL + 0.6 WX+",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.0,
+          "WX+": 0.6
+        }
+      },
+      {
+        "combo_id": 205,
+        "name": "1.0 DL + 0.6 WX-",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.0,
+          "WX-": 0.6
+        }
+      },
+      {
+        "combo_id": 206,
+        "name": "1.0 DL + 0.6 WZ+",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.0,
+          "WZ+": 0.6
+        }
+      },
+      {
+        "combo_id": 207,
+        "name": "1.0 DL + 0.6 WZ-",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.0,
+          "WZ-": 0.6
+        }
+      },
+      {
+        "combo_id": 208,
+        "name": "1.1848 DL + 0.7 EX+",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.1848,
+          "EX+": 0.7
+        }
+      },
+      {
+        "combo_id": 209,
+        "name": "1.1848 DL + 0.7 EX-",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.1848,
+          "EX-": 0.7
+        }
+      },
+      {
+        "combo_id": 210,
+        "name": "1.1848 DL + 0.7 EZ+",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.1848,
+          "EZ+": 0.7
+        }
+      },
+      {
+        "combo_id": 211,
+        "name": "1.1848 DL + 0.7 EZ-",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.1848,
+          "EZ-": 0.7
+        }
+      },
+      {
+        "combo_id": 212,
+        "name": "1.0 DL + 0.75 LL + 0.45 WX+",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.0,
+          "LL": 0.75,
+          "WX+": 0.45
+        }
+      },
+      {
+        "combo_id": 213,
+        "name": "1.0 DL + 0.75 LL + 0.45 WX-",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.0,
+          "LL": 0.75,
+          "WX-": 0.45
+        }
+      },
+      {
+        "combo_id": 214,
+        "name": "1.0 DL + 0.75 LL + 0.45 WZ+",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.0,
+          "LL": 0.75,
+          "WZ+": 0.45
+        }
+      },
+      {
+        "combo_id": 215,
+        "name": "1.0 DL + 0.75 LL + 0.45 WZ-",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.0,
+          "LL": 0.75,
+          "WZ-": 0.45
+        }
+      },
+      {
+        "combo_id": 216,
+        "name": "1.1386 DL + 0.75 LL + 0.525 EX+",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.1386,
+          "LL": 0.75,
+          "EX+": 0.525
+        }
+      },
+      {
+        "combo_id": 217,
+        "name": "1.1386 DL + 0.75 LL + 0.525 EX-",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.1386,
+          "LL": 0.75,
+          "EX-": 0.525
+        }
+      },
+      {
+        "combo_id": 218,
+        "name": "1.1386 DL + 0.75 LL + 0.525 EZ+",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.1386,
+          "LL": 0.75,
+          "EZ+": 0.525
+        }
+      },
+      {
+        "combo_id": 219,
+        "name": "1.1386 DL + 0.75 LL + 0.525 EZ-",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 1.1386,
+          "LL": 0.75,
+          "EZ-": 0.525
+        }
+      },
+      {
+        "combo_id": 220,
+        "name": "0.6 DL + 0.6 WX+",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 0.6,
+          "WX+": 0.6
+        }
+      },
+      {
+        "combo_id": 221,
+        "name": "0.6 DL + 0.6 WX-",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 0.6,
+          "WX-": 0.6
+        }
+      },
+      {
+        "combo_id": 222,
+        "name": "0.6 DL + 0.6 WZ+",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 0.6,
+          "WZ+": 0.6
+        }
+      },
+      {
+        "combo_id": 223,
+        "name": "0.6 DL + 0.6 WZ-",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 0.6,
+          "WZ-": 0.6
+        }
+      },
+      {
+        "combo_id": 224,
+        "name": "0.4152 DL + 0.7 EX+",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 0.4152,
+          "EX+": 0.7
+        }
+      },
+      {
+        "combo_id": 225,
+        "name": "0.4152 DL + 0.7 EX-",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 0.4152,
+          "EX-": 0.7
+        }
+      },
+      {
+        "combo_id": 226,
+        "name": "0.4152 DL + 0.7 EZ+",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 0.4152,
+          "EZ+": 0.7
+        }
+      },
+      {
+        "combo_id": 227,
+        "name": "0.4152 DL + 0.7 EZ-",
+        "design_basis": "ASD",
+        "factors": {
+          "DL": 0.4152,
+          "EZ-": 0.7
+        }
+      }
+    ],
+    "validation_issues": [],
+    "engineer_approved": false
+  },
+  "analysis_design": {
+    "generated_at": "2026-12-03T03:41:48.811540+00:00",
+    "source": "internal_dsm",
+    "source_filename": "",
+    "params": {
+      "clear_cover_beam_mm": 40.0,
+      "clear_cover_column_mm": 40.0,
+      "clear_cover_footing_mm": 75.0,
+      "main_bar_dia_beam_mm": 16,
+      "main_bar_dia_col_mm": 20,
+      "stirrup_tie_dia_mm": 10,
+      "soil_bearing_qa_kpa": 150.0,
+      "footing_embedment_m": 1.5,
+      "soil_unit_weight_kn_m3": 18.0,
+      "include_staad_concrete_design": true
+    },
+    "story_drifts": [
+      {
+        "floor_level": "MEZZ",
+        "elevation_m": 2.4,
+        "story_height_m": 2.4,
+        "elastic_disp_x_mm": 3.371,
+        "elastic_disp_z_mm": 3.573,
+        "delta_s_x_mm": 3.371,
+        "delta_s_z_mm": 3.573,
+        "delta_m_x_mm": 20.059,
+        "delta_m_z_mm": 21.262,
+        "allowable_drift_mm": 60.0,
+        "drift_ratio_x": 0.3343,
+        "drift_ratio_z": 0.3544,
+        "stiffness_x_kn_m": 73587.2,
+        "stiffness_z_kn_m": 69423.5,
+        "soft_story_flag": false,
+        "status": "PASS"
+      },
+      {
+        "floor_level": "2F",
+        "elevation_m": 4.2,
+        "story_height_m": 1.8,
+        "elastic_disp_x_mm": 6.711,
+        "elastic_disp_z_mm": 7.238,
+        "delta_s_x_mm": 3.34,
+        "delta_s_z_mm": 3.665,
+        "delta_m_x_mm": 19.873,
+        "delta_m_z_mm": 21.805,
+        "allowable_drift_mm": 45.0,
+        "drift_ratio_x": 0.4416,
+        "drift_ratio_z": 0.4845,
+        "stiffness_x_kn_m": 51497.0,
+        "stiffness_z_kn_m": 46934.8,
+        "soft_story_flag": false,
+        "status": "PASS"
+      },
+      {
+        "floor_level": "ROOF",
+        "elevation_m": 7.4,
+        "story_height_m": 3.2,
+        "elastic_disp_x_mm": 12.012,
+        "elastic_disp_z_mm": 12.95,
+        "delta_s_x_mm": 5.3,
+        "delta_s_z_mm": 5.712,
+        "delta_m_x_mm": 31.537,
+        "delta_m_z_mm": 33.985,
+        "allowable_drift_mm": 80.0,
+        "drift_ratio_x": 0.3942,
+        "drift_ratio_z": 0.4248,
+        "stiffness_x_kn_m": 7562.2,
+        "stiffness_z_kn_m": 7017.3,
+        "soft_story_flag": false,
+        "status": "PASS"
+      }
+    ],
+    "response_spectrum_summary": {
+      "active": true,
+      "combination_method": "CQC",
+      "damping_ratio": 0.05,
+      "t0_sec": 0.1552,
+      "ts_sec": 0.7758,
+      "ca": 0.528,
+      "cv": 1.024,
+      "v_static_x_kn": 248.08,
+      "v_static_z_kn": 248.08,
+      "v_rsa_unscaled_x_kn": 210.86,
+      "v_rsa_unscaled_z_kn": 209.91,
+      "scale_factor_x": 1.1765,
+      "scale_factor_z": 1.1818,
+      "v_rsa_scaled_x_kn": 248.08,
+      "v_rsa_scaled_z_kn": 248.08,
+      "min_scale_ratio_req": 1.0,
+      "total_mass_participation_x_pct": 100.0,
+      "total_mass_participation_z_pct": 100.0,
+      "modes_x": [
+        {
+          "mode_no": 1,
+          "direction": "X",
+          "period_sec": 0.3788,
+          "frequency_hz": 2.64,
+          "sa_g": 1.32,
+          "mass_participation_pct": 84.2,
+          "cumulative_mass_pct": 84.2,
+          "modal_base_shear_kn": 208.87
+        },
+        {
+          "mode_no": 2,
+          "direction": "X",
+          "period_sec": 0.163,
+          "frequency_hz": 6.136,
+          "sa_g": 1.32,
+          "mass_participation_pct": 9.83,
+          "cumulative_mass_pct": 94.03,
+          "modal_base_shear_kn": 24.39
+        },
+        {
+          "mode_no": 3,
+          "direction": "X",
+          "period_sec": 0.0719,
+          "frequency_hz": 13.918,
+          "sa_g": 0.8948,
+          "mass_participation_pct": 5.97,
+          "cumulative_mass_pct": 100.0,
+          "modal_base_shear_kn": 10.04
+        }
+      ],
+      "modes_z": [
+        {
+          "mode_no": 1,
+          "direction": "Z",
+          "period_sec": 0.3924,
+          "frequency_hz": 2.548,
+          "sa_g": 1.32,
+          "mass_participation_pct": 83.78,
+          "cumulative_mass_pct": 83.78,
+          "modal_base_shear_kn": 207.85
+        },
+        {
+          "mode_no": 2,
+          "direction": "Z",
+          "period_sec": 0.1641,
+          "frequency_hz": 6.093,
+          "sa_g": 1.32,
+          "mass_participation_pct": 10.05,
+          "cumulative_mass_pct": 93.83,
+          "modal_base_shear_kn": 24.92
+        },
+        {
+          "mode_no": 3,
+          "direction": "Z",
+          "period_sec": 0.0724,
+          "frequency_hz": 13.813,
+          "sa_g": 0.8976,
+          "mass_participation_pct": 6.17,
+          "cumulative_mass_pct": 100.0,
+          "modal_base_shear_kn": 10.41
+        }
+      ],
+      "story_shears_x_kn": {
+        "MEZZ": 248.08,
+        "2F": 177.39,
+        "ROOF": 45.92
+      },
+      "story_shears_z_kn": {
+        "MEZZ": 248.08,
+        "2F": 178.2,
+        "ROOF": 46.24
+      }
+    },
+    "nodal_displacements_mm": {
+      "EX+": {
+        "1": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "2": [
+          3.254,
+          0.018,
+          0.193
+        ],
+        "3": [
+          6.484,
+          0.026,
+          0.377
+        ],
+        "4": [
+          11.466,
+          0.032,
+          0.539
+        ],
+        "5": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "6": [
+          3.261,
+          0.0,
+          0.0
+        ],
+        "7": [
+          6.477,
+          0.0,
+          0.0
+        ],
+        "8": [
+          11.464,
+          0.0,
+          0.0
+        ],
+        "9": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "10": [
+          3.254,
+          -0.018,
+          -0.193
+        ],
+        "11": [
+          6.484,
+          -0.026,
+          -0.377
+        ],
+        "12": [
+          11.466,
+          -0.032,
+          -0.539
+        ],
+        "13": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "14": [
+          3.484,
+          0.018,
+          0.189
+        ],
+        "15": [
+          6.944,
+          0.026,
+          0.381
+        ],
+        "16": [
+          12.559,
+          0.032,
+          0.539
+        ],
+        "17": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "18": [
+          3.491,
+          -0.0,
+          0.0
+        ],
+        "19": [
+          6.935,
+          -0.0,
+          0.0
+        ],
+        "20": [
+          12.556,
+          -0.0,
+          0.0
+        ],
+        "21": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "22": [
+          3.484,
+          -0.018,
+          -0.189
+        ],
+        "23": [
+          6.944,
+          -0.026,
+          -0.381
+        ],
+        "24": [
+          12.559,
+          -0.032,
+          -0.539
+        ]
+      },
+      "EZ+": {
+        "1": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "2": [
+          0.192,
+          0.019,
+          3.253
+        ],
+        "3": [
+          0.381,
+          0.027,
+          6.599
+        ],
+        "4": [
+          0.535,
+          0.034,
+          11.689
+        ],
+        "5": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "6": [
+          0.192,
+          0.02,
+          3.573
+        ],
+        "7": [
+          0.381,
+          0.028,
+          7.238
+        ],
+        "8": [
+          0.535,
+          0.036,
+          12.95
+        ],
+        "9": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "10": [
+          0.192,
+          0.021,
+          3.894
+        ],
+        "11": [
+          0.381,
+          0.029,
+          7.878
+        ],
+        "12": [
+          0.535,
+          0.038,
+          14.211
+        ],
+        "13": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "14": [
+          -0.192,
+          -0.019,
+          3.253
+        ],
+        "15": [
+          -0.381,
+          -0.027,
+          6.599
+        ],
+        "16": [
+          -0.535,
+          -0.034,
+          11.689
+        ],
+        "17": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "18": [
+          -0.192,
+          -0.02,
+          3.573
+        ],
+        "19": [
+          -0.381,
+          -0.028,
+          7.238
+        ],
+        "20": [
+          -0.535,
+          -0.036,
+          12.95
+        ],
+        "21": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "22": [
+          -0.192,
+          -0.021,
+          3.894
+        ],
+        "23": [
+          -0.381,
+          -0.029,
+          7.878
+        ],
+        "24": [
+          -0.535,
+          -0.038,
+          14.211
+        ]
+      }
+    },
+    "support_reactions": [
+      {
+        "node_id": 1,
+        "grid_ref": "A-1",
+        "floor_level": "BASE",
+        "max_asd_fy_kn": 328.83,
+        "min_asd_fy_kn": 83.77,
+        "max_lrfd_pu_kn": 420.79,
+        "max_lrfd_mux_knm": 86.03,
+        "max_lrfd_muz_knm": 77.24,
+        "max_lrfd_v_kn": 64.38,
+        "governing_asd_combo": "1.1386 DL + 0.75 LL + 0.525 EZ-",
+        "governing_lrfd_combo": "1.464 DL + 1 EZ- + 0.5 LL"
+      },
+      {
+        "node_id": 5,
+        "grid_ref": "B-1",
+        "floor_level": "BASE",
+        "max_asd_fy_kn": 478.25,
+        "min_asd_fy_kn": 129.54,
+        "max_lrfd_pu_kn": 598.95,
+        "max_lrfd_mux_knm": 80.44,
+        "max_lrfd_muz_knm": 83.11,
+        "max_lrfd_v_kn": 62.16,
+        "governing_asd_combo": "1.1386 DL + 0.75 LL + 0.525 EZ-",
+        "governing_lrfd_combo": "1.464 DL + 1 EZ- + 0.5 LL"
+      },
+      {
+        "node_id": 9,
+        "grid_ref": "C-1",
+        "floor_level": "BASE",
+        "max_asd_fy_kn": 327.18,
+        "min_asd_fy_kn": 81.59,
+        "max_lrfd_pu_kn": 417.66,
+        "max_lrfd_mux_knm": 86.91,
+        "max_lrfd_muz_knm": 77.51,
+        "max_lrfd_v_kn": 57.58,
+        "governing_asd_combo": "1.1386 DL + 0.75 LL + 0.525 EZ-",
+        "governing_lrfd_combo": "1.464 DL + 1 EZ- + 0.5 LL"
+      },
+      {
+        "node_id": 13,
+        "grid_ref": "A-2",
+        "floor_level": "BASE",
+        "max_asd_fy_kn": 327.18,
+        "min_asd_fy_kn": 81.59,
+        "max_lrfd_pu_kn": 417.66,
+        "max_lrfd_mux_knm": 86.91,
+        "max_lrfd_muz_knm": 77.51,
+        "max_lrfd_v_kn": 57.58,
+        "governing_asd_combo": "1.1386 DL + 0.75 LL + 0.525 EZ+",
+        "governing_lrfd_combo": "1.464 DL + 1 EZ+ + 0.5 LL"
+      },
+      {
+        "node_id": 17,
+        "grid_ref": "B-2",
+        "floor_level": "BASE",
+        "max_asd_fy_kn": 478.22,
+        "min_asd_fy_kn": 129.53,
+        "max_lrfd_pu_kn": 598.91,
+        "max_lrfd_mux_knm": 80.44,
+        "max_lrfd_muz_knm": 83.11,
+        "max_lrfd_v_kn": 62.16,
+        "governing_asd_combo": "1.1386 DL + 0.75 LL + 0.525 EZ+",
+        "governing_lrfd_combo": "1.464 DL + 1 EZ+ + 0.5 LL"
+      },
+      {
+        "node_id": 21,
+        "grid_ref": "C-2",
+        "floor_level": "BASE",
+        "max_asd_fy_kn": 328.8,
+        "min_asd_fy_kn": 83.76,
+        "max_lrfd_pu_kn": 420.75,
+        "max_lrfd_mux_knm": 86.03,
+        "max_lrfd_muz_knm": 77.24,
+        "max_lrfd_v_kn": 64.38,
+        "governing_asd_combo": "1.1386 DL + 0.75 LL + 0.525 EZ+",
+        "governing_lrfd_combo": "1.464 DL + 1 EZ+ + 0.5 LL"
+      }
+    ],
+    "beam_designs": [
+      {
+        "member_id": 19,
+        "section_id": "TB2",
+        "floor_level": "BASE",
+        "width_mm": 300.0,
+        "depth_mm": 450.0,
+        "length_m": 5.0,
+        "mu_neg_start_knm": 9.69,
+        "mu_pos_mid_knm": 4.85,
+        "mu_neg_end_knm": 9.69,
+        "vu_max_kn": 11.63,
+        "governing_combo": "1.464 DL + 1 EX+ + 0.5 LL",
+        "as_req_top_start_mm2": 396.7,
+        "as_req_bot_mid_mm2": 396.7,
+        "as_req_top_end_mm2": 396.7,
+        "bars_top_start": "2-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "2-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 175mm o.c.",
+        "flexure_dcr": 0.17,
+        "shear_dcr": 0.047,
+        "governing_dcr": 0.17,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 20,
+        "section_id": "TB2",
+        "floor_level": "BASE",
+        "width_mm": 300.0,
+        "depth_mm": 450.0,
+        "length_m": 5.0,
+        "mu_neg_start_knm": 9.69,
+        "mu_pos_mid_knm": 4.85,
+        "mu_neg_end_knm": 9.69,
+        "vu_max_kn": 11.63,
+        "governing_combo": "1.464 DL + 1 EX+ + 0.5 LL",
+        "as_req_top_start_mm2": 396.7,
+        "as_req_bot_mid_mm2": 396.7,
+        "as_req_top_end_mm2": 396.7,
+        "bars_top_start": "2-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "2-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 175mm o.c.",
+        "flexure_dcr": 0.17,
+        "shear_dcr": 0.047,
+        "governing_dcr": 0.17,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 21,
+        "section_id": "TB2",
+        "floor_level": "BASE",
+        "width_mm": 300.0,
+        "depth_mm": 450.0,
+        "length_m": 5.0,
+        "mu_neg_start_knm": 9.69,
+        "mu_pos_mid_knm": 4.85,
+        "mu_neg_end_knm": 9.69,
+        "vu_max_kn": 11.63,
+        "governing_combo": "1.464 DL + 1 EX+ + 0.5 LL",
+        "as_req_top_start_mm2": 396.7,
+        "as_req_bot_mid_mm2": 396.7,
+        "as_req_top_end_mm2": 396.7,
+        "bars_top_start": "2-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "2-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 175mm o.c.",
+        "flexure_dcr": 0.17,
+        "shear_dcr": 0.047,
+        "governing_dcr": 0.17,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 22,
+        "section_id": "TB2",
+        "floor_level": "BASE",
+        "width_mm": 300.0,
+        "depth_mm": 450.0,
+        "length_m": 5.0,
+        "mu_neg_start_knm": 9.69,
+        "mu_pos_mid_knm": 4.85,
+        "mu_neg_end_knm": 9.69,
+        "vu_max_kn": 11.63,
+        "governing_combo": "1.464 DL + 1 EX+ + 0.5 LL",
+        "as_req_top_start_mm2": 396.7,
+        "as_req_bot_mid_mm2": 396.7,
+        "as_req_top_end_mm2": 396.7,
+        "bars_top_start": "2-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "2-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 175mm o.c.",
+        "flexure_dcr": 0.17,
+        "shear_dcr": 0.047,
+        "governing_dcr": 0.17,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 23,
+        "section_id": "TB1",
+        "floor_level": "BASE",
+        "width_mm": 300.0,
+        "depth_mm": 500.0,
+        "length_m": 6.0,
+        "mu_neg_start_knm": 15.51,
+        "mu_pos_mid_knm": 7.75,
+        "mu_neg_end_knm": 15.51,
+        "vu_max_kn": 15.51,
+        "governing_combo": "1.464 DL + 1 EX+ + 0.5 LL",
+        "as_req_top_start_mm2": 447.3,
+        "as_req_bot_mid_mm2": 447.3,
+        "as_req_top_end_mm2": 447.3,
+        "bars_top_start": "3-16mm",
+        "bars_bot_mid": "3-16mm",
+        "bars_top_end": "3-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 200mm o.c.",
+        "flexure_dcr": 0.162,
+        "shear_dcr": 0.055,
+        "governing_dcr": 0.162,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 24,
+        "section_id": "TB1",
+        "floor_level": "BASE",
+        "width_mm": 300.0,
+        "depth_mm": 500.0,
+        "length_m": 6.0,
+        "mu_neg_start_knm": 15.51,
+        "mu_pos_mid_knm": 7.75,
+        "mu_neg_end_knm": 15.51,
+        "vu_max_kn": 15.51,
+        "governing_combo": "1.464 DL + 1 EX+ + 0.5 LL",
+        "as_req_top_start_mm2": 447.3,
+        "as_req_bot_mid_mm2": 447.3,
+        "as_req_top_end_mm2": 447.3,
+        "bars_top_start": "3-16mm",
+        "bars_bot_mid": "3-16mm",
+        "bars_top_end": "3-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 200mm o.c.",
+        "flexure_dcr": 0.162,
+        "shear_dcr": 0.055,
+        "governing_dcr": 0.162,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 25,
+        "section_id": "TB1",
+        "floor_level": "BASE",
+        "width_mm": 300.0,
+        "depth_mm": 500.0,
+        "length_m": 6.0,
+        "mu_neg_start_knm": 15.51,
+        "mu_pos_mid_knm": 7.75,
+        "mu_neg_end_knm": 15.51,
+        "vu_max_kn": 15.51,
+        "governing_combo": "1.464 DL + 1 EX+ + 0.5 LL",
+        "as_req_top_start_mm2": 447.3,
+        "as_req_bot_mid_mm2": 447.3,
+        "as_req_top_end_mm2": 447.3,
+        "bars_top_start": "3-16mm",
+        "bars_bot_mid": "3-16mm",
+        "bars_top_end": "3-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 200mm o.c.",
+        "flexure_dcr": 0.162,
+        "shear_dcr": 0.055,
+        "governing_dcr": 0.162,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 26,
+        "section_id": "B2",
+        "floor_level": "MEZZ",
+        "width_mm": 250.0,
+        "depth_mm": 450.0,
+        "length_m": 5.0,
+        "mu_neg_start_knm": 93.71,
+        "mu_pos_mid_knm": 37.74,
+        "mu_neg_end_knm": 95.17,
+        "vu_max_kn": 80.52,
+        "governing_combo": "1.464 DL + 1 EX+ + 0.5 LL",
+        "as_req_top_start_mm2": 681.4,
+        "as_req_bot_mid_mm2": 330.6,
+        "as_req_top_end_mm2": 692.7,
+        "bars_top_start": "4-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "4-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 175mm o.c.",
+        "flexure_dcr": 0.871,
+        "shear_dcr": 0.342,
+        "governing_dcr": 0.871,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 27,
+        "section_id": "B2",
+        "floor_level": "MEZZ",
+        "width_mm": 250.0,
+        "depth_mm": 450.0,
+        "length_m": 5.0,
+        "mu_neg_start_knm": 97.37,
+        "mu_pos_mid_knm": 38.22,
+        "mu_neg_end_knm": 91.44,
+        "vu_max_kn": 81.43,
+        "governing_combo": "1.464 DL + 1 EX- + 0.5 LL",
+        "as_req_top_start_mm2": 709.9,
+        "as_req_bot_mid_mm2": 330.6,
+        "as_req_top_end_mm2": 663.7,
+        "bars_top_start": "4-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "4-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 175mm o.c.",
+        "flexure_dcr": 0.891,
+        "shear_dcr": 0.346,
+        "governing_dcr": 0.891,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 28,
+        "section_id": "B2",
+        "floor_level": "MEZZ",
+        "width_mm": 250.0,
+        "depth_mm": 450.0,
+        "length_m": 5.0,
+        "mu_neg_start_knm": 91.44,
+        "mu_pos_mid_knm": 38.22,
+        "mu_neg_end_knm": 97.37,
+        "vu_max_kn": 81.42,
+        "governing_combo": "1.464 DL + 1 EX+ + 0.5 LL",
+        "as_req_top_start_mm2": 663.7,
+        "as_req_bot_mid_mm2": 330.6,
+        "as_req_top_end_mm2": 709.9,
+        "bars_top_start": "4-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "4-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 175mm o.c.",
+        "flexure_dcr": 0.891,
+        "shear_dcr": 0.346,
+        "governing_dcr": 0.891,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 29,
+        "section_id": "B2",
+        "floor_level": "MEZZ",
+        "width_mm": 250.0,
+        "depth_mm": 450.0,
+        "length_m": 5.0,
+        "mu_neg_start_knm": 95.17,
+        "mu_pos_mid_knm": 37.73,
+        "mu_neg_end_knm": 93.71,
+        "vu_max_kn": 80.53,
+        "governing_combo": "1.464 DL + 1 EX- + 0.5 LL",
+        "as_req_top_start_mm2": 692.7,
+        "as_req_bot_mid_mm2": 330.6,
+        "as_req_top_end_mm2": 681.4,
+        "bars_top_start": "4-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "4-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 175mm o.c.",
+        "flexure_dcr": 0.871,
+        "shear_dcr": 0.342,
+        "governing_dcr": 0.871,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 30,
+        "section_id": "B1",
+        "floor_level": "MEZZ",
+        "width_mm": 250.0,
+        "depth_mm": 500.0,
+        "length_m": 6.0,
+        "mu_neg_start_knm": 140.36,
+        "mu_pos_mid_knm": 59.38,
+        "mu_neg_end_knm": 132.84,
+        "vu_max_kn": 102.54,
+        "governing_combo": "1.464 DL + 1 EZ- + 0.5 LL",
+        "as_req_top_start_mm2": 916.5,
+        "as_req_bot_mid_mm2": 372.8,
+        "as_req_top_end_mm2": 863.5,
+        "bars_top_start": "5-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "5-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 200mm o.c.",
+        "flexure_dcr": 0.957,
+        "shear_dcr": 0.386,
+        "governing_dcr": 0.957,
+        "status": "PASS",
+        "notes": [
+          "2 bar layers needed for clear spacing"
+        ]
+      },
+      {
+        "member_id": 31,
+        "section_id": "B1",
+        "floor_level": "MEZZ",
+        "width_mm": 250.0,
+        "depth_mm": 500.0,
+        "length_m": 6.0,
+        "mu_neg_start_knm": 154.14,
+        "mu_pos_mid_knm": 73.22,
+        "mu_neg_end_knm": 154.13,
+        "vu_max_kn": 109.4,
+        "governing_combo": "1.464 DL + 1 EZ- + 0.5 LL",
+        "as_req_top_start_mm2": 1014.9,
+        "as_req_bot_mid_mm2": 460.3,
+        "as_req_top_end_mm2": 1014.9,
+        "bars_top_start": "6-16mm",
+        "bars_bot_mid": "3-16mm",
+        "bars_top_end": "6-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 200mm o.c.",
+        "flexure_dcr": 0.886,
+        "shear_dcr": 0.412,
+        "governing_dcr": 0.886,
+        "status": "PASS",
+        "notes": [
+          "2 bar layers needed for clear spacing"
+        ]
+      },
+      {
+        "member_id": 32,
+        "section_id": "B1",
+        "floor_level": "MEZZ",
+        "width_mm": 250.0,
+        "depth_mm": 500.0,
+        "length_m": 6.0,
+        "mu_neg_start_knm": 132.84,
+        "mu_pos_mid_knm": 59.38,
+        "mu_neg_end_knm": 140.36,
+        "vu_max_kn": 102.53,
+        "governing_combo": "1.464 DL + 1 EZ+ + 0.5 LL",
+        "as_req_top_start_mm2": 863.5,
+        "as_req_bot_mid_mm2": 372.8,
+        "as_req_top_end_mm2": 916.5,
+        "bars_top_start": "5-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "5-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 200mm o.c.",
+        "flexure_dcr": 0.957,
+        "shear_dcr": 0.386,
+        "governing_dcr": 0.957,
+        "status": "PASS",
+        "notes": [
+          "2 bar layers needed for clear spacing"
+        ]
+      },
+      {
+        "member_id": 33,
+        "section_id": "B2",
+        "floor_level": "2F",
+        "width_mm": 250.0,
+        "depth_mm": 450.0,
+        "length_m": 5.0,
+        "mu_neg_start_knm": 87.43,
+        "mu_pos_mid_knm": 38.08,
+        "mu_neg_end_knm": 92.1,
+        "vu_max_kn": 79.57,
+        "governing_combo": "1.464 DL + 1 EX+ + 0.5 LL",
+        "as_req_top_start_mm2": 632.8,
+        "as_req_bot_mid_mm2": 330.6,
+        "as_req_top_end_mm2": 668.9,
+        "bars_top_start": "4-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "4-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 175mm o.c.",
+        "flexure_dcr": 0.842,
+        "shear_dcr": 0.338,
+        "governing_dcr": 0.842,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 34,
+        "section_id": "B2",
+        "floor_level": "2F",
+        "width_mm": 250.0,
+        "depth_mm": 450.0,
+        "length_m": 5.0,
+        "mu_neg_start_knm": 94.34,
+        "mu_pos_mid_knm": 38.44,
+        "mu_neg_end_knm": 85.1,
+        "vu_max_kn": 80.49,
+        "governing_combo": "1.464 DL + 1 EX- + 0.5 LL",
+        "as_req_top_start_mm2": 686.2,
+        "as_req_bot_mid_mm2": 330.6,
+        "as_req_top_end_mm2": 614.9,
+        "bars_top_start": "4-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "4-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 175mm o.c.",
+        "flexure_dcr": 0.863,
+        "shear_dcr": 0.342,
+        "governing_dcr": 0.863,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 35,
+        "section_id": "B2",
+        "floor_level": "2F",
+        "width_mm": 250.0,
+        "depth_mm": 450.0,
+        "length_m": 5.0,
+        "mu_neg_start_knm": 85.1,
+        "mu_pos_mid_knm": 38.44,
+        "mu_neg_end_knm": 94.34,
+        "vu_max_kn": 80.48,
+        "governing_combo": "1.464 DL + 1 EX+ + 0.5 LL",
+        "as_req_top_start_mm2": 614.9,
+        "as_req_bot_mid_mm2": 330.6,
+        "as_req_top_end_mm2": 686.2,
+        "bars_top_start": "4-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "4-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 175mm o.c.",
+        "flexure_dcr": 0.863,
+        "shear_dcr": 0.342,
+        "governing_dcr": 0.863,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 36,
+        "section_id": "B2",
+        "floor_level": "2F",
+        "width_mm": 250.0,
+        "depth_mm": 450.0,
+        "length_m": 5.0,
+        "mu_neg_start_knm": 92.1,
+        "mu_pos_mid_knm": 38.08,
+        "mu_neg_end_knm": 87.43,
+        "vu_max_kn": 79.58,
+        "governing_combo": "1.464 DL + 1 EX- + 0.5 LL",
+        "as_req_top_start_mm2": 668.9,
+        "as_req_bot_mid_mm2": 330.6,
+        "as_req_top_end_mm2": 632.8,
+        "bars_top_start": "4-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "4-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 175mm o.c.",
+        "flexure_dcr": 0.842,
+        "shear_dcr": 0.338,
+        "governing_dcr": 0.842,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 37,
+        "section_id": "B1",
+        "floor_level": "2F",
+        "width_mm": 250.0,
+        "depth_mm": 500.0,
+        "length_m": 6.0,
+        "mu_neg_start_knm": 133.63,
+        "mu_pos_mid_knm": 61.33,
+        "mu_neg_end_knm": 126.61,
+        "vu_max_kn": 101.09,
+        "governing_combo": "1.464 DL + 1 EZ- + 0.5 LL",
+        "as_req_top_start_mm2": 869.0,
+        "as_req_bot_mid_mm2": 383.1,
+        "as_req_top_end_mm2": 820.0,
+        "bars_top_start": "5-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "5-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 200mm o.c.",
+        "flexure_dcr": 0.954,
+        "shear_dcr": 0.381,
+        "governing_dcr": 0.954,
+        "status": "PASS",
+        "notes": [
+          "2 bar layers needed for clear spacing"
+        ]
+      },
+      {
+        "member_id": 38,
+        "section_id": "B1",
+        "floor_level": "2F",
+        "width_mm": 250.0,
+        "depth_mm": 500.0,
+        "length_m": 6.0,
+        "mu_neg_start_knm": 147.29,
+        "mu_pos_mid_knm": 76.16,
+        "mu_neg_end_knm": 147.29,
+        "vu_max_kn": 108.03,
+        "governing_combo": "1.464 DL + 1 EZ- + 0.5 LL",
+        "as_req_top_start_mm2": 1010.2,
+        "as_req_bot_mid_mm2": 479.5,
+        "as_req_top_end_mm2": 1010.2,
+        "bars_top_start": "6-16mm",
+        "bars_bot_mid": "3-16mm",
+        "bars_top_end": "6-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 200mm o.c.",
+        "flexure_dcr": 0.852,
+        "shear_dcr": 0.407,
+        "governing_dcr": 0.852,
+        "status": "PASS",
+        "notes": [
+          "2 bar layers needed for clear spacing"
+        ]
+      },
+      {
+        "member_id": 39,
+        "section_id": "B1",
+        "floor_level": "2F",
+        "width_mm": 250.0,
+        "depth_mm": 500.0,
+        "length_m": 6.0,
+        "mu_neg_start_knm": 126.61,
+        "mu_pos_mid_knm": 61.33,
+        "mu_neg_end_knm": 133.63,
+        "vu_max_kn": 101.08,
+        "governing_combo": "1.464 DL + 1 EZ+ + 0.5 LL",
+        "as_req_top_start_mm2": 820.0,
+        "as_req_bot_mid_mm2": 383.1,
+        "as_req_top_end_mm2": 869.0,
+        "bars_top_start": "5-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "5-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 200mm o.c.",
+        "flexure_dcr": 0.954,
+        "shear_dcr": 0.381,
+        "governing_dcr": 0.954,
+        "status": "PASS",
+        "notes": [
+          "2 bar layers needed for clear spacing"
+        ]
+      },
+      {
+        "member_id": 40,
+        "section_id": "B2",
+        "floor_level": "ROOF",
+        "width_mm": 250.0,
+        "depth_mm": 450.0,
+        "length_m": 5.0,
+        "mu_neg_start_knm": 20.1,
+        "mu_pos_mid_knm": 9.3,
+        "mu_neg_end_knm": 18.23,
+        "vu_max_kn": 14.51,
+        "governing_combo": "1.464 DL + 1 EX- + 0.5 LL",
+        "as_req_top_start_mm2": 330.6,
+        "as_req_bot_mid_mm2": 330.6,
+        "as_req_top_end_mm2": 330.6,
+        "bars_top_start": "2-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "2-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 175mm o.c.",
+        "flexure_dcr": 0.354,
+        "shear_dcr": 0.062,
+        "governing_dcr": 0.354,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 41,
+        "section_id": "B2",
+        "floor_level": "ROOF",
+        "width_mm": 250.0,
+        "depth_mm": 450.0,
+        "length_m": 5.0,
+        "mu_neg_start_knm": 19.58,
+        "mu_pos_mid_knm": 10.85,
+        "mu_neg_end_knm": 18.4,
+        "vu_max_kn": 15.12,
+        "governing_combo": "1.464 DL + 1 EX- + 0.5 LL",
+        "as_req_top_start_mm2": 330.6,
+        "as_req_bot_mid_mm2": 330.6,
+        "as_req_top_end_mm2": 330.6,
+        "bars_top_start": "2-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "2-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 175mm o.c.",
+        "flexure_dcr": 0.345,
+        "shear_dcr": 0.064,
+        "governing_dcr": 0.345,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 42,
+        "section_id": "B2",
+        "floor_level": "ROOF",
+        "width_mm": 250.0,
+        "depth_mm": 450.0,
+        "length_m": 5.0,
+        "mu_neg_start_knm": 18.4,
+        "mu_pos_mid_knm": 10.85,
+        "mu_neg_end_knm": 19.58,
+        "vu_max_kn": 15.12,
+        "governing_combo": "1.464 DL + 1 EX+ + 0.5 LL",
+        "as_req_top_start_mm2": 330.6,
+        "as_req_bot_mid_mm2": 330.6,
+        "as_req_top_end_mm2": 330.6,
+        "bars_top_start": "2-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "2-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 175mm o.c.",
+        "flexure_dcr": 0.345,
+        "shear_dcr": 0.064,
+        "governing_dcr": 0.345,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 43,
+        "section_id": "B2",
+        "floor_level": "ROOF",
+        "width_mm": 250.0,
+        "depth_mm": 450.0,
+        "length_m": 5.0,
+        "mu_neg_start_knm": 18.23,
+        "mu_pos_mid_knm": 9.3,
+        "mu_neg_end_knm": 20.11,
+        "vu_max_kn": 14.51,
+        "governing_combo": "1.464 DL + 1 EX+ + 0.5 LL",
+        "as_req_top_start_mm2": 330.6,
+        "as_req_bot_mid_mm2": 330.6,
+        "as_req_top_end_mm2": 330.6,
+        "bars_top_start": "2-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "2-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 175mm o.c.",
+        "flexure_dcr": 0.354,
+        "shear_dcr": 0.062,
+        "governing_dcr": 0.354,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 44,
+        "section_id": "B1",
+        "floor_level": "ROOF",
+        "width_mm": 250.0,
+        "depth_mm": 500.0,
+        "length_m": 6.0,
+        "mu_neg_start_knm": 28.41,
+        "mu_pos_mid_knm": 13.18,
+        "mu_neg_end_knm": 24.73,
+        "vu_max_kn": 18.88,
+        "governing_combo": "1.464 DL + 1 EZ- + 0.5 LL",
+        "as_req_top_start_mm2": 372.8,
+        "as_req_bot_mid_mm2": 372.8,
+        "as_req_top_end_mm2": 372.8,
+        "bars_top_start": "2-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "2-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 200mm o.c.",
+        "flexure_dcr": 0.442,
+        "shear_dcr": 0.071,
+        "governing_dcr": 0.442,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 45,
+        "section_id": "B1",
+        "floor_level": "ROOF",
+        "width_mm": 250.0,
+        "depth_mm": 500.0,
+        "length_m": 6.0,
+        "mu_neg_start_knm": 26.79,
+        "mu_pos_mid_knm": 11.96,
+        "mu_neg_end_knm": 26.79,
+        "vu_max_kn": 18.27,
+        "governing_combo": "1.464 DL + 1 EZ+ + 0.5 LL",
+        "as_req_top_start_mm2": 372.8,
+        "as_req_bot_mid_mm2": 372.8,
+        "as_req_top_end_mm2": 372.8,
+        "bars_top_start": "2-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "2-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 200mm o.c.",
+        "flexure_dcr": 0.417,
+        "shear_dcr": 0.069,
+        "governing_dcr": 0.417,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 46,
+        "section_id": "B1",
+        "floor_level": "ROOF",
+        "width_mm": 250.0,
+        "depth_mm": 500.0,
+        "length_m": 6.0,
+        "mu_neg_start_knm": 24.73,
+        "mu_pos_mid_knm": 13.18,
+        "mu_neg_end_knm": 28.41,
+        "vu_max_kn": 18.89,
+        "governing_combo": "1.464 DL + 1 EZ+ + 0.5 LL",
+        "as_req_top_start_mm2": 372.8,
+        "as_req_bot_mid_mm2": 372.8,
+        "as_req_top_end_mm2": 372.8,
+        "bars_top_start": "2-16mm",
+        "bars_bot_mid": "2-16mm",
+        "bars_top_end": "2-16mm",
+        "stirrups_support": "10mm @ 75mm o.c.",
+        "stirrups_midspan": "10mm @ 200mm o.c.",
+        "flexure_dcr": 0.442,
+        "shear_dcr": 0.071,
+        "governing_dcr": 0.442,
+        "status": "PASS",
+        "notes": []
+      }
+    ],
+    "column_designs": [
+      {
+        "member_id": 1,
+        "section_id": "C1",
+        "floor_level": "BASE",
+        "width_mm": 400.0,
+        "depth_mm": 400.0,
+        "length_m": 2.4,
+        "pu_max_kn": 387.03,
+        "pu_min_kn": 115.91,
+        "mux_max_knm": 86.93,
+        "muy_max_knm": 101.54,
+        "vu_max_kn": 64.38,
+        "governing_combo": "1.464 DL + 1 EZ- + 0.5 LL",
+        "rho_provided": 0.0157,
+        "main_bars": "8-20mm",
+        "ties_confined": "10mm @ 100mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.619,
+        "shear_dcr": 0.312,
+        "governing_dcr": 0.619,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 2,
+        "section_id": "C1",
+        "floor_level": "MEZZ",
+        "width_mm": 400.0,
+        "depth_mm": 400.0,
+        "length_m": 1.8,
+        "pu_max_kn": 208.19,
+        "pu_min_kn": 61.65,
+        "mux_max_knm": 71.23,
+        "muy_max_knm": 110.14,
+        "vu_max_kn": 120.24,
+        "governing_combo": "1.464 DL + 1 EZ- + 0.5 LL",
+        "rho_provided": 0.0157,
+        "main_bars": "8-20mm",
+        "ties_confined": "10mm @ 100mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.805,
+        "shear_dcr": 0.588,
+        "governing_dcr": 0.805,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 3,
+        "section_id": "C2",
+        "floor_level": "2F",
+        "width_mm": 300.0,
+        "depth_mm": 300.0,
+        "length_m": 3.2,
+        "pu_max_kn": 32.98,
+        "pu_min_kn": 6.94,
+        "mux_max_knm": 20.22,
+        "muy_max_knm": 28.47,
+        "vu_max_kn": 16.96,
+        "governing_combo": "1.464 DL + 1 EZ- + 0.5 LL",
+        "rho_provided": 0.014,
+        "main_bars": "4-20mm",
+        "ties_confined": "10mm @ 75mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.588,
+        "shear_dcr": 0.111,
+        "governing_dcr": 0.588,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 4,
+        "section_id": "C1",
+        "floor_level": "BASE",
+        "width_mm": 400.0,
+        "depth_mm": 400.0,
+        "length_m": 2.4,
+        "pu_max_kn": 553.56,
+        "pu_min_kn": 181.08,
+        "mux_max_knm": 83.11,
+        "muy_max_knm": 95.95,
+        "vu_max_kn": 62.16,
+        "governing_combo": "0.636 DL + 1 EX-",
+        "rho_provided": 0.0157,
+        "main_bars": "8-20mm",
+        "ties_confined": "10mm @ 100mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.539,
+        "shear_dcr": 0.297,
+        "governing_dcr": 0.539,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 5,
+        "section_id": "C1",
+        "floor_level": "MEZZ",
+        "width_mm": 400.0,
+        "depth_mm": 400.0,
+        "length_m": 1.8,
+        "pu_max_kn": 297.73,
+        "pu_min_kn": 96.79,
+        "mux_max_knm": 46.55,
+        "muy_max_knm": 123.19,
+        "vu_max_kn": 124.51,
+        "governing_combo": "1.464 DL + 1 EZ- + 0.5 LL",
+        "rho_provided": 0.0157,
+        "main_bars": "8-20mm",
+        "ties_confined": "10mm @ 100mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.745,
+        "shear_dcr": 0.605,
+        "governing_dcr": 0.745,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 6,
+        "section_id": "C2",
+        "floor_level": "2F",
+        "width_mm": 300.0,
+        "depth_mm": 300.0,
+        "length_m": 3.2,
+        "pu_max_kn": 43.57,
+        "pu_min_kn": 11.29,
+        "mux_max_knm": 21.9,
+        "muy_max_knm": 26.86,
+        "vu_max_kn": 15.84,
+        "governing_combo": "1.464 DL + 1 EX- + 0.5 LL",
+        "rho_provided": 0.014,
+        "main_bars": "4-20mm",
+        "ties_confined": "10mm @ 75mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.551,
+        "shear_dcr": 0.104,
+        "governing_dcr": 0.551,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 7,
+        "section_id": "C1",
+        "floor_level": "BASE",
+        "width_mm": 400.0,
+        "depth_mm": 400.0,
+        "length_m": 2.4,
+        "pu_max_kn": 383.9,
+        "pu_min_kn": 112.79,
+        "mux_max_knm": 81.7,
+        "muy_max_knm": 87.04,
+        "vu_max_kn": 57.58,
+        "governing_combo": "1.464 DL + 1 EX+ + 0.5 LL",
+        "rho_provided": 0.0157,
+        "main_bars": "8-20mm",
+        "ties_confined": "10mm @ 100mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.546,
+        "shear_dcr": 0.279,
+        "governing_dcr": 0.546,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 8,
+        "section_id": "C1",
+        "floor_level": "MEZZ",
+        "width_mm": 400.0,
+        "depth_mm": 400.0,
+        "length_m": 1.8,
+        "pu_max_kn": 206.02,
+        "pu_min_kn": 59.48,
+        "mux_max_knm": 70.41,
+        "muy_max_knm": 105.56,
+        "vu_max_kn": 117.47,
+        "governing_combo": "1.464 DL + 1 EZ- + 0.5 LL",
+        "rho_provided": 0.0157,
+        "main_bars": "8-20mm",
+        "ties_confined": "10mm @ 100mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.794,
+        "shear_dcr": 0.575,
+        "governing_dcr": 0.794,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 9,
+        "section_id": "C2",
+        "floor_level": "2F",
+        "width_mm": 300.0,
+        "depth_mm": 300.0,
+        "length_m": 3.2,
+        "pu_max_kn": 31.92,
+        "pu_min_kn": 5.88,
+        "mux_max_knm": 18.29,
+        "muy_max_knm": 24.6,
+        "vu_max_kn": 14.97,
+        "governing_combo": "1.464 DL + 1 EZ- + 0.5 LL",
+        "rho_provided": 0.014,
+        "main_bars": "4-20mm",
+        "ties_confined": "10mm @ 75mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.516,
+        "shear_dcr": 0.098,
+        "governing_dcr": 0.516,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 10,
+        "section_id": "C1",
+        "floor_level": "BASE",
+        "width_mm": 400.0,
+        "depth_mm": 400.0,
+        "length_m": 2.4,
+        "pu_max_kn": 383.9,
+        "pu_min_kn": 112.79,
+        "mux_max_knm": 81.7,
+        "muy_max_knm": 87.04,
+        "vu_max_kn": 57.58,
+        "governing_combo": "1.464 DL + 1 EX- + 0.5 LL",
+        "rho_provided": 0.0157,
+        "main_bars": "8-20mm",
+        "ties_confined": "10mm @ 100mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.546,
+        "shear_dcr": 0.279,
+        "governing_dcr": 0.546,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 11,
+        "section_id": "C1",
+        "floor_level": "MEZZ",
+        "width_mm": 400.0,
+        "depth_mm": 400.0,
+        "length_m": 1.8,
+        "pu_max_kn": 206.02,
+        "pu_min_kn": 59.48,
+        "mux_max_knm": 70.41,
+        "muy_max_knm": 105.57,
+        "vu_max_kn": 117.47,
+        "governing_combo": "1.464 DL + 1 EZ+ + 0.5 LL",
+        "rho_provided": 0.0157,
+        "main_bars": "8-20mm",
+        "ties_confined": "10mm @ 100mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.794,
+        "shear_dcr": 0.575,
+        "governing_dcr": 0.794,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 12,
+        "section_id": "C2",
+        "floor_level": "2F",
+        "width_mm": 300.0,
+        "depth_mm": 300.0,
+        "length_m": 3.2,
+        "pu_max_kn": 31.92,
+        "pu_min_kn": 5.88,
+        "mux_max_knm": 18.29,
+        "muy_max_knm": 24.6,
+        "vu_max_kn": 14.97,
+        "governing_combo": "1.464 DL + 1 EZ+ + 0.5 LL",
+        "rho_provided": 0.014,
+        "main_bars": "4-20mm",
+        "ties_confined": "10mm @ 75mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.516,
+        "shear_dcr": 0.098,
+        "governing_dcr": 0.516,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 13,
+        "section_id": "C1",
+        "floor_level": "BASE",
+        "width_mm": 400.0,
+        "depth_mm": 400.0,
+        "length_m": 2.4,
+        "pu_max_kn": 553.53,
+        "pu_min_kn": 181.07,
+        "mux_max_knm": 83.11,
+        "muy_max_knm": 95.95,
+        "vu_max_kn": 62.16,
+        "governing_combo": "0.636 DL + 1 EX+",
+        "rho_provided": 0.0157,
+        "main_bars": "8-20mm",
+        "ties_confined": "10mm @ 100mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.539,
+        "shear_dcr": 0.297,
+        "governing_dcr": 0.539,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 14,
+        "section_id": "C1",
+        "floor_level": "MEZZ",
+        "width_mm": 400.0,
+        "depth_mm": 400.0,
+        "length_m": 1.8,
+        "pu_max_kn": 297.72,
+        "pu_min_kn": 96.78,
+        "mux_max_knm": 46.55,
+        "muy_max_knm": 123.19,
+        "vu_max_kn": 124.51,
+        "governing_combo": "1.464 DL + 1 EZ+ + 0.5 LL",
+        "rho_provided": 0.0157,
+        "main_bars": "8-20mm",
+        "ties_confined": "10mm @ 100mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.745,
+        "shear_dcr": 0.605,
+        "governing_dcr": 0.745,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 15,
+        "section_id": "C2",
+        "floor_level": "2F",
+        "width_mm": 300.0,
+        "depth_mm": 300.0,
+        "length_m": 3.2,
+        "pu_max_kn": 43.57,
+        "pu_min_kn": 11.29,
+        "mux_max_knm": 21.9,
+        "muy_max_knm": 26.86,
+        "vu_max_kn": 15.84,
+        "governing_combo": "1.464 DL + 1 EX+ + 0.5 LL",
+        "rho_provided": 0.014,
+        "main_bars": "4-20mm",
+        "ties_confined": "10mm @ 75mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.551,
+        "shear_dcr": 0.104,
+        "governing_dcr": 0.551,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 16,
+        "section_id": "C1",
+        "floor_level": "BASE",
+        "width_mm": 400.0,
+        "depth_mm": 400.0,
+        "length_m": 2.4,
+        "pu_max_kn": 387.0,
+        "pu_min_kn": 115.9,
+        "mux_max_knm": 86.93,
+        "muy_max_knm": 101.54,
+        "vu_max_kn": 64.38,
+        "governing_combo": "1.464 DL + 1 EZ+ + 0.5 LL",
+        "rho_provided": 0.0157,
+        "main_bars": "8-20mm",
+        "ties_confined": "10mm @ 100mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.62,
+        "shear_dcr": 0.312,
+        "governing_dcr": 0.62,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 17,
+        "section_id": "C1",
+        "floor_level": "MEZZ",
+        "width_mm": 400.0,
+        "depth_mm": 400.0,
+        "length_m": 1.8,
+        "pu_max_kn": 208.18,
+        "pu_min_kn": 61.64,
+        "mux_max_knm": 71.23,
+        "muy_max_knm": 110.14,
+        "vu_max_kn": 120.24,
+        "governing_combo": "1.464 DL + 1 EZ+ + 0.5 LL",
+        "rho_provided": 0.0157,
+        "main_bars": "8-20mm",
+        "ties_confined": "10mm @ 100mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.805,
+        "shear_dcr": 0.588,
+        "governing_dcr": 0.805,
+        "status": "PASS",
+        "notes": []
+      },
+      {
+        "member_id": 18,
+        "section_id": "C2",
+        "floor_level": "2F",
+        "width_mm": 300.0,
+        "depth_mm": 300.0,
+        "length_m": 3.2,
+        "pu_max_kn": 32.98,
+        "pu_min_kn": 6.94,
+        "mux_max_knm": 20.22,
+        "muy_max_knm": 28.47,
+        "vu_max_kn": 16.96,
+        "governing_combo": "1.464 DL + 1 EZ+ + 0.5 LL",
+        "rho_provided": 0.014,
+        "main_bars": "4-20mm",
+        "ties_confined": "10mm @ 75mm o.c.",
+        "ties_mid": "10mm @ 100mm o.c.",
+        "pm_dcr": 0.588,
+        "shear_dcr": 0.111,
+        "governing_dcr": 0.588,
+        "status": "PASS",
+        "notes": []
+      }
+    ],
+    "footing_designs": [
+      {
+        "footing_tag": "F1",
+        "node_id": 1,
+        "grid_ref": "A-1",
+        "base_elevation_m": 0.0,
+        "p_service_kn": 328.83,
+        "pu_kn": 460.36,
+        "b_m": 1.7,
+        "l_m": 1.7,
+        "thickness_mm": 300.0,
+        "q_actual_kpa": 142.44,
+        "q_allow_kpa": 150.0,
+        "bearing_dcr": 0.938,
+        "one_way_shear_dcr": 0.498,
+        "punching_shear_dcr": 0.602,
+        "governing_dcr": 0.938,
+        "bottom_bars_x": "5-16mm @ 375mm o.c.",
+        "bottom_bars_z": "5-16mm @ 375mm o.c.",
+        "status": "PASS"
+      },
+      {
+        "footing_tag": "F2",
+        "node_id": 5,
+        "grid_ref": "B-1",
+        "base_elevation_m": 0.0,
+        "p_service_kn": 478.25,
+        "pu_kn": 669.55,
+        "b_m": 2.0,
+        "l_m": 2.0,
+        "thickness_mm": 300.0,
+        "q_actual_kpa": 148.22,
+        "q_allow_kpa": 150.0,
+        "bearing_dcr": 0.985,
+        "one_way_shear_dcr": 0.702,
+        "punching_shear_dcr": 0.911,
+        "governing_dcr": 0.985,
+        "bottom_bars_x": "8-16mm @ 250mm o.c.",
+        "bottom_bars_z": "8-16mm @ 250mm o.c.",
+        "status": "PASS"
+      },
+      {
+        "footing_tag": "F1",
+        "node_id": 9,
+        "grid_ref": "C-1",
+        "base_elevation_m": 0.0,
+        "p_service_kn": 327.18,
+        "pu_kn": 458.05,
+        "b_m": 1.7,
+        "l_m": 1.7,
+        "thickness_mm": 300.0,
+        "q_actual_kpa": 141.87,
+        "q_allow_kpa": 150.0,
+        "bearing_dcr": 0.933,
+        "one_way_shear_dcr": 0.496,
+        "punching_shear_dcr": 0.599,
+        "governing_dcr": 0.933,
+        "bottom_bars_x": "5-16mm @ 375mm o.c.",
+        "bottom_bars_z": "5-16mm @ 375mm o.c.",
+        "status": "PASS"
+      },
+      {
+        "footing_tag": "F1",
+        "node_id": 13,
+        "grid_ref": "A-2",
+        "base_elevation_m": 0.0,
+        "p_service_kn": 327.18,
+        "pu_kn": 458.05,
+        "b_m": 1.7,
+        "l_m": 1.7,
+        "thickness_mm": 300.0,
+        "q_actual_kpa": 141.87,
+        "q_allow_kpa": 150.0,
+        "bearing_dcr": 0.933,
+        "one_way_shear_dcr": 0.496,
+        "punching_shear_dcr": 0.599,
+        "governing_dcr": 0.933,
+        "bottom_bars_x": "5-16mm @ 375mm o.c.",
+        "bottom_bars_z": "5-16mm @ 375mm o.c.",
+        "status": "PASS"
+      },
+      {
+        "footing_tag": "F2",
+        "node_id": 17,
+        "grid_ref": "B-2",
+        "base_elevation_m": 0.0,
+        "p_service_kn": 478.22,
+        "pu_kn": 669.51,
+        "b_m": 2.0,
+        "l_m": 2.0,
+        "thickness_mm": 300.0,
+        "q_actual_kpa": 148.22,
+        "q_allow_kpa": 150.0,
+        "bearing_dcr": 0.985,
+        "one_way_shear_dcr": 0.702,
+        "punching_shear_dcr": 0.911,
+        "governing_dcr": 0.985,
+        "bottom_bars_x": "8-16mm @ 250mm o.c.",
+        "bottom_bars_z": "8-16mm @ 250mm o.c.",
+        "status": "PASS"
+      },
+      {
+        "footing_tag": "F1",
+        "node_id": 21,
+        "grid_ref": "C-2",
+        "base_elevation_m": 0.0,
+        "p_service_kn": 328.8,
+        "pu_kn": 460.32,
+        "b_m": 1.7,
+        "l_m": 1.7,
+        "thickness_mm": 300.0,
+        "q_actual_kpa": 142.43,
+        "q_allow_kpa": 150.0,
+        "bearing_dcr": 0.938,
+        "one_way_shear_dcr": 0.498,
+        "punching_shear_dcr": 0.602,
+        "governing_dcr": 0.938,
+        "bottom_bars_x": "5-16mm @ 375mm o.c.",
+        "bottom_bars_z": "5-16mm @ 375mm o.c.",
+        "status": "PASS"
+      }
+    ],
+    "combined_footing_designs": [],
+    "mat_foundation_design": null,
+    "footing_coverage_ratio": 0.326,
+    "footing_clashes": [],
+    "pinned_design_views": [],
+    "smrf_joint_checks": [
+      {
+        "joint_node_id": 2,
+        "floor_level": "MEZZ",
+        "grid_ref": "A-1",
+        "sum_mnc_knm": 344.42,
+        "sum_mnb_knm": 169.78,
+        "scwb_ratio": 2.029,
+        "scwb_status": "PASS",
+        "joint_shear_vu_kn": 425.04,
+        "joint_shear_phi_vn_kn": 719.64,
+        "joint_shear_dcr": 0.591,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 6,
+        "floor_level": "MEZZ",
+        "grid_ref": "B-1",
+        "sum_mnc_knm": 354.8,
+        "sum_mnb_knm": 200.22,
+        "scwb_ratio": 1.772,
+        "scwb_status": "PASS",
+        "joint_shear_vu_kn": 520.95,
+        "joint_shear_phi_vn_kn": 719.64,
+        "joint_shear_dcr": 0.724,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 10,
+        "floor_level": "MEZZ",
+        "grid_ref": "C-1",
+        "sum_mnc_knm": 343.88,
+        "sum_mnb_knm": 169.78,
+        "scwb_ratio": 2.025,
+        "scwb_status": "PASS",
+        "joint_shear_vu_kn": 425.04,
+        "joint_shear_phi_vn_kn": 719.64,
+        "joint_shear_dcr": 0.591,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 14,
+        "floor_level": "MEZZ",
+        "grid_ref": "A-2",
+        "sum_mnc_knm": 343.88,
+        "sum_mnb_knm": 169.78,
+        "scwb_ratio": 2.025,
+        "scwb_status": "PASS",
+        "joint_shear_vu_kn": 425.04,
+        "joint_shear_phi_vn_kn": 719.64,
+        "joint_shear_dcr": 0.591,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 18,
+        "floor_level": "MEZZ",
+        "grid_ref": "B-2",
+        "sum_mnc_knm": 354.8,
+        "sum_mnb_knm": 200.22,
+        "scwb_ratio": 1.772,
+        "scwb_status": "PASS",
+        "joint_shear_vu_kn": 520.95,
+        "joint_shear_phi_vn_kn": 719.64,
+        "joint_shear_dcr": 0.724,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 22,
+        "floor_level": "MEZZ",
+        "grid_ref": "C-2",
+        "sum_mnc_knm": 344.42,
+        "sum_mnb_knm": 169.78,
+        "scwb_ratio": 2.029,
+        "scwb_status": "PASS",
+        "joint_shear_vu_kn": 425.04,
+        "joint_shear_phi_vn_kn": 719.64,
+        "joint_shear_dcr": 0.591,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 3,
+        "floor_level": "2F",
+        "grid_ref": "A-1",
+        "sum_mnc_knm": 227.75,
+        "sum_mnb_knm": 169.78,
+        "scwb_ratio": 1.341,
+        "scwb_status": "PASS",
+        "joint_shear_vu_kn": 439.88,
+        "joint_shear_phi_vn_kn": 719.64,
+        "joint_shear_dcr": 0.611,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 7,
+        "floor_level": "2F",
+        "grid_ref": "B-1",
+        "sum_mnc_knm": 231.72,
+        "sum_mnb_knm": 200.22,
+        "scwb_ratio": 1.157,
+        "scwb_status": "FAIL",
+        "joint_shear_vu_kn": 537.08,
+        "joint_shear_phi_vn_kn": 719.64,
+        "joint_shear_dcr": 0.746,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 11,
+        "floor_level": "2F",
+        "grid_ref": "C-1",
+        "sum_mnc_knm": 227.45,
+        "sum_mnb_knm": 169.78,
+        "scwb_ratio": 1.34,
+        "scwb_status": "PASS",
+        "joint_shear_vu_kn": 439.88,
+        "joint_shear_phi_vn_kn": 719.64,
+        "joint_shear_dcr": 0.611,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 15,
+        "floor_level": "2F",
+        "grid_ref": "A-2",
+        "sum_mnc_knm": 227.45,
+        "sum_mnb_knm": 169.78,
+        "scwb_ratio": 1.34,
+        "scwb_status": "PASS",
+        "joint_shear_vu_kn": 439.88,
+        "joint_shear_phi_vn_kn": 719.64,
+        "joint_shear_dcr": 0.611,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 19,
+        "floor_level": "2F",
+        "grid_ref": "B-2",
+        "sum_mnc_knm": 231.72,
+        "sum_mnb_knm": 200.22,
+        "scwb_ratio": 1.157,
+        "scwb_status": "FAIL",
+        "joint_shear_vu_kn": 537.08,
+        "joint_shear_phi_vn_kn": 719.64,
+        "joint_shear_dcr": 0.746,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 23,
+        "floor_level": "2F",
+        "grid_ref": "C-2",
+        "sum_mnc_knm": 227.75,
+        "sum_mnb_knm": 169.78,
+        "scwb_ratio": 1.341,
+        "scwb_status": "PASS",
+        "joint_shear_vu_kn": 439.88,
+        "joint_shear_phi_vn_kn": 719.64,
+        "joint_shear_dcr": 0.611,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 4,
+        "floor_level": "ROOF",
+        "grid_ref": "A-1",
+        "sum_mnc_knm": 58.35,
+        "sum_mnb_knm": 71.42,
+        "scwb_ratio": 0.817,
+        "scwb_status": "FAIL",
+        "joint_shear_vu_kn": 183.96,
+        "joint_shear_phi_vn_kn": 404.8,
+        "joint_shear_dcr": 0.454,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 8,
+        "floor_level": "ROOF",
+        "grid_ref": "B-1",
+        "sum_mnc_knm": 58.68,
+        "sum_mnb_knm": 126.15,
+        "scwb_ratio": 0.465,
+        "scwb_status": "FAIL",
+        "joint_shear_vu_kn": 367.92,
+        "joint_shear_phi_vn_kn": 506.0,
+        "joint_shear_dcr": 0.727,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 12,
+        "floor_level": "ROOF",
+        "grid_ref": "C-1",
+        "sum_mnc_knm": 58.27,
+        "sum_mnb_knm": 71.42,
+        "scwb_ratio": 0.816,
+        "scwb_status": "FAIL",
+        "joint_shear_vu_kn": 183.96,
+        "joint_shear_phi_vn_kn": 404.8,
+        "joint_shear_dcr": 0.454,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 16,
+        "floor_level": "ROOF",
+        "grid_ref": "A-2",
+        "sum_mnc_knm": 58.27,
+        "sum_mnb_knm": 71.42,
+        "scwb_ratio": 0.816,
+        "scwb_status": "FAIL",
+        "joint_shear_vu_kn": 183.96,
+        "joint_shear_phi_vn_kn": 404.8,
+        "joint_shear_dcr": 0.454,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 20,
+        "floor_level": "ROOF",
+        "grid_ref": "B-2",
+        "sum_mnc_knm": 58.68,
+        "sum_mnb_knm": 126.15,
+        "scwb_ratio": 0.465,
+        "scwb_status": "FAIL",
+        "joint_shear_vu_kn": 367.92,
+        "joint_shear_phi_vn_kn": 506.0,
+        "joint_shear_dcr": 0.727,
+        "joint_shear_status": "PASS"
+      },
+      {
+        "joint_node_id": 24,
+        "floor_level": "ROOF",
+        "grid_ref": "C-2",
+        "sum_mnc_knm": 58.35,
+        "sum_mnb_knm": 71.42,
+        "scwb_ratio": 0.817,
+        "scwb_status": "FAIL",
+        "joint_shear_vu_kn": 183.96,
+        "joint_shear_phi_vn_kn": 404.8,
+        "joint_shear_dcr": 0.454,
+        "joint_shear_status": "PASS"
+      }
+    ],
+    "retaining_wall_inputs": [],
+    "retaining_wall_designs": [],
+    "slab_designs": [
+      {
+        "panel_id": "S-MEZZ-1",
+        "floor_level": "MEZZ",
+        "lx_m": 5.0,
+        "ly_m": 6.0,
+        "thickness_mm": 130.0,
+        "short_span_cont_neg": "10mm @ 175mm o.c.",
+        "short_span_disc_neg": "10mm @ 275mm o.c.",
+        "short_span_pos": "10mm @ 250mm o.c.",
+        "long_span_neg": "10mm @ 175mm o.c.",
+        "long_span_pos": "10mm @ 250mm o.c.",
+        "status": "PASS"
+      },
+      {
+        "panel_id": "S-MEZZ-2",
+        "floor_level": "MEZZ",
+        "lx_m": 5.0,
+        "ly_m": 6.0,
+        "thickness_mm": 130.0,
+        "short_span_cont_neg": "10mm @ 175mm o.c.",
+        "short_span_disc_neg": "10mm @ 275mm o.c.",
+        "short_span_pos": "10mm @ 250mm o.c.",
+        "long_span_neg": "10mm @ 175mm o.c.",
+        "long_span_pos": "10mm @ 250mm o.c.",
+        "status": "PASS"
+      },
+      {
+        "panel_id": "S-2F-1",
+        "floor_level": "2F",
+        "lx_m": 5.0,
+        "ly_m": 6.0,
+        "thickness_mm": 130.0,
+        "short_span_cont_neg": "10mm @ 175mm o.c.",
+        "short_span_disc_neg": "10mm @ 275mm o.c.",
+        "short_span_pos": "10mm @ 250mm o.c.",
+        "long_span_neg": "10mm @ 175mm o.c.",
+        "long_span_pos": "10mm @ 250mm o.c.",
+        "status": "PASS"
+      },
+      {
+        "panel_id": "S-2F-2",
+        "floor_level": "2F",
+        "lx_m": 5.0,
+        "ly_m": 6.0,
+        "thickness_mm": 130.0,
+        "short_span_cont_neg": "10mm @ 175mm o.c.",
+        "short_span_disc_neg": "10mm @ 275mm o.c.",
+        "short_span_pos": "10mm @ 250mm o.c.",
+        "long_span_neg": "10mm @ 175mm o.c.",
+        "long_span_pos": "10mm @ 250mm o.c.",
+        "status": "PASS"
+      }
+    ],
+    "stair_inputs": [],
+    "stair_designs": [],
+    "strap_footing_designs": [],
+    "roof_truss_inputs": [],
+    "roof_truss_designs": [],
+    "validation_issues": [
+      {
+        "severity": "warning",
+        "code": "SMRF_SCWB_FAIL",
+        "message": "8 beam-column joint(s) failed NSCP Sec. 418.7.3 Strong-Column/Weak-Beam check (min Sum(Mnc)/Sum(Mnb) = 0.47 < 1.20). Use Auto-Resolve with Enforce SCWB >= 1.20 or upsize columns.",
+        "entity_ids": [
+          "N7",
+          "N19",
+          "N4",
+          "N8",
+          "N12",
+          "N16",
+          "N20",
+          "N24"
+        ]
+      }
+    ],
+    "engineer_approved": false,
+    "approved_at": null,
+    "approved_by": null,
+    "approved_git_commit": null,
+    "approved_verification_run_id": null,
+    "approved_release_gate": null,
+    "approved_unverified_override": false,
+    "approved_override_reason": null
+  },
+  "reporting": {
+    "generated_at": null,
+    "signatory": {
+      "engineer_name": "",
+      "title": "Civil / Structural Engineer",
+      "prc_license_no": "",
+      "prc_validity": "",
+      "ptr_no": "",
+      "ptr_date": "",
+      "ptr_place": "",
+      "tin": "",
+      "project_owner": "",
+      "project_address": "",
+      "geotech_report_ref": "Pending geotechnical / soil boring report (required for >= 3 storeys per NBCP Sec. 302-5)"
+    },
+    "bom_params": {
+      "region_preset": "car_baguio",
+      "concrete_waste_pct": 5.0,
+      "rebar_waste_splice_pct": 12.0,
+      "commercial_bar_length_m": 6.0,
+      "tie_wire_pct_of_rebar": 1.5,
+      "rate_concrete_php_m3": 6500.0,
+      "rate_rebar_php_kg": 52.0,
+      "rate_tie_wire_php_kg": 95.0,
+      "rate_formwork_php_m2": 650.0,
+      "rate_chb_wall_php_m2": 950.0,
+      "rate_structural_steel_php_kg": 95.0,
+      "labor_pct_of_materials": 35.0,
+      "labor_concrete_pct": null,
+      "labor_rebar_pct": null,
+      "labor_formwork_pct": null,
+      "include_chb_masonry": true
+    },
+    "options": {
+      "template_preset": "obo_executive",
+      "appendix_depth": "compact",
+      "include_toc": true,
+      "include_compliance_scorecard": true,
+      "include_engineering_charts": true,
+      "include_prc_ptr_attachments": true,
+      "include_load_combinations": true,
+      "include_full_member_schedules": true,
+      "include_bom_cost_estimate": true,
+      "include_staad_snippet": false,
+      "include_detailing_plates": true,
+      "include_highlighted_3d_views": true,
+      "include_owner_conforme": true,
+      "custom_disclaimer": "",
+      "revision_history": [],
+      "report_revision": "Rev. 0 — For Building Permit Submission"
+    },
+    "bom": null,
+    "readiness_warnings": []
+  },
+  "cad_drawings": {
+    "generated_at": null,
+    "options": {
+      "sheet_size": "A1",
+      "plan_scale": 100,
+      "detail_scale": 25,
+      "sheet_prefix": "S",
+      "include_general_notes": true,
+      "include_foundation_plan": true,
+      "include_framing_plans": true,
+      "include_schedules": true,
+      "include_typical_details": true,
+      "preset": "a1_permit_set",
+      "dwg_version": "ACAD2013",
+      "sheets": []
+    },
+    "sheets": [],
+    "total_entities": 0,
+    "layers": [],
+    "warnings": [],
+    "available_items": []
+  },
+  "revisions": [],
+  "soil_investigation": {
+    "report_ref": "",
+    "allowable_bearing_kpa": 150.0,
+    "soil_unit_weight_kn_m3": 18.0,
+    "embedment_depth_m": 1.5,
+    "water_table_depth_m": null,
+    "friction_angle_deg": 30.0,
+    "cohesion_kpa": 0.0,
+    "subgrade_modulus_ks_kn_m3": 18000.0
+  },
+  "foundation_system": "isolated_combined",
+  "merged_footing_groups": []
+}
