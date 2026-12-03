@@ -57,6 +57,7 @@ def test_auth_enabled_gates_api_and_isolates_per_user_storage(tmp_path, monkeypa
     monkeypatch.setenv("AUTH_ENABLED", "true")
     monkeypatch.setenv("AUTH_SECRET", "test-secret-key-0123456789abcdef")
     monkeypatch.setenv("BETA_USERS", "Alice:alicepass, bob : bobpass, bad user:x, malformed")
+    monkeypatch.setenv("AUTH_ROLES", "alice:engineer,paul:engineer")
     monkeypatch.setenv("BOT_API_KEY", "super-bot-key-xyz")
     monkeypatch.setenv("BOT_API_USER", "Paul")
 
@@ -145,3 +146,27 @@ def test_auth_enabled_gates_api_and_isolates_per_user_storage(tmp_path, monkeypa
     r_out = alice_client.post("/api/auth/logout")
     assert r_out.status_code == 200
     assert alice_client.get("/api/projects").status_code == 401
+
+
+def test_auth_enabled_unmapped_user_defaults_to_viewer_and_blocked_from_approval(tmp_path, monkeypatch):
+    vol = tmp_path / "rbac_default_vol"
+    monkeypatch.setenv("DATA_DIR", str(vol))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_SECRET", "test-secret-key-0123456789abcdef")
+    monkeypatch.setenv("BETA_USERS", "carol:carolpass")
+    monkeypatch.delenv("AUTH_ROLES", raising=False)
+
+    carol_client = TestClient(app)
+    r_login = carol_client.post("/api/auth/login", json={"username": "carol", "password": "carolpass"})
+    assert r_login.status_code == 200
+
+    me = carol_client.get("/api/auth/me")
+    assert me.status_code == 200
+    assert me.json() == {"auth_enabled": True, "authenticated": True, "username": "carol", "role": "viewer"}
+
+    r_save = carol_client.post("/api/projects", json=_sample_project("VIEWER-01", "Viewer Project"))
+    assert r_save.status_code == 200
+
+    r_approve = carol_client.post("/api/projects/VIEWER-01/design/approve")
+    assert r_approve.status_code == 403
+    assert "viewer" in r_approve.json()["detail"].lower()

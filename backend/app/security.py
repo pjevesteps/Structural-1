@@ -8,11 +8,12 @@ magic-byte inspection for uploaded engineering files (.pdf, .dxf, .dwg, .std, .a
 from __future__ import annotations
 
 from pathlib import Path
-from fastapi import HTTPException
+from fastapi import HTTPException, UploadFile
 
 MAX_PDF_UPLOAD_BYTES = 50 * 1024 * 1024    # 50 MB
 MAX_CAD_UPLOAD_BYTES = 50 * 1024 * 1024    # 50 MB
 MAX_STAAD_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
+UPLOAD_CHUNK_BYTES = 64 * 1024             # 64 KB
 
 
 def sanitize_filename(filename: str | None, fallback: str = "upload.bin") -> str:
@@ -56,3 +57,51 @@ def validate_upload_bytes(
             detail="Uploaded file failed PDF header validation (missing %PDF- signature).",
         )
     return safe_name
+
+
+async def read_upload_limited(
+    upload: UploadFile,
+    max_bytes: int,
+    allowed_exts: tuple[str, ...],
+    *,
+    fallback_name: str = "upload.bin",
+    require_pdf_magic: bool = False,
+    chunk_size: int = UPLOAD_CHUNK_BYTES,
+) -> tuple[str, bytes]:
+    """
+    Validate filename/extension first, then read an UploadFile in 64 KB chunks,
+    raising HTTP 413 immediately if payload exceeds max_bytes before buffering all bytes.
+    """
+    safe_name = sanitize_filename(upload.filename, fallback=fallback_name)
+    ext = Path(safe_name).suffix.lower()
+    allowed_norm = tuple(e.lower() for e in allowed_exts)
+    if ext not in allowed_norm:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type '{ext or 'none'}'. Allowed: {', '.join(allowed_norm)}.",
+        )
+
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(chunk_size)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            max_mb = max_bytes / (1024 * 1024)
+            raise HTTPException(
+                status_code=413,
+                detail=f"Uploaded file exceeds maximum allowed size ({max_mb:.0f} MB).",
+            )
+        chunks.append(chunk)
+
+    data = b"".join(chunks)
+    if not data:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if require_pdf_magic and not data[:8].startswith(b"%PDF-"):
+        raise HTTPException(
+            status_code=400,
+            detail="Uploaded file failed PDF header validation (missing %PDF- signature).",
+        )
+    return safe_name, data

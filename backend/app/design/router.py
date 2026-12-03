@@ -85,14 +85,13 @@ def auto_resolve_design(project_id: str, payload: AutoResolveRequest | None = No
 @router.post("/upload-anl", response_model=AnalysisDesignState)
 async def upload_staad_anl(project_id: str, file: UploadFile = File(...)):
     project = _load_or_404(project_id)
-    raw_bytes = await file.read()
-    from ..security import MAX_STAAD_UPLOAD_BYTES, validate_upload_bytes
+    from ..security import MAX_STAAD_UPLOAD_BYTES, read_upload_limited
 
-    safe_name = validate_upload_bytes(
-        file.filename or "uploaded.anl",
-        raw_bytes,
-        allowed_exts=(".anl", ".txt"),
-        max_bytes=MAX_STAAD_UPLOAD_BYTES,
+    safe_name, raw_bytes = await read_upload_limited(
+        file,
+        MAX_STAAD_UPLOAD_BYTES,
+        (".anl", ".txt"),
+        fallback_name="uploaded.anl",
     )
     anl_text = raw_bytes.decode("utf-8", errors="replace")
 
@@ -555,14 +554,13 @@ async def benchmark_staad_vs_dsm(project_id: str, file: UploadFile = File(...)):
     3D DSM solver on the exact same project model, returning metric-by-metric % variance.
     """
     project = _load_or_404(project_id)
-    raw_bytes = await file.read()
-    from ..security import MAX_STAAD_UPLOAD_BYTES, validate_upload_bytes
+    from ..security import MAX_STAAD_UPLOAD_BYTES, read_upload_limited
 
-    safe_name = validate_upload_bytes(
-        file.filename or "benchmark.anl",
-        raw_bytes,
-        allowed_exts=(".anl", ".txt"),
-        max_bytes=MAX_STAAD_UPLOAD_BYTES,
+    safe_name, raw_bytes = await read_upload_limited(
+        file,
+        MAX_STAAD_UPLOAD_BYTES,
+        (".anl", ".txt"),
+        fallback_name="benchmark.anl",
     )
     anl_text = raw_bytes.decode("utf-8", errors="replace")
 

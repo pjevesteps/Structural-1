@@ -50,7 +50,7 @@ server {
 ASEO persists projects atomically (`temp file → flush → fsync → os.replace`) with 3 rolling per-project backups under `<DATA_DIR>/backups/<project_id>/` and automatic recovery if a primary JSON is corrupted.
 
 ### Automated Backup & Restore Drill Script
-Run the built-in operational drill script (archives `<DATA_DIR>`, verifies `audit_log.jsonl` SHA-256 hash chain, validates every restored `ProjectState` JSON in an isolated temp folder, and checks the `VERIFIED_RELEASE` gate):
+Run the built-in operational drill script (archives `<DATA_DIR>`, verifies the tamper-evident `audit_log.jsonl` SHA-256 hash chain, validates every restored `ProjectState` JSON in an isolated temp folder, and checks the `VERIFIED_RELEASE` gate):
 
 ```bash
 python scripts/backup_and_verify.py --out-dir /var/backups/aseo
@@ -61,7 +61,7 @@ python scripts/backup_and_verify.py --out-dir /var/backups/aseo
 2. Retain at least 30 daily + 12 monthly archives.
 3. Quarterly restore test: extract into a staging volume, boot ASEO, and verify:
    - `GET /api/health` returns `200 OK`
-   - `GET /api/verification/audit-integrity` returns `{"valid": true}` (confirms `audit_log.jsonl` SHA-256 hash chain is intact)
+   - `GET /api/verification/audit-integrity` returns `{"valid": true}` (confirms the tamper-evident `audit_log.jsonl` SHA-256 hash chain is intact)
    - `POST /api/verification/run` returns `"release_gate": "VERIFIED_RELEASE"` (`15/15`)
 
 ---

@@ -87,18 +87,32 @@ def _handle_error(exc: Exception) -> HTTPException:
 
 @router.post("/upload-cad", response_model=ImportDocumentState)
 async def upload_cad_plan_plural(project_id: str, file: UploadFile = File(...)):
+    from ..security import MAX_CAD_UPLOAD_BYTES, read_upload_limited
+
+    safe_name, content = await read_upload_limited(
+        file,
+        MAX_CAD_UPLOAD_BYTES,
+        (".dxf", ".dwg"),
+        fallback_name="plan.dxf",
+    )
     try:
-        content = await file.read()
-        return cad_importer.upload_cad_plan(project_id, file.filename or "plan.dxf", content)
+        return cad_importer.upload_cad_plan(project_id, safe_name, content)
     except Exception as exc:
         raise _handle_error(exc)
 
 
 @router.post("/upload-staad", response_model=ImportDocumentState)
 async def upload_staad_file(project_id: str, file: UploadFile = File(...)):
+    from ..security import MAX_STAAD_UPLOAD_BYTES, read_upload_limited
+
+    safe_name, content = await read_upload_limited(
+        file,
+        MAX_STAAD_UPLOAD_BYTES,
+        (".std", ".txt"),
+        fallback_name="model.std",
+    )
     try:
-        content = await file.read()
-        return staad_importer.upload_staad_model(project_id, file.filename or "model.std", content)
+        return staad_importer.upload_staad_model(project_id, safe_name, content)
     except Exception as exc:
         raise _handle_error(exc)
 
@@ -110,14 +124,13 @@ async def upload_pdf_plan(
     append: bool = Query(False),
     doc_id: str | None = Query(None),
 ):
-    from ..security import MAX_PDF_UPLOAD_BYTES, validate_upload_bytes
+    from ..security import MAX_PDF_UPLOAD_BYTES, read_upload_limited
 
-    content = await file.read()
-    safe_name = validate_upload_bytes(
-        file.filename or ("appended.pdf" if append else "plan.pdf"),
-        content,
-        allowed_exts=(".pdf",),
-        max_bytes=MAX_PDF_UPLOAD_BYTES,
+    safe_name, content = await read_upload_limited(
+        file,
+        MAX_PDF_UPLOAD_BYTES,
+        (".pdf",),
+        fallback_name="appended.pdf" if append else "plan.pdf",
         require_pdf_magic=True,
     )
     try:

@@ -77,7 +77,7 @@ def get_role_for_user(username: str | None) -> str:
         mapped = get_user_roles().get(norm)
         if mapped:
             return mapped
-    return "engineer"
+    return "viewer" if is_auth_enabled() else "engineer"
 
 
 def get_current_role() -> str:
