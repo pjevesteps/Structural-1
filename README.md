@@ -102,6 +102,7 @@ On Windows you can also launch both servers together with `.\start_dev.ps1`.
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — System architecture, deterministic vs. AI boundary, and module directory map
 - [docs/ENGINEERING_BASIS.md](docs/ENGINEERING_BASIS.md) — Versioned NSCP 2015 / ACI 318 governing equations and design basis
+- [docs/VALIDATION_MATRIX.md](docs/VALIDATION_MATRIX.md) — Formal feature-by-feature Validation Traceability Matrix (clauses, targets, errors, tolerances)
 - [docs/LIMITATIONS.md](docs/LIMITATIONS.md) — Explicit analytical limitations and mandatory manual-check register
 - [docs/TESTING.md](docs/TESTING.md) — Running the 15 runtime V&V benchmarks, 21 V&V pytest tests, 133-test backend suite, and Playwright E2E
 - [docs/API.md](docs/API.md) — Complete REST API endpoint reference

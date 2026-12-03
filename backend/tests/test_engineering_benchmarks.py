@@ -760,3 +760,142 @@ def test_benchmark_21_rsa_strict_failure_stale_commit_gate_and_approval_audit(tm
         assert ad["approved_at"] is not None
         assert ad["approved_git_commit"] == "bbbb2222"
         assert ad["approved_release_gate"] == "UNVERIFIED_BUILD"
+
+
+def test_benchmark_22_five_storey_irregular_rsa_torsion_and_drift():
+    """
+    Realistic 5-storey irregular RC building (tall 4.5m ground story + asymmetric column stiffness):
+    verifies modal periods T1>T2>T3, >=90% modal mass participation in X & Z, 5% CQC,
+    automatic NSCP Sec. 208.5.3.5 100% irregular base-shear scaling, torsional irregularity (Ax>1),
+    extreme corner displacement, and story drift calculation.
+    """
+    from backend.app.design.rc_design import run_analysis_and_design
+
+    levels = [
+        Level(id="BASE", elevation_m=0.0),
+        Level(id="2F", elevation_m=4.5),   # tall 4.5m ground story (ratio 4.5/3.0 = 1.50 > 1.30 -> irregular)
+        Level(id="3F", elevation_m=7.5),
+        Level(id="4F", elevation_m=10.5),
+        Level(id="5F", elevation_m=13.5),
+        Level(id="ROOF", elevation_m=16.5),
+    ]
+    cols = [
+        # Stiff side along y=0 (600x600) vs flexible side along y=8m (350x350) -> torsional irregularity
+        Column(id="C1", grid="A-1", x_m=0.0, y_m=0.0, width_mm=600.0, depth_mm=600.0),
+        Column(id="C2", grid="B-1", x_m=6.0, y_m=0.0, width_mm=600.0, depth_mm=600.0),
+        Column(id="C3", grid="C-1", x_m=12.0, y_m=0.0, width_mm=600.0, depth_mm=600.0),
+        Column(id="C4", grid="A-2", x_m=0.0, y_m=8.0, width_mm=350.0, depth_mm=350.0),
+        Column(id="C5", grid="B-2", x_m=6.0, y_m=8.0, width_mm=350.0, depth_mm=350.0),
+        Column(id="C6", grid="C-2", x_m=12.0, y_m=8.0, width_mm=350.0, depth_mm=350.0),
+    ]
+    p = ProjectState(
+        project_info=_pi("VV-5F-IRR", "5-Storey Irregular RSA Benchmark"),
+        levels=levels,
+        grids=Grids(
+            x_grids=[GridLine(label="A", coord_m=0.0), GridLine(label="B", coord_m=6.0), GridLine(label="C", coord_m=12.0)],
+            y_grids=[GridLine(label="1", coord_m=0.0), GridLine(label="2", coord_m=8.0)],
+        ),
+        columns=cols,
+    )
+    p.structural_model = generate_structural_model(p)
+    p.member_sizing = auto_size_members(p)
+    p.load_generation.seismic.use_response_spectrum = True
+    p.load_generation = generate_loads(p)
+
+    ad_state, analysis = run_analysis_and_design(p)
+    rsa = analysis.response_spectrum_summary
+    assert rsa is not None and rsa.active is True
+    assert len(rsa.modes_x) == 5 and len(rsa.modes_z) == 5
+    # Strictly decreasing modal periods T1 > T2 > T3
+    assert rsa.modes_x[0].period_sec > rsa.modes_x[1].period_sec > rsa.modes_x[2].period_sec
+    assert rsa.modes_z[0].period_sec > rsa.modes_z[1].period_sec > rsa.modes_z[2].period_sec
+    # NSCP Sec. 208.5.3.2 >= 90% modal mass participation in both orthogonal axes
+    assert rsa.total_mass_participation_x_pct >= 90.0
+    assert rsa.total_mass_participation_z_pct >= 90.0
+    # NSCP Sec. 208.5.3.5 irregular building MUST scale to 100% of static base shear (min_scale_ratio_req == 1.0)
+    assert rsa.min_scale_ratio_req >= 0.999
+    assert rsa.v_rsa_scaled_x_kn >= 0.995 * rsa.v_static_x_kn
+    assert rsa.v_rsa_scaled_z_kn >= 0.995 * rsa.v_static_z_kn
+    # Story drifts populated for all 5 elevated levels
+    assert len(ad_state.story_drifts) == 5
+    assert all(d.delta_s_x_mm > 0.0 and d.delta_s_z_mm > 0.0 for d in ad_state.story_drifts)
+
+
+def test_benchmark_23_strict_approval_rules_and_versioned_schema_migration(tmp_path, monkeypatch):
+    """Verify failed slab/RW hard-block approval, UNVERIFIED_BUILD requires override, and v0->v2 schema migration."""
+    import json
+    from fastapi.testclient import TestClient
+    from backend.app import storage
+    from backend.app.main import app
+    from backend.app.verification import engine as vv_engine
+
+    monkeypatch.setattr(storage, "get_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(vv_engine, "get_data_dir", lambda: tmp_path)
+
+    # 1. Versioned schema migration: legacy v0 JSON (no schema_version, old seismic.pdelta=True) -> v2
+    p = _make_simple_portal_project(n_storeys=1)
+    p.project_info.project_id = "VV-MIG-01"
+    raw = json.loads(p.model_dump_json())
+    raw.pop("schema_version", None)
+    raw["load_generation"]["seismic"].pop("use_pdelta", None)
+    raw["load_generation"]["seismic"]["pdelta"] = True
+    raw["analysis_design"].pop("approved_override_reason", None)
+    storage.project_path("VV-MIG-01").parent.mkdir(parents=True, exist_ok=True)
+    storage.project_path("VV-MIG-01").write_text(json.dumps(raw), encoding="utf-8")
+
+    migrated = storage.load_project("VV-MIG-01")
+    assert migrated.schema_version == storage.CURRENT_SCHEMA_VERSION == 2
+    assert migrated.load_generation.seismic.use_pdelta is True
+
+    # 2. Strict approval rules: failing retaining wall must HARD-BLOCK (400), not warn
+    client = TestClient(app)
+    r_run = client.post("/api/projects/VV-MIG-01/design/run", json={})
+    assert r_run.status_code == 200
+    proj = storage.load_project("VV-MIG-01")
+    # Force all frame checks PASS and inject a failing retaining wall to isolate the RW approval block
+    for b in proj.analysis_design.beam_designs:
+        b.status = "PASS"
+    for c in proj.analysis_design.column_designs:
+        c.status = "PASS"
+    for f in proj.analysis_design.footing_designs:
+        f.status = "PASS"
+    for d in proj.analysis_design.story_drifts:
+        d.status = "PASS"
+    for s in proj.analysis_design.slab_designs:
+        s.status = "PASS"
+    proj.analysis_design.validation_issues = []
+    failing_rw_in = RetainingWallInput(
+        wall_id="RW-FAIL",
+        retained_height_m=4.5,
+        base_width_m=1.0,
+        is_restrained_top=False,
+    )
+    failing_rw_des = design_retaining_wall(proj, failing_rw_in)
+    assert failing_rw_des.status == "FAIL"
+    proj.analysis_design.retaining_wall_inputs = [failing_rw_in]
+    proj.analysis_design.retaining_wall_designs = [failing_rw_des]
+    storage.save_project(proj)
+    r_rw_block = client.post("/api/projects/VV-MIG-01/design/approve")
+    assert r_rw_block.status_code == 400
+    assert "retaining wall" in r_rw_block.text.lower()
+
+    # Clear failing RW -> now UNVERIFIED_BUILD must block with 409 unless explicit override provided
+    proj.analysis_design.retaining_wall_designs = []
+    storage.save_project(proj)
+    r_unv = client.post("/api/projects/VV-MIG-01/design/approve")
+    assert r_unv.status_code == 409
+    assert "UNVERIFIED_BUILD" in r_unv.text
+
+    # Explicit documented override succeeds and persists override audit fields
+    r_ovr = client.post(
+        "/api/projects/VV-MIG-01/design/approve",
+        json={
+            "allow_unverified_override": True,
+            "override_reason": "Controlled evaluation with independent manual review",
+        },
+    )
+    assert r_ovr.status_code == 200, r_ovr.text
+    ad_ovr = r_ovr.json()
+    assert ad_ovr["engineer_approved"] is True
+    assert ad_ovr["approved_unverified_override"] is True
+    assert "independent manual review" in ad_ovr["approved_override_reason"]

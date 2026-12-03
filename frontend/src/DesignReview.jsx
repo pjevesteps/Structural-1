@@ -634,20 +634,42 @@ export default function DesignReview({ project, onClose, onUpdated }) {
     try {
       const updated = await apiJson(`/api/projects/${pid}/design/approve`, {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ allow_unverified_override: false, override_reason: "" }),
       });
       setFullProject((prev) => (prev ? { ...prev, analysis_design: updated } : prev));
-      const failSlabs = (updated?.slab_designs || []).filter((s) => s.status === "FAIL").length;
-      const failRws = (updated?.retaining_wall_designs || []).filter((r) => r.status === "FAIL").length;
-      const warnParts = [];
-      if (failSlabs > 0) warnParts.push(`${failSlabs} failing slab(s)`);
-      if (failRws > 0) warnParts.push(`${failRws} failing retaining wall(s)`);
-      setNotice(
-        warnParts.length
-          ? `Engineer approval recorded with advisory warning: ${warnParts.join(" and ")} remain — review or run Auto-Resolve.`
-          : "Engineer approval recorded for Module 06 Analysis & RC Design."
-      );
+      setNotice("Engineer approval recorded for Module 06 Analysis & RC Design.");
       if (onUpdated) await onUpdated();
     } catch (err) {
+      if (String(err.message || "").includes("UNVERIFIED_BUILD")) {
+        const reason = window.prompt(
+          "Software Release Gate is UNVERIFIED_BUILD.\n\n" +
+            "Recommended: Click Cancel and run the V&V Center first.\n" +
+            "Or enter a documented override justification (min 10 chars) to record a controlled-evaluation approval:",
+          ""
+        );
+        if (reason && reason.trim().length >= 10) {
+          try {
+            const updated = await apiJson(`/api/projects/${pid}/design/approve`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                allow_unverified_override: true,
+                override_reason: reason.trim(),
+              }),
+            });
+            setFullProject((prev) => (prev ? { ...prev, analysis_design: updated } : prev));
+            setNotice(
+              `Engineer approval recorded with documented UNVERIFIED_BUILD override: "${reason.trim()}"`
+            );
+            if (onUpdated) await onUpdated();
+            return;
+          } catch (overrideErr) {
+            setError(overrideErr.message);
+            return;
+          }
+        }
+      }
       setError(err.message);
     } finally {
       setBusy(false);

@@ -397,15 +397,11 @@ def test_approval_emits_slab_and_retaining_wall_warning_issues(tmp_path, monkeyp
     ad, _ = run_analysis_and_design(p)
     p.analysis_design = ad
     issue_codes = {iss.code: iss.severity for iss in ad.validation_issues}
-    assert issue_codes.get("SLAB_FAIL") == "warning"
-    assert issue_codes.get("RETAINING_WALL_FAIL") == "warning"
+    assert issue_codes.get("SLAB_FAIL") == "error"
+    assert issue_codes.get("RETAINING_WALL_FAIL") == "error"
 
     storage.save_project(p)
     client = TestClient(app)
     resp = client.post(f"/api/projects/{p.project_info.project_id}/design/approve")
-    assert resp.status_code == 200, resp.text
-    approved = resp.json()
-    assert approved["engineer_approved"] is True
-    approved_codes = {iss["code"]: iss["severity"] for iss in approved["validation_issues"]}
-    assert approved_codes.get("SLAB_FAIL") == "warning"
-    assert approved_codes.get("RETAINING_WALL_FAIL") == "warning"
+    assert resp.status_code == 400, resp.text
+    assert "cannot approve" in resp.text.lower()

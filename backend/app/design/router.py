@@ -109,8 +109,14 @@ async def upload_staad_anl(project_id: str, file: UploadFile = File(...)):
     return state
 
 
+class DesignApproveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    allow_unverified_override: bool = False
+    override_reason: str = ""
+
+
 @router.post("/approve", response_model=AnalysisDesignState)
-def approve_design(project_id: str):
+def approve_design(project_id: str, body: DesignApproveRequest | None = None):
     project = _load_or_404(project_id)
     ad = project.analysis_design
     if ad.generated_at is None:
@@ -119,25 +125,7 @@ def approve_design(project_id: str):
             detail="Analysis & RC design have not been run yet. Run Module 06 first.",
         )
 
-    errors = [iss for iss in ad.validation_issues if iss.severity == "error"]
-    failing_members = (
-        sum(1 for b in ad.beam_designs if b.status == "FAIL")
-        + sum(1 for c in ad.column_designs if c.status == "FAIL")
-        + sum(1 for f in ad.footing_designs if f.status == "FAIL")
-        + sum(1 for d in ad.story_drifts if d.status == "FAIL")
-    )
-    if errors or failing_members > 0:
-        detail = (
-            errors[0].message
-            if errors
-            else f"{failing_members} failing drift/member/footing check(s) remain."
-        )
-        raise HTTPException(
-            status_code=400,
-            detail=f"Cannot approve design while failing checks remain: {detail}",
-        )
-
-    # Refresh non-blocking advisory warnings for slabs and retaining walls
+    # Refresh blocking error diagnostics for slabs and retaining walls
     ad.validation_issues = [
         iss
         for iss in ad.validation_issues
@@ -147,10 +135,10 @@ def approve_design(project_id: str):
     if fail_slabs:
         ad.validation_issues.append(
             DesignCheckIssue(
-                severity="warning",
+                severity="error",
                 code="SLAB_FAIL",
                 message=(
-                    f"{len(fail_slabs)} slab panel(s) did not pass NSCP 2015 thickness/flexure checks "
+                    f"{len(fail_slabs)} slab panel(s) failed NSCP 2015 thickness/flexure checks "
                     f"({', '.join(s.panel_id for s in fail_slabs[:5])}). "
                     "Increase slab thickness in Module 04 or run Auto-Resolve."
                 ),
@@ -160,14 +148,34 @@ def approve_design(project_id: str):
     if fail_rws:
         ad.validation_issues.append(
             DesignCheckIssue(
-                severity="warning",
+                severity="error",
                 code="RETAINING_WALL_FAIL",
                 message=(
-                    f"{len(fail_rws)} retaining wall(s) did not pass stability/strength checks "
+                    f"{len(fail_rws)} retaining wall(s) failed stability/strength checks "
                     f"({', '.join(rw.wall_id for rw in fail_rws[:5])}). "
                     "Increase base width/stem thickness or run Auto-Resolve."
                 ),
             )
+        )
+
+    errors = [iss for iss in ad.validation_issues if iss.severity == "error"]
+    failing_members = (
+        sum(1 for b in ad.beam_designs if b.status == "FAIL")
+        + sum(1 for c in ad.column_designs if c.status == "FAIL")
+        + sum(1 for f in ad.footing_designs if f.status == "FAIL")
+        + sum(1 for d in ad.story_drifts if d.status == "FAIL")
+        + len(fail_slabs)
+        + len(fail_rws)
+    )
+    if errors or failing_members > 0:
+        detail = (
+            errors[0].message
+            if errors
+            else f"{failing_members} failing structural strength/stability check(s) remain."
+        )
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot approve design while failing checks remain: {detail}",
         )
 
     from datetime import datetime, timezone
@@ -175,13 +183,33 @@ def approve_design(project_id: str):
     from ..verification.engine import get_git_commit_sha, get_verification_status
 
     vv_status = get_verification_status()
+    gate = vv_status.get("release_gate", "UNVERIFIED_BUILD")
+    req = body or DesignApproveRequest()
+    override_used = False
+    override_reason: str | None = None
+
+    if gate != "VERIFIED_RELEASE":
+        if not req.allow_unverified_override or len(req.override_reason.strip()) < 10:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Software Release Gate is {gate}. Run the Engineering Verification Center "
+                    "(V&V Center) to certify this build, or provide allow_unverified_override=true "
+                    "with a documented override_reason (min 10 chars) for controlled evaluation."
+                ),
+            )
+        override_used = True
+        override_reason = req.override_reason.strip()
+
     latest_vv = vv_status.get("latest_run") or {}
     ad.engineer_approved = True
     ad.approved_at = datetime.now(timezone.utc).isoformat()
     ad.approved_by = current_user.get() or "local_engineer"
     ad.approved_git_commit = get_git_commit_sha()
     ad.approved_verification_run_id = latest_vv.get("run_id")
-    ad.approved_release_gate = vv_status.get("release_gate", "UNVERIFIED_BUILD")
+    ad.approved_release_gate = gate
+    ad.approved_unverified_override = override_used
+    ad.approved_override_reason = override_reason
     storage.save_project(project)
     return ad
 

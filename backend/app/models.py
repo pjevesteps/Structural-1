@@ -854,6 +854,8 @@ class AnalysisDesignState(BaseModel):
     approved_git_commit: str | None = None
     approved_verification_run_id: str | None = None
     approved_release_gate: str | None = None
+    approved_unverified_override: bool = False
+    approved_override_reason: str | None = None
 
 
 class EngineerSignatory(BaseModel):
@@ -1057,6 +1059,7 @@ class ChbWallLine(BaseModel):
 
 class ProjectState(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    schema_version: int = Field(default=2, ge=1)
     project_info: ProjectInfo
     levels: list[Level]
     grids: Grids = Field(default_factory=Grids)

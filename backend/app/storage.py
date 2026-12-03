@@ -195,13 +195,61 @@ def save_project(project: ProjectState):
     )
 
 
+CURRENT_SCHEMA_VERSION = 2
+
+
+def _migrate_v0_to_v1(data: dict) -> dict:
+    """v0 -> v1: Normalize legacy pre-versioned seismic flags & missing top-level containers."""
+    lg = data.get("load_generation")
+    if isinstance(lg, dict):
+        seis = lg.get("seismic")
+        if isinstance(seis, dict) and "pdelta" in seis and "use_pdelta" not in seis:
+            seis["use_pdelta"] = bool(seis.pop("pdelta"))
+    data.setdefault("revisions", [])
+    data["schema_version"] = 1
+    return data
+
+
+def _migrate_v1_to_v2(data: dict) -> dict:
+    """v1 -> v2: Ensure analysis_design approval audit fields exist with safe defaults."""
+    ad = data.get("analysis_design")
+    if isinstance(ad, dict):
+        ad.setdefault("approved_at", None)
+        ad.setdefault("approved_by", None)
+        ad.setdefault("approved_git_commit", None)
+        ad.setdefault("approved_verification_run_id", None)
+        ad.setdefault("approved_release_gate", None)
+        ad.setdefault("approved_unverified_override", False)
+        ad.setdefault("approved_override_reason", None)
+    data["schema_version"] = 2
+    return data
+
+
+SCHEMA_MIGRATIONS = {
+    0: _migrate_v0_to_v1,
+    1: _migrate_v1_to_v2,
+}
+
+
 def _migrate_project_dict(raw: dict) -> dict:
-    """Normalize legacy ProjectState JSON payloads before strict Pydantic validation."""
+    """
+    Run sequential, idempotent project schema migrations from persisted schema_version
+    up to CURRENT_SCHEMA_VERSION before strict Pydantic validation.
+    """
     if not isinstance(raw, dict):
         return raw
     data = dict(raw)
-    # Strip legacy top-level schema_version metadata if present from older exports
-    data.pop("schema_version", None)
+    try:
+        ver = int(data.get("schema_version", 0) or 0)
+    except (TypeError, ValueError):
+        ver = 0
+    while ver < CURRENT_SCHEMA_VERSION:
+        fn = SCHEMA_MIGRATIONS.get(ver)
+        if fn is None:
+            break
+        data = fn(data)
+        ver = int(data.get("schema_version", ver + 1))
+    data["schema_version"] = max(ver, CURRENT_SCHEMA_VERSION)
     return data
 
 

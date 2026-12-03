@@ -1281,7 +1281,7 @@ def _build_state_from_results(
     if fail_slab_ids:
         issues.append(
             DesignCheckIssue(
-                severity="warning",
+                severity="error",
                 code="SLAB_FAIL",
                 message=(
                     f"{len(fail_slab_ids)} slab panel(s) failed thickness/flexure check "
@@ -1294,7 +1294,7 @@ def _build_state_from_results(
     if fail_rw_ids:
         issues.append(
             DesignCheckIssue(
-                severity="warning",
+                severity="error",
                 code="RETAINING_WALL_FAIL",
                 message=(
                     f"{len(fail_rw_ids)} retaining wall(s) failed stability/structural check "
