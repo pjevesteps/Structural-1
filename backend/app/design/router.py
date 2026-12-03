@@ -531,25 +531,25 @@ async def benchmark_staad_vs_dsm(project_id: str, file: UploadFile = File(...)):
     m_dsm = _extract_benchmark_metrics(dsm_state)
 
     metric_defs = [
-        ("sum_ry_asd_kn", "Total Support Reaction Sum(Ry, ASD)", "kN"),
-        ("max_ry_asd_kn", "Peak Support Reaction (Max Ry, ASD)", "kN"),
-        ("max_drift_ratio", "Peak Inelastic Story Drift Ratio", "ratio"),
-        ("max_beam_mu_neg_knm", "Governing Beam Negative Moment (Mu-)", "kN·m"),
-        ("max_beam_mu_pos_knm", "Governing Beam Positive Moment (Mu+)", "kN·m"),
-        ("max_beam_vu_kn", "Governing Beam Factored Shear (Vu)", "kN"),
-        ("max_col_pu_kn", "Governing Column Factored Axial (Pu)", "kN"),
-        ("max_col_mu_knm", "Governing Column Biaxial Moment (Mu)", "kN·m"),
-        ("beam_pass_pct", "RC Beam Pass Rate", "%"),
-        ("col_pass_pct", "RC Column Pass Rate", "%"),
+        ("sum_ry_asd_kn", "Total Support Reaction Sum(Ry, ASD)", "kN", 2.0),
+        ("max_ry_asd_kn", "Peak Support Reaction (Max Ry, ASD)", "kN", 5.0),
+        ("max_drift_ratio", "Peak Inelastic Story Drift Ratio", "ratio", 10.0),
+        ("max_beam_mu_neg_knm", "Governing Beam Negative Moment (Mu-)", "kN·m", 10.0),
+        ("max_beam_mu_pos_knm", "Governing Beam Positive Moment (Mu+)", "kN·m", 10.0),
+        ("max_beam_vu_kn", "Governing Beam Factored Shear (Vu)", "kN", 10.0),
+        ("max_col_pu_kn", "Governing Column Factored Axial (Pu)", "kN", 5.0),
+        ("max_col_mu_knm", "Governing Column Biaxial Moment (Mu)", "kN·m", 10.0),
+        ("beam_pass_pct", "RC Beam Pass Rate", "%", 5.0),
+        ("col_pass_pct", "RC Column Pass Rate", "%", 5.0),
     ]
     rows = []
-    for key, label, unit in metric_defs:
+    for key, label, unit, tol_pct in metric_defs:
         v_s = m_staad[key]
         v_d = m_dsm[key]
         denom = max(abs(v_s), 1e-6)
         diff_pct = ((v_d - v_s) / denom) * 100.0 if abs(v_s) > 1e-6 else (0.0 if abs(v_d) <= 1e-6 else 100.0)
         abs_p = abs(diff_pct)
-        verdict = "MATCH" if abs_p <= 10.0 else ("CLOSE" if abs_p <= 20.0 else "CHECK")
+        verdict = "MATCH" if abs_p <= tol_pct else ("CLOSE" if abs_p <= tol_pct * 2.0 else "CHECK")
         rows.append(
             {
                 "key": key,
@@ -558,13 +558,85 @@ async def benchmark_staad_vs_dsm(project_id: str, file: UploadFile = File(...)):
                 "staad_value": v_s,
                 "dsm_value": v_d,
                 "diff_pct": round(diff_pct, 1),
+                "tolerance_pct": tol_pct,
                 "verdict": verdict,
             }
         )
+
+    # Result completeness validation (matched supports, beams, columns vs DSM model)
+    s_sup_ids = {r.node_id for r in staad_state.support_reactions}
+    d_sup_ids = {r.node_id for r in dsm_state.support_reactions}
+    s_beam_map = {b.member_id: b for b in staad_state.beam_designs}
+    d_beam_map = {b.member_id: b for b in dsm_state.beam_designs}
+    s_col_map = {c.member_id: c for c in staad_state.column_designs}
+    d_col_map = {c.member_id: c for c in dsm_state.column_designs}
+
+    matched_sup = len(s_sup_ids & d_sup_ids)
+    matched_beams = len(set(s_beam_map) & set(d_beam_map))
+    matched_cols = len(set(s_col_map) & set(d_col_map))
+    expected_total = len(d_sup_ids) + len(d_beam_map) + len(d_col_map)
+    matched_total = matched_sup + matched_beams + matched_cols
+    completeness_pct = round(100.0 * matched_total / max(expected_total, 1), 1)
+    completeness_status = "COMPLETE" if completeness_pct >= 80.0 else "INCOMPLETE"
+
+    # Individual member-by-member comparison (top 15 highest-variance beams & columns)
+    member_comparisons = []
+    for mid in sorted(set(s_beam_map) & set(d_beam_map)):
+        sb, db = s_beam_map[mid], d_beam_map[mid]
+        s_mu = max(sb.mu_neg_start_knm, sb.mu_neg_end_knm, sb.mu_pos_mid_knm)
+        d_mu = max(db.mu_neg_start_knm, db.mu_neg_end_knm, db.mu_pos_mid_knm)
+        if s_mu > 1.0 or d_mu > 1.0:
+            dp = ((d_mu - s_mu) / max(abs(s_mu), 1e-6)) * 100.0 if abs(s_mu) > 1e-6 else 100.0
+            verdict = "MATCH" if abs(dp) <= 10.0 else ("CLOSE" if abs(dp) <= 20.0 else "CHECK")
+            member_comparisons.append({
+                "member_id": mid,
+                "member_type": "Beam",
+                "section_id": db.section_id,
+                "floor_level": db.floor_level,
+                "metric": "Peak Mu (kN·m)",
+                "staad_value": round(s_mu, 2),
+                "dsm_value": round(d_mu, 2),
+                "diff_pct": round(dp, 1),
+                "tolerance_pct": 10.0,
+                "verdict": verdict,
+            })
+
+    for mid in sorted(set(s_col_map) & set(d_col_map)):
+        sc, dc = s_col_map[mid], d_col_map[mid]
+        if sc.pu_max_kn > 1.0 or dc.pu_max_kn > 1.0:
+            dp = ((dc.pu_max_kn - sc.pu_max_kn) / max(abs(sc.pu_max_kn), 1e-6)) * 100.0 if abs(sc.pu_max_kn) > 1e-6 else 100.0
+            verdict = "MATCH" if abs(dp) <= 5.0 else ("CLOSE" if abs(dp) <= 10.0 else "CHECK")
+            member_comparisons.append({
+                "member_id": mid,
+                "member_type": "Column",
+                "section_id": dc.section_id,
+                "floor_level": dc.floor_level,
+                "metric": "Max Pu (kN)",
+                "staad_value": round(sc.pu_max_kn, 2),
+                "dsm_value": round(dc.pu_max_kn, 2),
+                "diff_pct": round(dp, 1),
+                "tolerance_pct": 5.0,
+                "verdict": verdict,
+            })
+
+    member_comparisons.sort(key=lambda x: abs(x["diff_pct"]), reverse=True)
 
     return {
         "filename": file.filename or "benchmark.anl",
         "rows": rows,
         "match_count": sum(1 for r in rows if r["verdict"] == "MATCH"),
         "total_metrics": len(rows),
+        "completeness": {
+            "status": completeness_status,
+            "completeness_pct": completeness_pct,
+            "supports_matched": matched_sup,
+            "supports_expected": len(d_sup_ids),
+            "beams_matched": matched_beams,
+            "beams_expected": len(d_beam_map),
+            "columns_matched": matched_cols,
+            "columns_expected": len(d_col_map),
+        },
+        "member_comparisons": member_comparisons[:15],
+        "member_match_count": sum(1 for m in member_comparisons if m["verdict"] == "MATCH"),
+        "member_total_compared": len(member_comparisons),
     }

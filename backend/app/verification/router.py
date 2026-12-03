@@ -1,0 +1,46 @@
+from fastapi import APIRouter
+from fastapi.responses import Response
+
+from .engine import (
+    build_verification_pdf,
+    get_verification_status,
+    run_verification_suite,
+)
+
+router = APIRouter(prefix="/api/verification", tags=["verification"])
+
+
+@router.get("/status")
+def api_verification_status():
+    """Return latest verification run, release gate status, and persisted run history."""
+    return get_verification_status()
+
+
+@router.post("/run")
+def api_verification_run():
+    """Execute the full independent V&V benchmark suite live and persist the result."""
+    latest = run_verification_suite(persist=True)
+    status = get_verification_status()
+    status["latest_run"] = latest
+    return status
+
+
+@router.get("/report/pdf")
+def api_verification_report_pdf():
+    """
+    Download the A4 Software Verification & Validation Certificate PDF.
+    If no run has been recorded yet, executes the live V&V suite first.
+    UNVERIFIED_BUILD runs are watermarked accordingly and never presented as verified.
+    """
+    status = get_verification_status()
+    latest = status.get("latest_run")
+    if latest is None:
+        latest = run_verification_suite(persist=True)
+    pdf_bytes = build_verification_pdf(latest)
+    gate_tag = "VERIFIED" if latest.get("release_gate") == "VERIFIED_RELEASE" else "UNVERIFIED"
+    filename = f"ASEO_VV_Certificate_{latest.get('run_id', 'RUN')}_{gate_tag}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

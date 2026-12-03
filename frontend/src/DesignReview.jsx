@@ -831,7 +831,24 @@ export default function DesignReview({ project, onClose, onUpdated }) {
             <div>
               <strong>STAAD.Pro vs. Built-In 3D DSM Benchmark Comparison</strong>
               <small style={{ display: "block", color: "#94a3b8" }}>
-                File: {benchmarkResult.filename} · {benchmarkResult.match_count}/{benchmarkResult.total_metrics} metrics within 10% tolerance
+                File: {benchmarkResult.filename} · {benchmarkResult.match_count}/{benchmarkResult.total_metrics} global metrics within tolerance
+                {benchmarkResult.completeness && (
+                  <>
+                    {" · "}
+                    <span
+                      className={`status-pill ${
+                        benchmarkResult.completeness.status === "COMPLETE" ? "pass" : "warn"
+                      }`}
+                      style={{ marginLeft: 4 }}
+                    >
+                      {benchmarkResult.completeness.status} ({benchmarkResult.completeness.completeness_pct}%)
+                    </span>
+                    {" "}
+                    (Supports {benchmarkResult.completeness.supports_matched}/{benchmarkResult.completeness.supports_expected},
+                    Beams {benchmarkResult.completeness.beams_matched}/{benchmarkResult.completeness.beams_expected},
+                    Cols {benchmarkResult.completeness.columns_matched}/{benchmarkResult.completeness.columns_expected})
+                  </>
+                )}
               </small>
             </div>
             <button type="button" className="mini-btn" onClick={() => setBenchmarkResult(null)}>
@@ -846,6 +863,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                   <th style={{ textAlign: "right" }}>STAAD.Pro (.anl)</th>
                   <th style={{ textAlign: "right" }}>Built-In 3D DSM</th>
                   <th style={{ textAlign: "right" }}>Variance (%)</th>
+                  <th style={{ textAlign: "right" }}>Tolerance</th>
                   <th style={{ textAlign: "center" }}>Verdict</th>
                 </tr>
               </thead>
@@ -862,6 +880,9 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                     <td style={{ textAlign: "right" }}>
                       {r.diff_pct >= 0 ? `+${r.diff_pct}%` : `${r.diff_pct}%`}
                     </td>
+                    <td style={{ textAlign: "right", color: "#94a3b8" }}>
+                      ±{r.tolerance_pct ?? 10}%
+                    </td>
                     <td style={{ textAlign: "center" }}>
                       <span
                         className={`status-pill ${
@@ -876,6 +897,56 @@ export default function DesignReview({ project, onClose, onUpdated }) {
               </tbody>
             </table>
           </div>
+          {(benchmarkResult.member_comparisons || []).length > 0 && (
+            <div style={{ marginTop: 12 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6, color: "#cbd5e1" }}>
+                Individual Member-by-Member Comparison (Top {benchmarkResult.member_comparisons.length} Variance Members ·{" "}
+                {benchmarkResult.member_match_count}/{benchmarkResult.member_total_compared} within tolerance)
+              </div>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Member</th>
+                      <th>Section / Floor</th>
+                      <th>Metric</th>
+                      <th style={{ textAlign: "right" }}>STAAD</th>
+                      <th style={{ textAlign: "right" }}>3D DSM</th>
+                      <th style={{ textAlign: "right" }}>Variance</th>
+                      <th style={{ textAlign: "center" }}>Verdict</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {benchmarkResult.member_comparisons.map((mc) => (
+                      <tr key={`${mc.member_type}-${mc.member_id}`}>
+                        <td>
+                          {mc.member_type} #{mc.member_id}
+                        </td>
+                        <td>
+                          {mc.section_id} ({mc.floor_level})
+                        </td>
+                        <td>{mc.metric}</td>
+                        <td style={{ textAlign: "right" }}>{Number(mc.staad_value).toLocaleString()}</td>
+                        <td style={{ textAlign: "right" }}>{Number(mc.dsm_value).toLocaleString()}</td>
+                        <td style={{ textAlign: "right" }}>
+                          {mc.diff_pct >= 0 ? `+${mc.diff_pct}%` : `${mc.diff_pct}%`}
+                        </td>
+                        <td style={{ textAlign: "center" }}>
+                          <span
+                            className={`status-pill ${
+                              mc.verdict === "MATCH" ? "pass" : mc.verdict === "CLOSE" ? "warn" : "fail"
+                            }`}
+                          >
+                            {mc.verdict}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
       {autoLog && (

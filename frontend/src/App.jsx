@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "rea
 import { MODULE_IDS, STATUS_LABELS, deriveModuleStatuses } from "./utils/moduleStatus.js";
 
 const EngineerProfileModal = lazy(() => import("./EngineerProfileModal.jsx"));
+const VerificationCenter = lazy(() => import("./VerificationCenter.jsx"));
 const ProjectManagement = lazy(() => import("./ProjectManagement.jsx"));
 const PdfImporter = lazy(() => import("./PdfImporter.jsx"));
 const GeometryBuilder = lazy(() => import("./GeometryBuilder.jsx"));
@@ -55,6 +56,8 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [showModule01, setShowModule01] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showVerificationModal, setShowVerificationModal] = useState(false);
+  const [verificationGate, setVerificationGate] = useState("UNVERIFIED_BUILD");
   const [importProject, setImportProject] = useState(null);
   const [geometryProject, setGeometryProject] = useState(null);
   const [sizingProject, setSizingProject] = useState(null);
@@ -256,6 +259,20 @@ export default function App() {
     window.addEventListener("sao:unauthorized", onUnauthorized);
     return () => window.removeEventListener("sao:unauthorized", onUnauthorized);
   }, [authEnabled]);
+
+  useEffect(() => {
+    if (authEnabled && !authenticated) return undefined;
+    let cancelled = false;
+    fetch("/api/verification/status", { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d?.release_gate) setVerificationGate(d.release_gate);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authEnabled, authenticated]);
 
   // Close the user dropdown on outside click / Escape
   useEffect(() => {
@@ -681,6 +698,29 @@ export default function App() {
           </div>
         </div>
         <div className="cmd-actions">
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setShowVerificationModal(true)}
+            title="Open Engineering Verification & Validation (V&V) Center"
+            data-testid="vv-center-button"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              borderColor: verificationGate === "VERIFIED_RELEASE" ? "#10b981" : "#f59e0b",
+            }}
+          >
+            <span>V&amp;V Center</span>
+            <span
+              className={`status-pill ${
+                verificationGate === "VERIFIED_RELEASE" ? "pass" : "warn"
+              }`}
+              style={{ fontSize: 10, padding: "1px 6px" }}
+            >
+              {verificationGate === "VERIFIED_RELEASE" ? "VERIFIED" : "UNVERIFIED"}
+            </span>
+          </button>
           {!activeWorkspace && (
             <button disabled={busy} onClick={() => setShowNewForm((v) => !v)}>
               + New Project
@@ -1293,6 +1333,17 @@ export default function App() {
           <EngineerProfileModal
             open={showProfileModal}
             onClose={() => setShowProfileModal(false)}
+          />
+        </Suspense>
+      )}
+      {showVerificationModal && (
+        <Suspense fallback={null}>
+          <VerificationCenter
+            open={showVerificationModal}
+            onClose={() => setShowVerificationModal(false)}
+            onStatusChange={(s) => {
+              if (s?.release_gate) setVerificationGate(s.release_gate);
+            }}
           />
         </Suspense>
       )}

@@ -1,0 +1,61 @@
+name: ASEO Continuous Integration & V&V Release Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-vv-and-tests:
+    name: Backend V&V Gate & Pytest Suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Run Independent Engineering V&V Benchmark Suite (Release Gate)
+        run: |
+          pytest backend/tests/test_engineering_benchmarks.py -v
+
+      - name: Verify Live Runtime Verification Engine Gate
+        run: |
+          python -c "from backend.app.verification.engine import run_verification_suite; r = run_verification_suite(persist=False); assert r['release_gate'] == 'VERIFIED_RELEASE', r; print(f'VERIFIED_RELEASE: {r[\"passed_count\"]}/{r[\"total_count\"]} passed in {r[\"duration_ms\"]}ms')"
+
+      - name: Run Backend Analysis, Design & Reports Test Suite
+        run: |
+          pytest backend/tests/test_analysis_design.py backend/tests/test_reports_and_profile.py -v
+
+  frontend-build:
+    name: Frontend Vite Production Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build production bundle
+        run: npm run build

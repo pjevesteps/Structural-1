@@ -1058,13 +1058,22 @@ def _collect_design_issues(
                 max_ax_val = max(max_ax_val, ax)
                 tor_floors.append(f"{d.floor_level} (ratio={rmax:.2f}, Ax={ax:.2f})")
         if tor_floors:
+            applied_ax = any(
+                (v.get("ax_x", 1.0) > 1.001 or v.get("ax_z", 1.0) > 1.001)
+                for v in (analysis.torsional_ax_by_floor or {}).values()
+            )
+            ax_action_note = (
+                f"Accidental torsion M_ta was automatically amplified by Ax (max {max_ax_val:.2f}) inside the 3D DSM solve (NSCP Eq. 208-18)."
+                if applied_ax
+                else f"Amplify accidental torsion by Ax = {max_ax_val:.2f} in STAAD/ETABS (NSCP Eq. 208-18)."
+            )
             issues.append(
                 DesignCheckIssue(
                     severity="warning",
                     code="TORSIONAL_IRREGULARITY",
                     message=(
                         f"Torsional irregularity detected (Delta_max > 1.2*Delta_avg, NSCP Table 208-10) at "
-                        f"{', '.join(tor_floors)}. Amplify accidental torsion by Ax = {max_ax_val:.2f} (NSCP Sec. 208.5.6)."
+                        f"{', '.join(tor_floors)}. {ax_action_note}"
                     ),
                     entity_ids=[f.split(" ")[0] for f in tor_floors],
                 )

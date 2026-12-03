@@ -42,6 +42,7 @@ from .reports.bom_engine import (
     restore_revision_snapshot,
 )
 from .cad import router as cad_router
+from .verification import router as verification_router
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
@@ -106,6 +107,7 @@ app.include_router(loads_router)
 app.include_router(design_router)
 app.include_router(reports_router)
 app.include_router(cad_router)
+app.include_router(verification_router)
 
 
 class LoginRequest(BaseModel):

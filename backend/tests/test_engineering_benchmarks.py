@@ -557,3 +557,93 @@ def test_benchmark_16_nscp2015_response_spectrum_cqc_and_sdof_exact():
     assert rsa.total_mass_participation_z_pct >= 99.0
     assert rsa.v_rsa_scaled_x_kn >= 0.899 * rsa.v_static_x_kn
     assert rsa.v_rsa_scaled_z_kn >= 0.899 * rsa.v_static_z_kn
+
+
+def test_benchmark_17_portal_frame_exact_sway_and_ax_torsional_amplification():
+    """Verify VV-04 fixed-base portal frame exact sway (24EI/h^3) and VV-06 NSCP Eq. 208-18 Ax amplification in DSM."""
+    from backend.app.verification.engine import (
+        _vv04_portal_frame_exact_sway,
+        _vv06_ax_torsional_amplification,
+    )
+
+    r_portal = _vv04_portal_frame_exact_sway()
+    assert r_portal["status"] == "PASS", r_portal
+    assert r_portal["error_pct"] <= 2.0
+
+    r_ax = _vv06_ax_torsional_amplification()
+    assert r_ax["status"] == "PASS", r_ax
+    assert r_ax["computed_value"] > 1.05
+
+
+def test_benchmark_18_verification_center_engine_release_gate_and_pdf(tmp_path, monkeypatch):
+    """Verify runtime Verification Center API (/run, /status, /report/pdf) and strict Release Gate enforcement."""
+    from fastapi.testclient import TestClient
+    from backend.app import storage
+    from backend.app.main import app
+    from backend.app.verification.engine import evaluate_release_gate
+
+    monkeypatch.setattr(storage, "get_data_dir", lambda: tmp_path)
+    from backend.app.verification import engine as vv_engine
+    monkeypatch.setattr(vv_engine, "get_data_dir", lambda: tmp_path)
+
+    # Strict release gate must block incomplete or failed runs
+    gate_fail, _ = evaluate_release_gate(total_count=15, passed_count=14, failed_count=1)
+    assert gate_fail == "UNVERIFIED_BUILD"
+    gate_inc, _ = evaluate_release_gate(total_count=10, passed_count=10, failed_count=0)
+    assert gate_inc == "UNVERIFIED_BUILD"
+    gate_ok, _ = evaluate_release_gate(total_count=15, passed_count=15, failed_count=0)
+    assert gate_ok == "VERIFIED_RELEASE"
+
+    client = TestClient(app)
+    r_init = client.get("/api/verification/status")
+    assert r_init.status_code == 200
+    assert r_init.json()["release_gate"] == "UNVERIFIED_BUILD"
+
+    r_run = client.post("/api/verification/run")
+    assert r_run.status_code == 200
+    body = r_run.json()
+    assert body["release_gate"] == "VERIFIED_RELEASE", body
+    assert body["latest_run"]["passed_count"] == 15
+    assert body["latest_run"]["failed_count"] == 0
+    assert len(body["history"]) == 1
+
+    r_pdf = client.get("/api/verification/report/pdf")
+    assert r_pdf.status_code == 200
+    assert r_pdf.headers["content-type"] == "application/pdf"
+    assert r_pdf.content.startswith(b"%PDF")
+    assert "VERIFIED" in r_pdf.headers.get("content-disposition", "")
+
+
+def test_benchmark_19_staad_comparison_completeness_and_member_variance(tmp_path, monkeypatch):
+    """Verify upgraded STAAD comparison returns completeness validation, tolerances, and member_comparisons."""
+    from fastapi.testclient import TestClient
+    from backend.app import storage
+    from backend.app.main import app
+
+    monkeypatch.setattr(storage, "get_data_dir", lambda: tmp_path)
+    p = _make_simple_portal_project(span_x=6.0, span_z=5.0, height_m=3.5, n_storeys=1)
+    p.project_info.project_id = "VV-STAAD-COMP"
+    storage.save_project(p)
+
+    # Synthesize a minimal STAAD .anl output matching supports & members
+    support_lines = []
+    for n in p.structural_model.nodes:
+        if n.is_support:
+            support_lines.append(f"  {n.node_id:4d}     9          0.50        120.00          0.40        1.20        0.00        1.50")
+    anl_text = (
+        "SUPPORT REACTIONS -UNIT KN METE\n"
+        "JOINT  LOAD  FORCE-X  FORCE-Y  FORCE-Z  MOM-X  MOM-Y  MOM-Z\n"
+        + "\n".join(support_lines)
+        + "\n"
+    )
+    client = TestClient(app)
+    r = client.post(
+        "/api/projects/VV-STAAD-COMP/design/benchmark-staad",
+        files={"file": ("bench.anl", anl_text.encode("utf-8"), "text/plain")},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert "completeness" in body
+    assert body["completeness"]["supports_expected"] >= 4
+    assert all("tolerance_pct" in row for row in body["rows"])
+    assert "member_comparisons" in body

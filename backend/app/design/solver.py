@@ -94,6 +94,8 @@ class AnalysisResults:
     primary_vertical_applied_kn: dict[str, float] = field(default_factory=dict)
     # NSCP 2015 Sec. 208.5.3 Dynamic Modal & Response Spectrum Analysis summary
     response_spectrum_summary: ResponseSpectrumSummary | None = None
+    # NSCP 2015 Eq. 208-18 Torsional amplification factors Ax applied per floor in 3D DSM solve
+    torsional_ax_by_floor: dict[str, dict[str, float]] = field(default_factory=dict)
 
 
 def _rotation_matrix_3x3(
@@ -497,9 +499,22 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
             }
         )
 
-    # Apply Nodal Seismic Story Forces (EX+, EX-, EZ+, EZ-) — never apply to buried FTG_* nodes
-    if lg.seismic_summary is not None:
+    def _apply_seismic_story_forces(
+        story_forces_map: dict[str, tuple[float, float]],
+        ax_map: dict[str, tuple[float, float]] | None = None,
+    ) -> None:
+        """
+        Apply story seismic forces (EX+, EX-, EZ+, EZ-) with NSCP 2015 Sec. 208.5.6
+        5% accidental torsion M_ta = Ax * 0.05 * L_perp * F_i distributed as a
+        zero-net-sum force couple across diaphragm nodes (never buried FTG_* nodes).
+        """
+        for col_k in ("EX+", "EX-", "EZ+", "EZ-"):
+            F_glob[:, PRIMARY_IDX[col_k]] = 0.0
+        if lg.seismic_summary is None:
+            return
         for st in lg.seismic_summary.stories:
+            fx_story, fz_story = story_forces_map.get(st.floor_level, (st.fx_kn, st.fz_kn))
+            ax_x, ax_z = ax_map.get(st.floor_level, (1.0, 1.0)) if ax_map else (1.0, 1.0)
             lvl_nodes = [
                 n
                 for n in nodes
@@ -509,20 +524,17 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
             target_nodes = free_nodes if free_nodes else lvl_nodes
             if not target_nodes:
                 continue
-            fx_per = st.fx_kn / len(target_nodes)
-            # Apply NSCP 2015 Sec. 208.5.6 5% accidental torsion (M_ta = 0.05 * L_perp * F)
-            # distributed as a zero-net-sum force couple across diaphragm nodes
             n_t = len(target_nodes)
-            fx_per = st.fx_kn / n_t
-            fz_per = st.fz_kn / n_t
+            fx_per = fx_story / n_t
+            fz_per = fz_story / n_t
             zc = sum(n.z_m for n in target_nodes) / n_t
             xc = sum(n.x_m for n in target_nodes) / n_t
             lz_span = max(n.z_m for n in target_nodes) - min(n.z_m for n in target_nodes)
             lx_span = max(n.x_m for n in target_nodes) - min(n.x_m for n in target_nodes)
             sum_dz2 = sum((n.z_m - zc) ** 2 for n in target_nodes)
             sum_dx2 = sum((n.x_m - xc) ** 2 for n in target_nodes)
-            m_ta_x = 0.05 * lz_span * st.fx_kn
-            m_ta_z = 0.05 * lx_span * st.fz_kn
+            m_ta_x = ax_x * 0.05 * lz_span * fx_story
+            m_ta_z = ax_z * 0.05 * lx_span * fz_story
 
             for n in target_nodes:
                 base_dof = node_idx[n.node_id] * 6
@@ -532,6 +544,14 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
                 F_glob[base_dof + 0, PRIMARY_IDX["EX-"]] -= fx_per - dfx_tor
                 F_glob[base_dof + 2, PRIMARY_IDX["EZ+"]] += fz_per + dfz_tor
                 F_glob[base_dof + 2, PRIMARY_IDX["EZ-"]] -= fz_per - dfz_tor
+
+    # Apply Nodal Seismic Story Forces (EX+, EX-, EZ+, EZ-) — Pass 1 with Ax = 1.0
+    active_seismic_forces: dict[str, tuple[float, float]] = {}
+    if lg.seismic_summary is not None:
+        active_seismic_forces = {
+            st.floor_level: (st.fx_kn, st.fz_kn) for st in lg.seismic_summary.stories
+        }
+        _apply_seismic_story_forces(active_seismic_forces)
 
     # Apply Nodal Wind Story Forces (WX+, WX-, WZ+, WZ-) on windward face nodes — never buried FTG_* nodes
     if lg.wind_summary is not None:
@@ -649,37 +669,8 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
             )
             # When Dynamic RSA is enabled, drive EX+/EX-/EZ+/EZ- with CQC-scaled dynamic story forces
             if lg.seismic.use_response_spectrum and dyn_forces:
-                for col_k in ("EX+", "EX-", "EZ+", "EZ-"):
-                    F_glob[:, PRIMARY_IDX[col_k]] = 0.0
-                for st in lg.seismic_summary.stories:
-                    fx_dyn, fz_dyn = dyn_forces.get(st.floor_level, (st.fx_kn, st.fz_kn))
-                    lvl_nodes = [
-                        n for n in nodes
-                        if not n.floor_level.startswith("FTG_") and abs(n.y_m - st.elevation_m) <= 0.15
-                    ]
-                    free_lvl = [n for n in lvl_nodes if not n.is_support and n.support_type == "NONE"]
-                    target_nodes = free_lvl if free_lvl else lvl_nodes
-                    if not target_nodes:
-                        continue
-                    n_t = len(target_nodes)
-                    fx_per = fx_dyn / n_t
-                    fz_per = fz_dyn / n_t
-                    zc = sum(n.z_m for n in target_nodes) / n_t
-                    xc = sum(n.x_m for n in target_nodes) / n_t
-                    lz_span = max(n.z_m for n in target_nodes) - min(n.z_m for n in target_nodes)
-                    lx_span = max(n.x_m for n in target_nodes) - min(n.x_m for n in target_nodes)
-                    sum_dz2 = sum((n.z_m - zc) ** 2 for n in target_nodes)
-                    sum_dx2 = sum((n.x_m - xc) ** 2 for n in target_nodes)
-                    m_ta_x = 0.05 * lz_span * fx_dyn
-                    m_ta_z = 0.05 * lx_span * fz_dyn
-                    for n in target_nodes:
-                        base_dof = node_idx[n.node_id] * 6
-                        dfx_tor = (m_ta_x * (n.z_m - zc) / sum_dz2) if sum_dz2 > 1e-6 else 0.0
-                        dfz_tor = (m_ta_z * (n.x_m - xc) / sum_dx2) if sum_dx2 > 1e-6 else 0.0
-                        F_glob[base_dof + 0, PRIMARY_IDX["EX+"]] += fx_per + dfx_tor
-                        F_glob[base_dof + 0, PRIMARY_IDX["EX-"]] -= fx_per - dfx_tor
-                        F_glob[base_dof + 2, PRIMARY_IDX["EZ+"]] += fz_per + dfz_tor
-                        F_glob[base_dof + 2, PRIMARY_IDX["EZ-"]] -= fz_per - dfz_tor
+                active_seismic_forces = dict(dyn_forces)
+                _apply_seismic_story_forces(active_seismic_forces)
                 F_f = F_glob[free_dofs, :]
         except Exception:
             rsa_summary = None
@@ -691,6 +682,60 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
 
     U_glob = np.zeros((n_dof, n_prim), dtype=float)
     U_glob[free_dofs, :] = U_f
+
+    # NSCP 2015 Sec. 208.5.6 Eq. 208-18: Torsional Amplification Factor Ax
+    # Check Delta_max / Delta_avg per diaphragm; if > 1.20, amplify M_ta by Ax = min(3.0, (ratio/1.2)^2)
+    # and re-solve EX+/EX-/EZ+/EZ- BEFORE P-Delta so member demands & drifts reflect true amplified torsion.
+    torsional_ax_by_floor: dict[str, dict[str, float]] = {}
+    if lg.seismic_summary is not None and lg.seismic_summary.stories:
+        ax_map: dict[str, tuple[float, float]] = {}
+        needs_ax_resolve = False
+        for st in lg.seismic_summary.stories:
+            lvl_nodes = [
+                n
+                for n in nodes
+                if not n.floor_level.startswith("FTG_") and abs(n.y_m - st.elevation_m) <= 0.15
+            ]
+            free_lvl = [n for n in lvl_nodes if not n.is_support and n.support_type == "NONE"]
+            target_nodes = free_lvl if free_lvl else lvl_nodes
+            if len(target_nodes) < 4:
+                continue
+            dxs = [abs(float(U_glob[node_idx[n.node_id] * 6 + 0, PRIMARY_IDX["EX+"]])) for n in target_nodes]
+            dzs = [abs(float(U_glob[node_idx[n.node_id] * 6 + 2, PRIMARY_IDX["EZ+"]])) for n in target_nodes]
+            avg_dx = sum(dxs) / len(dxs)
+            max_dx = max(dxs)
+            avg_dz = sum(dzs) / len(dzs)
+            max_dz = max(dzs)
+            rx = (max_dx / avg_dx) if avg_dx > 1e-9 else 1.0
+            rz = (max_dz / avg_dz) if avg_dz > 1e-9 else 1.0
+            ax_x = min(3.0, (rx / 1.20) ** 2) if rx > 1.20 else 1.0
+            ax_z = min(3.0, (rz / 1.20) ** 2) if rz > 1.20 else 1.0
+            ax_map[st.floor_level] = (ax_x, ax_z)
+            torsional_ax_by_floor[st.floor_level] = {
+                "ax_x": round(ax_x, 3),
+                "ax_z": round(ax_z, 3),
+                "ratio_x": round(rx, 3),
+                "ratio_z": round(rz, 3),
+            }
+            if ax_x > 1.001 or ax_z > 1.001:
+                needs_ax_resolve = True
+
+        if needs_ax_resolve:
+            _apply_seismic_story_forces(active_seismic_forces, ax_map=ax_map)
+            F_f = F_glob[free_dofs, :]
+            lat_indices = [
+                PRIMARY_IDX["EX+"],
+                PRIMARY_IDX["EX-"],
+                PRIMARY_IDX["EZ+"],
+                PRIMARY_IDX["EZ-"],
+            ]
+            try:
+                u_lat_ax = np.linalg.solve(K_ff, F_f[:, lat_indices])
+                if np.all(np.isfinite(u_lat_ax)):
+                    for col_pos, p_idx in enumerate(lat_indices):
+                        U_glob[free_dofs, p_idx] = u_lat_ax[:, col_pos]
+            except np.linalg.LinAlgError:
+                pass
 
     # Optional P-Delta second-order geometric stiffness [K + K_G] (NSCP 2015 Sec. 208.10.3 / 406.6.4.4)
     if lg.seismic.use_pdelta:
@@ -936,6 +981,7 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
         primary_vertical_reactions_kn=prim_vert_rxn,
         primary_vertical_applied_kn={k: round(v, 3) for k, v in applied_vert.items()},
         response_spectrum_summary=rsa_summary,
+        torsional_ax_by_floor=torsional_ax_by_floor,
     )
 
 
