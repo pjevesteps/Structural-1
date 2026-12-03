@@ -1,11 +1,13 @@
 {
   "benchmark_slug": "06_retaining_wall_foundation",
   "anl_file": "model.anl",
-  "git_commit": "0c171df9",
-  "timestamp": "2026-12-03T13:57:54.351529+00:00",
+  "git_commit": "b23bbfc1",
+  "timestamp": "2026-12-03T16:51:55.510556+00:00",
   "completeness_pct": 100.0,
   "completeness_status": "COMPLETE",
-  "match_count": 6,
+  "match_count": 7,
+  "allowed_close_count": 1,
+  "unallowed_close_count": 0,
   "total_metrics": 8,
   "rows": [
     {
@@ -36,7 +38,8 @@
       "dsm_value": 0.376,
       "diff_pct": -17.0,
       "tolerance_pct": 10.0,
-      "verdict": "CLOSE"
+      "verdict": "CLOSE",
+      "documented_exception": "W_aseo=477.67 kN vs W_staad=568.45 kN (-15.97% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
     },
     {
       "key": "max_beam_mu_neg_knm",
@@ -52,11 +55,11 @@
       "key": "max_beam_mu_pos_knm",
       "metric": "Governing Beam Positive Moment (Mu+)",
       "unit": "kN-m",
-      "staad_value": 69.74,
+      "staad_value": 58.58,
       "dsm_value": 58.02,
-      "diff_pct": -16.81,
+      "diff_pct": -0.96,
       "tolerance_pct": 10.0,
-      "verdict": "CLOSE"
+      "verdict": "MATCH"
     },
     {
       "key": "max_beam_vu_kn",

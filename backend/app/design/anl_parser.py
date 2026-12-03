@@ -270,10 +270,23 @@ def parse_staad_anl(anl_text: str, project: ProjectState) -> AnalysisResults:
         if m_obj is None:
             continue
         length_m = max(float(m_obj.length_m or 0.0), 1e-6)
-        d1 = max(0.0, float(bl.d1_m or 0.0))
-        d2 = length_m if (bl.d2_m is None or bl.d2_m <= d1) else min(length_m, float(bl.d2_m))
+        if bl.load_shape == "UNI":
+            d1_raw = float(bl.d1_m or 0.0)
+            d2_raw = float(bl.d2_m or 0.0)
+            if abs(d1_raw) <= 1e-4 and abs(d2_raw) <= 1e-4:
+                d1, d2 = 0.0, length_m
+            else:
+                d1 = max(0.0, min(length_m, d1_raw))
+                d2 = length_m if d2_raw <= d1 else min(length_m, d2_raw)
+            w1 = float(bl.w1_kn_m)
+            w2 = w1
+        else:
+            d1 = max(0.0, min(length_m, float(bl.d1_m or 0.0)))
+            d2 = length_m if (bl.d2_m is None or bl.d2_m <= d1) else min(length_m, float(bl.d2_m))
+            w1 = float(bl.w1_kn_m)
+            w2 = float(bl.w2_kn_m)
         raw_wy_by_member.setdefault(bl.member_id, {}).setdefault(bl.load_case, []).append(
-            (d1, d2, float(bl.w1_kn_m), float(bl.w2_kn_m))
+            (d1, d2, w1, w2)
         )
 
     for mid, lc_list in forces_by_member.items():

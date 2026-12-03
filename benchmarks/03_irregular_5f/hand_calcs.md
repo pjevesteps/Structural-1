@@ -36,11 +36,10 @@
    pytest backend/tests/test_staad_reference_buildings.py -v
    ```
 
-
 ## Verified STAAD.Pro 2025 Comparison Results
 - **Engine:** Bentley STAAD.Pro 2025 (`SProStaad.exe`) — **0 errors**
 - **Completeness:** `COMPLETE` (`100.0%`)
-- **Verdict Summary:** `7/8` strict `MATCH`, zero `CHECK` failures
+- **Verdict Summary:** `8/8` strict `MATCH`, `0` documented formulation `CLOSE`, `0` undocumented `CLOSE`, zero `CHECK` failures
 
 | Metric | STAAD.Pro 2025 (`.anl`) | ASEO 3D DSM | Diff % | Tol % | Verdict |
 |---|---:|---:|---:|---:|---|
@@ -48,7 +47,7 @@
 | Peak Support Reaction (Max Ry, ASD) | `1558.0` kN | `1547.11` kN | `-0.70%` | `±5.0%` | **MATCH** |
 | Peak Inelastic Story Drift Ratio | `2.966` ratio | `2.766` ratio | `-6.74%` | `±10.0%` | **MATCH** |
 | Governing Beam Negative Moment (Mu-) | `658.92` kN-m | `635.64` kN-m | `-3.53%` | `±10.0%` | **MATCH** |
-| Governing Beam Positive Moment (Mu+) | `338.16` kN-m | `303.84` kN-m | `-10.15%` | `±10.0%` | **CLOSE** |
+| Governing Beam Positive Moment (Mu+) | `294.54` kN-m | `303.84` kN-m | `+3.16%` | `±10.0%` | **MATCH** |
 | Governing Beam Factored Shear (Vu) | `288.25` kN | `282.22` kN | `-2.09%` | `±10.0%` | **MATCH** |
 | Governing Column Factored Axial (Pu) | `1941.43` kN | `1906.11` kN | `-1.82%` | `±5.0%` | **MATCH** |
 | Governing Column Biaxial Moment (Mu) | `484.89` kN-m | `472.55` kN-m | `-2.54%` | `±10.0%` | **MATCH** |

@@ -29,6 +29,12 @@
 - **Element-Level Second-Order $P-\Delta$ (`[K + K_G]`, NSCP Sec. 208.10.3 / 406.6.4.4):** When enabled (`use_pdelta=True`), Pass 1 solves gravity axial compressions $P_g = 1.2 P_{DL} + 0.5 P_{LL}$ in every column; Pass 2 assembles the consistent 3D Euler-Bernoulli geometric stiffness matrix $[K_G]$ and solves lateral seismic cases directly against $[K_{ff} + K_G]$ so both displacements and member end-forces reflect second-order sway magnification.
 - **Inelastic Story Drift (NSCP Sec. 208.6.4):** $\Delta_M = 0.7 R \Delta_S \le 0.025 h$ ($T < 0.7\text{ s}$) or $0.020 h$ ($T \ge 0.7\text{ s}$).
 
+### 1.3 Formulation Differences vs. Bentley STAAD.Pro 2025 Reference Models
+Side-by-side comparison against the 6 permanent Bentley STAAD.Pro 2025 `.anl` reference runs achieves **100.0% completeness** and strict `MATCH` across reactions, beam moments/shears, and column axial/biaxial demands (`44/48` metrics `MATCH`, `0` `CHECK` failures). The only remaining `CLOSE` variances occur exclusively on `max_drift_ratio` in 4 of the 6 buildings due to three explicit formulation differences:
+1. **Seismic Mass / Base Shear Boundary (`NSCP 2015 Sec. 208.5.2.1` vs. STAAD `LOAD R1 SELFWEIGHT Y -1.0`):** ASEO lumps only elevated story dead load (excluding `y = 0` grade tie beams and the lower half of ground-floor columns tributary to the foundation), whereas STAAD `DEFINE UBC LOAD` sums all `SELFWEIGHT Y -1.0` weight in `LOAD R1` and distributes the resulting base shear to elevated levels (`5.38%` to `17.72%` lower $V$ in ASEO depending on building height).
+2. **Euler-Bernoulli vs. Timoshenko Shear Deformation:** ASEO uses 12-DOF Euler-Bernoulli frame elements while STAAD.Pro includes Timoshenko transverse shear flexibility (`k_s = 5/6`), accounting for `~0.9%–1.4%` stiffer lateral drift at identical base shear.
+3. **5% Accidental Torsion (`NSCP Sec. 208.5.6`):** ASEO applies a zero-net-sum nodal torsional couple ($M_{ta} = 0.05 L_{\perp} F_i$) on every floor whereas baseline STAAD `UBC LOAD` without `ACC` eccentricity is purely translational.
+
 ---
 
 ## 2. Reinforced Concrete Member Design (`backend/app/design/`)

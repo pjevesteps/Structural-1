@@ -1,11 +1,13 @@
 {
   "benchmark_slug": "05_split_level_mezzanine",
   "anl_file": "model.anl",
-  "git_commit": "0c171df9",
-  "timestamp": "2026-12-03T13:57:54.119835+00:00",
+  "git_commit": "b23bbfc1",
+  "timestamp": "2026-12-03T16:51:55.253721+00:00",
   "completeness_pct": 100.0,
   "completeness_status": "COMPLETE",
   "match_count": 8,
+  "allowed_close_count": 0,
+  "unallowed_close_count": 0,
   "total_metrics": 8,
   "rows": [
     {

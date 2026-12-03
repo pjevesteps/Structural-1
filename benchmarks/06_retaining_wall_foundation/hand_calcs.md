@@ -33,11 +33,10 @@
    pytest backend/tests/test_staad_reference_buildings.py -v
    ```
 
-
 ## Verified STAAD.Pro 2025 Comparison Results
 - **Engine:** Bentley STAAD.Pro 2025 (`SProStaad.exe`) — **0 errors**
 - **Completeness:** `COMPLETE` (`100.0%`)
-- **Verdict Summary:** `6/8` strict `MATCH`, zero `CHECK` failures
+- **Verdict Summary:** `7/8` strict `MATCH`, `1` documented formulation `CLOSE`, `0` undocumented `CLOSE`, zero `CHECK` failures
 
 | Metric | STAAD.Pro 2025 (`.anl`) | ASEO 3D DSM | Diff % | Tol % | Verdict |
 |---|---:|---:|---:|---:|---|
@@ -45,7 +44,10 @@
 | Peak Support Reaction (Max Ry, ASD) | `181.34` kN | `179.92` kN | `-0.78%` | `±5.0%` | **MATCH** |
 | Peak Inelastic Story Drift Ratio | `0.453` ratio | `0.376` ratio | `-17.00%` | `±10.0%` | **CLOSE** |
 | Governing Beam Negative Moment (Mu-) | `99.62` kN-m | `95.51` kN-m | `-4.13%` | `±10.0%` | **MATCH** |
-| Governing Beam Positive Moment (Mu+) | `69.74` kN-m | `58.02` kN-m | `-16.81%` | `±10.0%` | **CLOSE** |
+| Governing Beam Positive Moment (Mu+) | `58.58` kN-m | `58.02` kN-m | `-0.96%` | `±10.0%` | **MATCH** |
 | Governing Beam Factored Shear (Vu) | `89.39` kN | `87.85` kN | `-1.72%` | `±10.0%` | **MATCH** |
 | Governing Column Factored Axial (Pu) | `207.17` kN | `197.18` kN | `-4.82%` | `±5.0%` | **MATCH** |
 | Governing Column Biaxial Moment (Mu) | `70.3` kN-m | `66.73` kN-m | `-5.08%` | `±10.0%` | **MATCH** |
+
+### Documented Formulation Exceptions
+- `max_drift_ratio` (`-17.00%`): W_aseo=477.67 kN vs W_staad=568.45 kN (-15.97% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation.

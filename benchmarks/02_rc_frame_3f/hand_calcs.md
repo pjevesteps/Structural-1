@@ -34,11 +34,10 @@ Regular 2×2 bay, 3-storey RC SMRF building (11.0 m × 9.0 m, H = 9.9 m) for mul
    pytest backend/tests/test_staad_reference_buildings.py -v
    ```
 
-
 ## Verified STAAD.Pro 2025 Comparison Results
 - **Engine:** Bentley STAAD.Pro 2025 (`SProStaad.exe`) — **0 errors**
 - **Completeness:** `COMPLETE` (`100.0%`)
-- **Verdict Summary:** `6/8` strict `MATCH`, zero `CHECK` failures
+- **Verdict Summary:** `7/8` strict `MATCH`, `1` documented formulation `CLOSE`, `0` undocumented `CLOSE`, zero `CHECK` failures
 
 | Metric | STAAD.Pro 2025 (`.anl`) | ASEO 3D DSM | Diff % | Tol % | Verdict |
 |---|---:|---:|---:|---:|---|
@@ -46,7 +45,10 @@ Regular 2×2 bay, 3-storey RC SMRF building (11.0 m × 9.0 m, H = 9.9 m) for mul
 | Peak Support Reaction (Max Ry, ASD) | `569.04` kN | `568.63` kN | `-0.07%` | `±5.0%` | **MATCH** |
 | Peak Inelastic Story Drift Ratio | `1.044` ratio | `0.937` ratio | `-10.25%` | `±10.0%` | **CLOSE** |
 | Governing Beam Negative Moment (Mu-) | `158.84` kN-m | `152.67` kN-m | `-3.88%` | `±10.0%` | **MATCH** |
-| Governing Beam Positive Moment (Mu+) | `74.67` kN-m | `62.35` kN-m | `-16.50%` | `±10.0%` | **CLOSE** |
+| Governing Beam Positive Moment (Mu+) | `63.99` kN-m | `62.35` kN-m | `-2.56%` | `±10.0%` | **MATCH** |
 | Governing Beam Factored Shear (Vu) | `106.99` kN | `104.62` kN | `-2.22%` | `±10.0%` | **MATCH** |
 | Governing Column Factored Axial (Pu) | `639.64` kN | `630.8` kN | `-1.38%` | `±5.0%` | **MATCH** |
 | Governing Column Biaxial Moment (Mu) | `130.83` kN-m | `127.88` kN-m | `-2.25%` | `±10.0%` | **MATCH** |
+
+### Documented Formulation Exceptions
+- `max_drift_ratio` (`-10.25%`): W_aseo=2428.01 kN vs W_staad=2679.95 kN (-9.40% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation.

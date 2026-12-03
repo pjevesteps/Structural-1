@@ -34,11 +34,10 @@ Plan-asymmetric 3-storey RC building (650×650 stiff line vs 300×300 flexible l
    pytest backend/tests/test_staad_reference_buildings.py -v
    ```
 
-
 ## Verified STAAD.Pro 2025 Comparison Results
 - **Engine:** Bentley STAAD.Pro 2025 (`SProStaad.exe`) — **0 errors**
 - **Completeness:** `COMPLETE` (`100.0%`)
-- **Verdict Summary:** `7/8` strict `MATCH`, zero `CHECK` failures
+- **Verdict Summary:** `7/8` strict `MATCH`, `1` documented formulation `CLOSE`, `0` undocumented `CLOSE`, zero `CHECK` failures
 
 | Metric | STAAD.Pro 2025 (`.anl`) | ASEO 3D DSM | Diff % | Tol % | Verdict |
 |---|---:|---:|---:|---:|---|
@@ -50,3 +49,6 @@ Plan-asymmetric 3-storey RC building (650×650 stiff line vs 300×300 flexible l
 | Governing Beam Factored Shear (Vu) | `234.54` kN | `230.52` kN | `-1.71%` | `±10.0%` | **MATCH** |
 | Governing Column Factored Axial (Pu) | `949.49` kN | `932.29` kN | `-1.81%` | `±5.0%` | **MATCH** |
 | Governing Column Biaxial Moment (Mu) | `282.22` kN-m | `274.62` kN-m | `-2.69%` | `±10.0%` | **MATCH** |
+
+### Documented Formulation Exceptions
+- `max_drift_ratio` (`-10.15%`): W_aseo=2622.32 kN vs W_staad=2885.99 kN (-9.14% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation.

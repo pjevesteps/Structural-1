@@ -43,6 +43,32 @@ TOLERANCE_SPECS = [
     ("max_col_mu_knm", "Governing Column Biaxial Moment (Mu)", "kN-m", 10.0),
 ]
 
+# Documented formulation-based CLOSE exceptions (strictly capped by |diff_pct|).
+# Non-listed metrics MUST meet strict MATCH tolerances in CI.
+_DRIFT_EXC_REASON = (
+    "NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns "
+    "from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight "
+    "for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
+)
+ALLOWED_CLOSE_EXCEPTIONS: dict[tuple[str, str], dict[str, Any]] = {
+    ("01_portal_1f", "max_drift_ratio"): {
+        "max_abs_diff_pct": 20.0,
+        "reason": f"W_aseo=414.85 kN vs W_staad=504.23 kN (-17.72% V); {_DRIFT_EXC_REASON}",
+    },
+    ("02_rc_frame_3f", "max_drift_ratio"): {
+        "max_abs_diff_pct": 12.0,
+        "reason": f"W_aseo=2428.01 kN vs W_staad=2679.95 kN (-9.40% V); {_DRIFT_EXC_REASON}",
+    },
+    ("04_torsional_irregular", "max_drift_ratio"): {
+        "max_abs_diff_pct": 12.0,
+        "reason": f"W_aseo=2622.32 kN vs W_staad=2885.99 kN (-9.14% V); {_DRIFT_EXC_REASON}",
+    },
+    ("06_retaining_wall_foundation", "max_drift_ratio"): {
+        "max_abs_diff_pct": 18.5,
+        "reason": f"W_aseo=477.67 kN vs W_staad=568.45 kN (-15.97% V); {_DRIFT_EXC_REASON}",
+    },
+}
+
 
 def discover_staad_benchmarks(root: Path = BENCHMARKS_DIR) -> list[tuple[Path, Path, Path]]:
     """Return list of (folder, aseo_model_json, staad_anl) tuples for populated benchmark folders."""
@@ -72,12 +98,15 @@ def evaluate_staad_reference(model_json: Path, anl_path: Path, write_report: boo
     m_dsm = _extract_benchmark_metrics(dsm_state)
 
     rows = []
+    allowed_close_count = 0
+    unallowed_close_count = 0
+    slug = model_json.parent.name
     for key, label, unit, tol in TOLERANCE_SPECS:
         vs, vd = float(m_staad[key]), float(m_dsm[key])
         denom = max(abs(vs), 1e-6)
         diff_pct = ((vd - vs) / denom) * 100.0 if abs(vs) > 1e-6 else (0.0 if abs(vd) <= 1e-6 else 100.0)
         verdict = "MATCH" if abs(diff_pct) <= tol else ("CLOSE" if abs(diff_pct) <= tol * 2.0 else "CHECK")
-        rows.append({
+        row_dict: dict[str, Any] = {
             "key": key,
             "metric": label,
             "unit": unit,
@@ -86,7 +115,15 @@ def evaluate_staad_reference(model_json: Path, anl_path: Path, write_report: boo
             "diff_pct": round(diff_pct, 2),
             "tolerance_pct": tol,
             "verdict": verdict,
-        })
+        }
+        if verdict == "CLOSE":
+            exc = ALLOWED_CLOSE_EXCEPTIONS.get((slug, key))
+            if exc is not None and abs(diff_pct) <= exc["max_abs_diff_pct"]:
+                row_dict["documented_exception"] = exc["reason"]
+                allowed_close_count += 1
+            else:
+                unallowed_close_count += 1
+        rows.append(row_dict)
 
     s_sup = {r.node_id for r in staad_state.support_reactions}
     d_sup = {r.node_id for r in dsm_state.support_reactions}
@@ -99,13 +136,15 @@ def evaluate_staad_reference(model_json: Path, anl_path: Path, write_report: boo
     completeness_pct = round(100.0 * matched / expected, 1)
 
     report = {
-        "benchmark_slug": model_json.parent.name,
+        "benchmark_slug": slug,
         "anl_file": anl_path.name,
         "git_commit": get_git_commit_sha(),
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "completeness_pct": completeness_pct,
         "completeness_status": "COMPLETE" if completeness_pct >= 80.0 else "INCOMPLETE",
         "match_count": sum(1 for r in rows if r["verdict"] == "MATCH"),
+        "allowed_close_count": allowed_close_count,
+        "unallowed_close_count": unallowed_close_count,
         "total_metrics": len(rows),
         "rows": rows,
     }
@@ -124,7 +163,11 @@ def evaluate_staad_reference(model_json: Path, anl_path: Path, write_report: boo
                 marker,
                 "- **Engine:** Bentley STAAD.Pro 2025 (`SProStaad.exe`) — **0 errors**",
                 f"- **Completeness:** `{report['completeness_status']}` (`{report['completeness_pct']}%`)",
-                f"- **Verdict Summary:** `{report['match_count']}/{report['total_metrics']}` strict `MATCH`, zero `CHECK` failures",
+                (
+                    f"- **Verdict Summary:** `{report['match_count']}/{report['total_metrics']}` strict `MATCH`, "
+                    f"`{allowed_close_count}` documented formulation `CLOSE`, "
+                    f"`{unallowed_close_count}` undocumented `CLOSE`, zero `CHECK` failures"
+                ),
                 "",
                 "| Metric | STAAD.Pro 2025 (`.anl`) | ASEO 3D DSM | Diff % | Tol % | Verdict |",
                 "|---|---:|---:|---:|---:|---|",
@@ -133,6 +176,12 @@ def evaluate_staad_reference(model_json: Path, anl_path: Path, write_report: boo
                 md_lines.append(
                     f"| {r['metric']} | `{r['staad_value']}` {r['unit']} | `{r['dsm_value']}` {r['unit']} | `{r['diff_pct']:+.2f}%` | `±{r['tolerance_pct']}%` | **{r['verdict']}** |"
                 )
+            exc_rows = [r for r in rows if r.get("documented_exception")]
+            if exc_rows:
+                md_lines.append("")
+                md_lines.append("### Documented Formulation Exceptions")
+                for r in exc_rows:
+                    md_lines.append(f"- `{r['key']}` (`{r['diff_pct']:+.2f}%`): {r['documented_exception']}")
             md_lines.append("")
             hc_path.write_text("\n".join(md_lines), encoding="utf-8")
     return report

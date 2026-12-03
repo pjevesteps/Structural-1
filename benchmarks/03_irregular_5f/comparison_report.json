@@ -1,11 +1,13 @@
 {
   "benchmark_slug": "03_irregular_5f",
   "anl_file": "model.anl",
-  "git_commit": "0c171df9",
-  "timestamp": "2026-12-03T13:57:52.759102+00:00",
+  "git_commit": "b23bbfc1",
+  "timestamp": "2026-12-03T16:51:53.818874+00:00",
   "completeness_pct": 100.0,
   "completeness_status": "COMPLETE",
-  "match_count": 7,
+  "match_count": 8,
+  "allowed_close_count": 0,
+  "unallowed_close_count": 0,
   "total_metrics": 8,
   "rows": [
     {
@@ -52,11 +54,11 @@
       "key": "max_beam_mu_pos_knm",
       "metric": "Governing Beam Positive Moment (Mu+)",
       "unit": "kN-m",
-      "staad_value": 338.16,
+      "staad_value": 294.54,
       "dsm_value": 303.84,
-      "diff_pct": -10.15,
+      "diff_pct": 3.16,
       "tolerance_pct": 10.0,
-      "verdict": "CLOSE"
+      "verdict": "MATCH"
     },
     {
       "key": "max_beam_vu_kn",
