@@ -11,6 +11,7 @@ frontend/dist/
 npm-debug.log*
 
 # Generated runtime data (keep sample data/projects/)
+exports/
 data/exports/
 data/imports/
 data/logs/
