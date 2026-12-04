@@ -63,6 +63,11 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
   const [includeRoofSlab, setIncludeRoofSlab] = useState(false);
   const [snapTol, setSnapTol] = useState("0.05");
   const [footingDepth, setFootingDepth] = useState("0.00");
+  const [autoDetectCantilevers, setAutoDetectCantilevers] = useState(false);
+  const [autoConnectEdgeBeams, setAutoConnectEdgeBeams] = useState(false);
+  const [autoInsertSecondaryBeams, setAutoInsertSecondaryBeams] = useState(false);
+  const [maxSlabPanelSpan, setMaxSlabPanelSpan] = useState("4.0");
+  const [endReleaseMode, setEndReleaseMode] = useState("hybrid");
 
   // Viewports & Interactive Editor state
   const [viewLayout, setViewLayout] = useState("split"); // split | 3d | 2d
@@ -214,6 +219,11 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
         setIncludeRoofSlab(sm.options.include_roof_slab ?? false);
         setSnapTol(String(sm.options.snap_tolerance_m ?? 0.05));
         setFootingDepth(Number(sm.options.footing_depth_m ?? 0).toFixed(2));
+        setAutoDetectCantilevers(sm.options.auto_detect_cantilevers ?? false);
+        setAutoConnectEdgeBeams(sm.options.auto_connect_edge_beams ?? false);
+        setAutoInsertSecondaryBeams(sm.options.auto_insert_secondary_beams ?? false);
+        setMaxSlabPanelSpan(String(sm.options.max_slab_panel_span_m ?? 4.0));
+        setEndReleaseMode(sm.options.end_release_mode || "hybrid");
       }
       const sortedLvls = (data.levels || []).slice().sort((a, b) => a.elevation_m - b.elevation_m);
       if (sortedLvls.length > 0) {
@@ -265,6 +275,14 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
     for (const mem of model.members || []) m.set(mem.member_id, mem);
     return m;
   }, [model.members]);
+
+  const assignmentByMemberId = useMemo(() => {
+    const map = new Map();
+    for (const asgn of fullProject?.member_sizing?.member_assignments || []) {
+      map.set(asgn.member_id, asgn);
+    }
+    return map;
+  }, [fullProject?.member_sizing?.member_assignments]);
 
   const selectedIssue =
     selectedIssueIdx !== null ? (model.validation_issues || [])[selectedIssueIdx] || null : null;
@@ -351,13 +369,18 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          snap_tolerance_m: Math.max(0.005, parseFloat(snapTol) || 0.05),
+          snap_tolerance_m: Math.min(0.5, Math.max(0.005, parseFloat(snapTol) || 0.05)),
           default_support_type: supportType,
           include_base_tie_beams: includeBaseTies,
           skip_beams_through_openings: skipOpenings,
           auto_detect_slab_panels: true,
           include_roof_slab: includeRoofSlab,
           footing_depth_m: Math.min(6.0, Math.max(0.0, parseFloat(footingDepth) || 0.0)),
+          auto_detect_cantilevers: autoDetectCantilevers,
+          auto_connect_edge_beams: autoConnectEdgeBeams,
+          auto_insert_secondary_beams: autoInsertSecondaryBeams,
+          max_slab_panel_span_m: Math.min(12.0, Math.max(1.1, parseFloat(maxSlabPanelSpan) || 4.0)),
+          end_release_mode: endReleaseMode,
         }),
       });
       await applyModelUpdate(
@@ -1507,6 +1530,64 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
             2D Floor Framing
           </button>
         </div>
+
+        <div className="pdf-settings-divider" />
+        <div className="pdf-inline-form" style={{ width: "100%" }}>
+          <small className="pdf-hint" style={{ fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.4px" }}>
+            Geometry Rules:
+          </small>
+          <label className="pdf-check-chip" title="Detect and classify upper-floor overhanging cantilever beams">
+            <input
+              type="checkbox"
+              checked={autoDetectCantilevers}
+              onChange={(e) => setAutoDetectCantilevers(e.target.checked)}
+            />
+            <span>Auto-detect cantilevers</span>
+          </label>
+          <label className="pdf-check-chip" title="Connect floating perimeter/cantilever tips with continuous edge beams">
+            <input
+              type="checkbox"
+              checked={autoConnectEdgeBeams}
+              onChange={(e) => setAutoConnectEdgeBeams(e.target.checked)}
+            />
+            <span>Auto-connect edge beams</span>
+          </label>
+          <label className="pdf-check-chip" title="Split oversized slab bays with intermediate secondary beams">
+            <input
+              type="checkbox"
+              checked={autoInsertSecondaryBeams}
+              onChange={(e) => setAutoInsertSecondaryBeams(e.target.checked)}
+            />
+            <span>Auto-insert secondary beams</span>
+          </label>
+          <label
+            className="pdf-field-chip"
+            style={{ opacity: autoInsertSecondaryBeams ? 1 : 0.5 }}
+            title="Maximum slab panel span before auto-inserting intermediate secondary beams"
+          >
+            <span>Max slab panel span (m)</span>
+            <input
+              type="number"
+              step="0.5"
+              min="1.1"
+              max="12"
+              disabled={!autoInsertSecondaryBeams}
+              value={maxSlabPanelSpan}
+              onChange={(e) => setMaxSlabPanelSpan(e.target.value)}
+            />
+          </label>
+          <label className="pdf-field-chip" title="Pin both ends of secondary beams (My/Mz) or keep all joints rigid">
+            <span>End-Release Mode</span>
+            <select
+              className="pdf-select"
+              value={endReleaseMode}
+              onChange={(e) => setEndReleaseMode(e.target.value)}
+            >
+              <option value="hybrid">Hybrid (Pin Secondary)</option>
+              <option value="all_rigid">All Rigid</option>
+            </select>
+          </label>
+        </div>
       </div>
 
       {/* Main Split Workspace + Right Integrity Sidebar */}
@@ -2153,6 +2234,22 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                         : editorMode === "delete_member"
                           ? "#f87171"
                           : col;
+                  const asgn = assignmentByMemberId.get(m.member_id);
+                  const activeEndReleaseMode = model.options?.end_release_mode || endReleaseMode;
+                  const relStart = asgn
+                    ? Boolean(asgn.release_start_moment)
+                    : m.member_type === "secondary_beam" && activeEndReleaseMode === "hybrid";
+                  const relEnd = asgn
+                    ? Boolean(asgn.release_end_moment)
+                    : m.member_type === "secondary_beam" && activeEndReleaseMode === "hybrid";
+                  const segDx = pb.x - pa.x;
+                  const segDy = pb.y - pa.y;
+                  const segLen = Math.hypot(segDx, segDy);
+                  const zScale = 1 / Math.sqrt(zoom2d);
+                  const pinOffset = segLen > 1e-3 ? Math.min(11 * zScale, segLen * 0.22) : 0;
+                  const pinUx = segLen > 1e-3 ? segDx / segLen : 0;
+                  const pinUy = segLen > 1e-3 ? segDy / segLen : 0;
+                  const pinR = 3.2 * zScale;
                   return (
                     <g
                       key={m.member_id}
@@ -2179,6 +2276,34 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                         stroke={strokeCol}
                         strokeWidth={isDupMem || isPrimMem || isWarnMem ? 5.2 : isSel ? 4.5 : m.manual_override ? 3.3 : 2.8}
                       />
+                      {relStart && segLen > 10 * zScale && (
+                        <circle
+                          className="geom-pin-release"
+                          cx={pa.x + pinUx * pinOffset}
+                          cy={pa.y + pinUy * pinOffset}
+                          r={pinR}
+                          fill="#070c14"
+                          stroke={strokeCol}
+                          strokeWidth={1.7 * zScale}
+                          pointerEvents="none"
+                        >
+                          <title>Start end pin release (My/Mz)</title>
+                        </circle>
+                      )}
+                      {relEnd && segLen > 10 * zScale && (
+                        <circle
+                          className="geom-pin-release"
+                          cx={pb.x - pinUx * pinOffset}
+                          cy={pb.y - pinUy * pinOffset}
+                          r={pinR}
+                          fill="#070c14"
+                          stroke={strokeCol}
+                          strokeWidth={1.7 * zScale}
+                          pointerEvents="none"
+                        >
+                          <title>End pin release (My/Mz)</title>
+                        </circle>
+                      )}
                       <text
                         x={(pa.x + pb.x) * 0.5}
                         y={(pa.y + pb.y) * 0.5 - 5}
@@ -2316,6 +2441,31 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                   );
                 })}
               </svg>
+              <div className="geom-legend">
+                <span>
+                  <i style={{ background: "#45c9a8" }} /> Primary Beams
+                </span>
+                <span>
+                  <i style={{ background: "#f59e0b" }} /> Secondary / Tie Beams
+                </span>
+                <span>
+                  <i style={{ background: "#ec4899" }} /> Cantilever Beams
+                </span>
+                <span>
+                  <i style={{ background: "#2dd4bf" }} /> Edge Beams
+                </span>
+                <span>
+                  <i
+                    style={{
+                      background: "#070c14",
+                      border: "2px solid #f59e0b",
+                      borderRadius: "50%",
+                      boxSizing: "border-box",
+                    }}
+                  />{" "}
+                  Released End (Pin)
+                </span>
+              </div>
             </div>
           )}
         </div>
