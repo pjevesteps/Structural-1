@@ -2,8 +2,8 @@
   "benchmark_slug": "03_irregular_5f",
   "staad_engine": "Bentley STAAD.Pro V8i SELECTseries 6",
   "anl_file": "model.anl",
-  "git_commit": "3130ce0a",
-  "timestamp": "2026-12-04T01:34:31.608988+00:00",
+  "git_commit": "0c210f97",
+  "timestamp": "2026-12-04T02:45:00.259453+00:00",
   "completeness_pct": 100.0,
   "completeness_status": "COMPLETE",
   "match_count": 8,
@@ -91,5 +91,115 @@
       "tolerance_pct": 10.0,
       "verdict": "MATCH"
     }
-  ]
+  ],
+  "member_parity": {
+    "filter_thresholds": {
+      "force_kn": 5.0,
+      "moment_knm": 5.0
+    },
+    "supports": {
+      "total_matched": 6,
+      "metrics": {
+        "ry_asd_kn": {
+          "evaluated_count": 6,
+          "total_matched": 6,
+          "median_abs_diff_pct": 0.7,
+          "p95_abs_diff_pct": 1.09,
+          "max_abs_diff_pct": 1.09
+        }
+      }
+    },
+    "beams": {
+      "total_matched": 42,
+      "metrics": {
+        "mu_neg": {
+          "evaluated_count": 42,
+          "total_matched": 42,
+          "median_abs_diff_pct": 1.45,
+          "p95_abs_diff_pct": 3.77,
+          "max_abs_diff_pct": 8.39
+        },
+        "mu_pos_mid_knm": {
+          "evaluated_count": 42,
+          "total_matched": 42,
+          "median_abs_diff_pct": 1.95,
+          "p95_abs_diff_pct": 9.34,
+          "max_abs_diff_pct": 14.93
+        },
+        "vu_max_kn": {
+          "evaluated_count": 42,
+          "total_matched": 42,
+          "median_abs_diff_pct": 0.88,
+          "p95_abs_diff_pct": 3.33,
+          "max_abs_diff_pct": 4.58
+        }
+      }
+    },
+    "columns": {
+      "total_matched": 30,
+      "metrics": {
+        "pu_max_kn": {
+          "evaluated_count": 30,
+          "total_matched": 30,
+          "median_abs_diff_pct": 1.88,
+          "p95_abs_diff_pct": 6.87,
+          "max_abs_diff_pct": 6.87
+        },
+        "mu_biaxial": {
+          "evaluated_count": 30,
+          "total_matched": 30,
+          "median_abs_diff_pct": 3.55,
+          "p95_abs_diff_pct": 9.62,
+          "max_abs_diff_pct": 9.62
+        }
+      }
+    },
+    "top_outliers": [
+      {
+        "entity_type": "beam",
+        "entity_id": "M67",
+        "metric": "mu_pos_mid_knm",
+        "staad_value": 18.55,
+        "dsm_value": 21.32,
+        "diff_pct": 14.93,
+        "abs_diff_pct": 14.93
+      },
+      {
+        "entity_type": "beam",
+        "entity_id": "M68",
+        "metric": "mu_pos_mid_knm",
+        "staad_value": 18.55,
+        "dsm_value": 21.32,
+        "diff_pct": 14.93,
+        "abs_diff_pct": 14.93
+      },
+      {
+        "entity_type": "column",
+        "entity_id": "M13",
+        "metric": "mu_biaxial",
+        "staad_value": 313.883,
+        "dsm_value": 283.692,
+        "diff_pct": -9.62,
+        "abs_diff_pct": 9.62
+      },
+      {
+        "entity_type": "column",
+        "entity_id": "M18",
+        "metric": "mu_biaxial",
+        "staad_value": 313.891,
+        "dsm_value": 283.692,
+        "diff_pct": -9.62,
+        "abs_diff_pct": 9.62
+      },
+      {
+        "entity_type": "beam",
+        "entity_id": "M38",
+        "metric": "mu_pos_mid_knm",
+        "staad_value": 198.84,
+        "dsm_value": 180.27,
+        "diff_pct": -9.34,
+        "abs_diff_pct": 9.34
+      }
+    ]
+  }
 }
