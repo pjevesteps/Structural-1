@@ -178,25 +178,44 @@ def render_3d_solid_rendered_png(project: ProjectState, cover_mode: bool = False
         prims.append((depth, "footing", [(c[0], c[1]) for c in corners]))
 
     # 2. Slab panels (magenta translucent plates)
+    level_elev_by_id = {lv.id: lv.elevation_m for lv in project.levels}
     for sp in sm.slab_panels:
-        y_elev = _safe_float(sp.elevation_m)
-        x0, x1 = _safe_float(sp.x_min_m), _safe_float(sp.x_max_m)
-        z0, z1 = _safe_float(sp.z_min_m), _safe_float(sp.z_max_m)
-        if x1 <= x0 or z1 <= z0:
+        if sp.slab_action == "void" or not sp.polygon_m:
             continue
-        corners = [proj(x0, y_elev, z0), proj(x1, y_elev, z0), proj(x1, y_elev, z1), proj(x0, y_elev, z1)]
-        depth = sum(c[2] for c in corners) / 4.0 - 0.05
+        y_elev = _safe_float(level_elev_by_id.get(sp.floor_level, 0.0))
+        corners = [proj(_safe_float(pt[0]), y_elev, _safe_float(pt[1])) for pt in sp.polygon_m]
+        if len(corners) < 3:
+            continue
+        depth = sum(c[2] for c in corners) / len(corners) - 0.05
         prims.append((depth, "slab", [(c[0], c[1]) for c in corners]))
 
-    # 3. Frame members (thick solid cyan/teal prisms)
+    # 3. Frame members (thick solid cyan/teal prisms sized with section aspect & beta rotation)
+    ms = project.member_sizing
+    sec_by_id = {s.section_id: s for s in ms.sections}
+    asgn_by_mid = {a.member_id: a for a in ms.member_assignments}
     for m in sm.members:
         na, nb = nmap.get(m.start_node), nmap.get(m.end_node)
         if na is None or nb is None:
             continue
-        pa = proj(_safe_float(na.x_m), _safe_float(na.y_m), _safe_float(na.z_m))
+        nax, nay, naz = _safe_float(na.x_m), _safe_float(na.y_m), _safe_float(na.z_m)
+        pa = proj(nax, nay, naz)
         pb = proj(_safe_float(nb.x_m), _safe_float(nb.y_m), _safe_float(nb.z_m))
         depth = (pa[2] + pb[2]) * 0.5
-        hw = 4.6 if m.member_type == "column" else 3.4
+        asgn = asgn_by_mid.get(m.member_id)
+        sec_obj = sec_by_id.get(asgn.section_id) if asgn else None
+        if m.member_type == "column" and sec_obj is not None:
+            rad = math.radians(asgn.beta_angle_deg if asgn else 0.0)
+            ey_x, ey_z = -math.cos(rad), math.sin(rad)
+            ez_x, ez_z = math.sin(rad), math.cos(rad)
+            hy = 0.5 * (sec_obj.depth_mm / 1000.0)
+            hz = 0.5 * (sec_obj.width_mm / 1000.0)
+            c_pts = [
+                proj(nax + sy * hy * ey_x + sz * hz * ez_x, nay, naz + sy * hy * ey_z + sz * hz * ez_z)
+                for sy, sz in ((-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0))
+            ]
+            hw = min(9.5, max(3.5, 0.5 * (max(c[0] for c in c_pts) - min(c[0] for c in c_pts))))
+        else:
+            hw = 4.6 if m.member_type == "column" else 3.4
         fill = (14, 165, 233) if m.member_type == "column" else CYAN_FRAME
         prims.append((depth, "member", ((pa[0], pa[1]), (pb[0], pb[1]), hw, fill, CYAN_DARK)))
 

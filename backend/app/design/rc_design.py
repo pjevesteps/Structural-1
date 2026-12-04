@@ -39,6 +39,10 @@ def _bar_area_mm2(dia_mm: float) -> float:
     return math.pi * (dia_mm ** 2) / 4.0
 
 
+BEAM_BAR_LADDER: tuple[int, ...] = (12, 16, 20, 25, 28, 32)
+COL_BAR_LADDER: tuple[int, ...] = (16, 20, 25, 28, 32)
+
+
 def _beta1(fc_mpa: float) -> float:
     return max(0.65, min(0.85, 0.85 - 0.05 * max(0.0, fc_mpa - 28.0) / 7.0))
 
@@ -204,7 +208,7 @@ def split_beam_bar_layers(
     return rows
 
 
-def _design_beam_flexure_zone(
+def _eval_beam_zone_at_dia(
     mu_knm: float,
     b_mm: float,
     d_mm: float,
@@ -214,8 +218,8 @@ def _design_beam_flexure_zone(
     bar_dia_mm: int,
     clear_cover_mm: float,
     stirrup_dia_mm: int,
-) -> tuple[float, str, float, bool]:
-    """Return (as_req_mm2, bar_callout, dcr, two_layers_needed)."""
+) -> tuple[float, int, float, list[int], bool]:
+    """Evaluate (as_req_mm2, n_bars, dcr, layers, over_reinforced) for a single bar diameter."""
     ab = _bar_area_mm2(bar_dia_mm)
     rho_min = max(0.25 * math.sqrt(fc) / fy, 1.4 / fy)
     as_min = rho_min * b_mm * d_mm
@@ -264,9 +268,45 @@ def _design_beam_flexure_zone(
                 as_prov = n_bars * ab
                 a_prov = (as_prov * fy) / (0.85 * fc * b_mm)
                 phi_mn_prov = 0.90 * as_prov * fy * max(d_eff - 0.5 * a_prov, 10.0) / 1e6
+                layers = split_beam_bar_layers(n_bars, b_mm, bar_dia_mm, clear_cover_mm, stirrup_dia_mm)
         dcr = mu / max(phi_mn_prov, 1e-6)
 
-    return round(as_req, 1), f"{n_bars}-{bar_dia_mm}mm", round(dcr, 3), two_layers
+    return as_req, n_bars, dcr, layers, over_reinforced
+
+
+def _design_beam_flexure_zone(
+    mu_knm: float,
+    b_mm: float,
+    d_mm: float,
+    fc: float,
+    fy: float,
+    beta1: float,
+    bar_dia_mm: int,
+    clear_cover_mm: float,
+    stirrup_dia_mm: int,
+) -> tuple[float, str, float, bool]:
+    """Return (as_req_mm2, bar_callout, dcr, two_layers_needed)."""
+    chosen_dia = bar_dia_mm
+    as_req, n_bars, dcr, layers, over_reinforced = _eval_beam_zone_at_dia(
+        mu_knm, b_mm, d_mm, fc, fy, beta1, chosen_dia, clear_cover_mm, stirrup_dia_mm
+    )
+    if not over_reinforced and len(layers) > 2:
+        best = (as_req, n_bars, dcr, layers, chosen_dia)
+        for d_try in BEAM_BAR_LADDER:
+            if d_try <= bar_dia_mm:
+                continue
+            d_adj = max(50.0, d_mm - 0.5 * (d_try - bar_dia_mm))
+            as_t, n_t, dcr_t, lay_t, over_t = _eval_beam_zone_at_dia(
+                mu_knm, b_mm, d_adj, fc, fy, beta1, d_try, clear_cover_mm, stirrup_dia_mm
+            )
+            if not over_t and dcr_t <= 1.0 and len(lay_t) <= 2:
+                best = (as_t, n_t, dcr_t, lay_t, d_try)
+                break
+            if not over_t and dcr_t <= 1.0 and len(lay_t) < len(best[3]):
+                best = (as_t, n_t, dcr_t, lay_t, d_try)
+        as_req, n_bars, dcr, layers, chosen_dia = best
+
+    return round(as_req, 1), f"{n_bars}-{chosen_dia}mm", round(dcr, 3), len(layers) >= 2
 
 
 def design_beams(
@@ -315,6 +355,15 @@ def design_beams(
             env.mu_neg_end_knm, b_mm, d_mm, fc, fy, b1, db, params.clear_cover_beam_mm, ds
         )
         flex_dcr = max(dcr_ts, dcr_bm, dcr_te)
+        used_dias = []
+        for bcall in (bars_ts, bars_bm, bars_te):
+            _, d_used = parse_bar_callout(bcall, 2, db)
+            if d_used != db and d_used not in used_dias:
+                used_dias.append(d_used)
+        if used_dias:
+            notes.append(
+                f"Auto-stepped beam bar diameter from {db}mm to {', '.join(f'{d}mm' for d in used_dias)} to relieve >2-layer congestion"
+            )
         if lay_ts or lay_bm or lay_te:
             notes.append("2 bar layers needed for clear spacing")
         if flex_dcr > 1.0:
@@ -537,14 +586,15 @@ def design_columns(
         ag = b_mm * h_mm
         notes: list[str] = []
 
-        # Auto-select symmetric reinforcement count (4, 8, 12, 16) with 0.01 <= rho <= 0.04
+        # Auto-select symmetric reinforcement count (4, 8, 12, 16) with 0.01 <= rho <= 0.04,
+        # stepping up bar diameter along COL_BAR_LADDER when P-M fails or 16 bars cannot reach rho >= 1%
         candidates = [4, 8, 12, 16]
         valid_cands = [n for n in candidates if 0.01 <= (n * ab) / ag <= 0.04]
         if not valid_cands:
-            # Find smallest even multiple of 4 reaching >= 1% (capped at 20 bars)
             min_n = max(4, int(math.ceil((0.01 * ag) / ab / 4.0) * 4))
             valid_cands = [min(min_n, 20)]
 
+        chosen_db = db
         chosen_n = valid_cands[-1]
         chosen_dcr = 999.0
         chosen_combo = env.governing_combo or "LRFD"
@@ -557,7 +607,47 @@ def design_columns(
             if dcr <= 1.0:
                 break
 
-        rho_prov = round((chosen_n * ab) / ag, 4)
+        base_under_1pct = (16 * ab) / ag < 0.01
+        if chosen_dcr > 1.0 or base_under_1pct:
+            for d_try in COL_BAR_LADDER:
+                if d_try <= db:
+                    continue
+                ab_try = _bar_area_mm2(d_try)
+                params_try = params.model_copy(update={"main_bar_dia_col_mm": d_try})
+                cands_try = [n for n in candidates if 0.01 <= (n * ab_try) / ag <= 0.04]
+                if not cands_try:
+                    cands_try = [n for n in (4, 8, 12, 16, 20) if 0.01 <= (n * ab_try) / ag <= 0.06]
+                elif chosen_dcr > 1.0:
+                    extra_cands = [n for n in (4, 8, 12, 16, 20) if 0.04 < (n * ab_try) / ag <= 0.06]
+                    cands_try = cands_try + extra_cands
+
+                found_pass = False
+                for n_try in cands_try:
+                    dcr_try, combo_try = _column_pm_dcr(env, b_mm, h_mm, n_try * ab_try, fc, fy, b1, params_try)
+                    if dcr_try <= 1.0:
+                        chosen_db = d_try
+                        chosen_n = n_try
+                        chosen_dcr = dcr_try
+                        chosen_combo = combo_try
+                        found_pass = True
+                        break
+                    if (
+                        base_under_1pct
+                        and 0.01 <= (n_try * ab_try) / ag <= 0.04
+                        and (chosen_n * _bar_area_mm2(chosen_db) / ag < 0.01 or dcr_try < chosen_dcr)
+                    ):
+                        chosen_db = d_try
+                        chosen_n = n_try
+                        chosen_dcr = dcr_try
+                        chosen_combo = combo_try
+                if found_pass:
+                    break
+
+        if chosen_db != db:
+            notes.append(f"Auto-stepped column bar diameter {db}mm -> {chosen_db}mm for capacity/ratio")
+
+        chosen_ab = _bar_area_mm2(chosen_db)
+        rho_prov = round((chosen_n * chosen_ab) / ag, 4)
         if rho_prov > 0.06:
             notes.append(f"Reinforcement ratio rho={rho_prov*100:.2f}% exceeds NSCP 6% maximum")
         elif rho_prov > 0.04:
@@ -566,11 +656,11 @@ def design_columns(
             notes.append("Biaxial P-M demand exceeds capacity at max reinforcement; increase column section")
 
         # Shear & SMRF tie confinement
-        d_mm = max(50.0, max(b_mm, h_mm) - params.clear_cover_column_mm - ds - 0.5 * db)
+        d_mm = max(50.0, max(b_mm, h_mm) - params.clear_cover_column_mm - ds - 0.5 * chosen_db)
         nu_n = max(0.0, env.pu_min_kn * 1000.0)
         vc_kn = 0.17 * (1.0 + nu_n / (14.0 * ag)) * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
-        s_conf = max(50, int(math.floor(min(min(b_mm, h_mm) / 4.0, 6.0 * db, 100.0) / 25.0) * 25))
-        s_mid = max(75, int(math.floor(min(6.0 * db, 150.0) / 25.0) * 25))
+        s_conf = max(50, int(math.floor(min(min(b_mm, h_mm) / 4.0, 6.0 * chosen_db, 100.0) / 25.0) * 25))
+        s_mid = max(75, int(math.floor(min(6.0 * chosen_db, 150.0) / 25.0) * 25))
         vs_prov_kn = (av * fyt * d_mm / s_conf) / 1000.0
         vs_max_kn = 0.66 * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
         phi_vn = 0.75 * (vc_kn + min(vs_prov_kn, vs_max_kn))
@@ -596,7 +686,7 @@ def design_columns(
                 vu_max_kn=round(env.vu_max_kn, 2),
                 governing_combo=chosen_combo,
                 rho_provided=rho_prov,
-                main_bars=f"{chosen_n}-{db}mm",
+                main_bars=f"{chosen_n}-{chosen_db}mm",
                 ties_confined=f"{ds}mm @ {s_conf}mm o.c.",
                 ties_mid=f"{ds}mm @ {s_mid}mm o.c.",
                 pm_dcr=chosen_dcr,
@@ -631,7 +721,7 @@ def design_footings(
     sec_by_id = {s.section_id: s for s in sizing.sections}
     asgn_by_mid = {a.member_id: a for a in sizing.member_assignments}
 
-    # Map support node_id -> column dimensions (cx_m, cz_m)
+    # Map support node_id -> column dimensions (cx_m, cz_m) aligned with solver.py/staad.py global (X, Z)
     col_dims_by_node: dict[int, tuple[float, float]] = {}
     for m in model.members:
         if m.member_type != "column":
@@ -640,7 +730,13 @@ def design_footings(
         sec = sec_by_id.get(asgn.section_id) if asgn else None
         if sec is None:
             continue
-        dims = (sec.width_mm / 1000.0, sec.depth_mm / 1000.0)
+        beta = asgn.beta_angle_deg if asgn else 0.0
+        rotated = abs((beta % 180.0) - 90.0) < 1.0
+        dims = (
+            (sec.width_mm / 1000.0, sec.depth_mm / 1000.0)
+            if rotated
+            else (sec.depth_mm / 1000.0, sec.width_mm / 1000.0)
+        )
         col_dims_by_node.setdefault(m.start_node, dims)
         col_dims_by_node.setdefault(m.end_node, dims)
 
@@ -658,7 +754,7 @@ def design_footings(
         pu = max(rxn.max_lrfd_pu_kn, 1.4 * p_serv)
 
         chosen = None
-        for t_mm in range(300, 950, 50):
+        for t_mm in range(300, 1250, 50):
             q_net, overburden, qa_eff = compute_net_bearing_kpa(project, float(t_mm), params)
             b_m = max(1.0, math.ceil(math.sqrt(p_serv / max(q_net, 5.0)) * 10.0) / 10.0)
             l_m = b_m

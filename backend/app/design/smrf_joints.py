@@ -222,8 +222,10 @@ def evaluate_smrf_joints(
         ref_col_m = col_below[0] if col_below else inc_cols[0]
         ref_col_des = col_by_mid[ref_col_m.member_id]
         ref_beta = asgn_by_mid[ref_col_m.member_id].beta_angle_deg if ref_col_m.member_id in asgn_by_mid else 0.0
-        col_dim_x = ref_col_des.depth_mm if abs((ref_beta % 180.0) - 90.0) < 1.0 else ref_col_des.width_mm
-        col_dim_z = ref_col_des.width_mm if abs((ref_beta % 180.0) - 90.0) < 1.0 else ref_col_des.depth_mm
+        # Match solver.py / staad.py: at beta=0, depth_mm (YD) aligns with global X, width_mm (ZD) aligns with global Z
+        ref_rotated = abs((ref_beta % 180.0) - 90.0) < 1.0
+        col_dim_x = ref_col_des.width_mm if ref_rotated else ref_col_des.depth_mm
+        col_dim_z = ref_col_des.depth_mm if ref_rotated else ref_col_des.width_mm
 
         # Confinement classification per NSCP Sec. 418.8.4.1 (ACI 318 Table 18.8.4.1)
         def _face_confined(face_key: str, col_face_width_mm: float) -> bool:
@@ -262,11 +264,11 @@ def evaluate_smrf_joints(
                 beta = asgn_by_mid[cm.member_id].beta_angle_deg if cm.member_id in asgn_by_mid else 0.0
                 rotated = abs((beta % 180.0) - 90.0) < 1.0
                 if axis == "X":
-                    h_plane = c_des.depth_mm if rotated else c_des.width_mm
-                    b_plane = c_des.width_mm if rotated else c_des.depth_mm
-                else:
                     h_plane = c_des.width_mm if rotated else c_des.depth_mm
                     b_plane = c_des.depth_mm if rotated else c_des.width_mm
+                else:
+                    h_plane = c_des.depth_mm if rotated else c_des.width_mm
+                    b_plane = c_des.width_mm if rotated else c_des.depth_mm
 
                 # Governing axial load giving minimum Mnc across factored Pu range (NSCP 418.7.3.2)
                 pu_samples = [

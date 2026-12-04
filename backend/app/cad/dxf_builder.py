@@ -1109,23 +1109,33 @@ def _draw_column_entity(msp, member, node, sec_by_id, asgn_by_mid, to_xy, eff_mm
     sec = sec_by_id.get(asgn.section_id) if asgn else None
     w_m = (sec.width_mm / 1000.0) if sec else 0.40
     d_m = (sec.depth_mm / 1000.0) if sec else 0.40
+    beta_deg = asgn.beta_angle_deg if asgn else 0.0
     sec_tag = sec.section_id if sec else "C1"
 
     cx, cy = to_xy(node.x_m, node.z_m)
-    hw = max(0.5 * w_m * eff_mm_per_m, 1.25 * k)
-    hd = max(0.5 * d_m * eff_mm_per_m, 1.25 * k)
-    pts = [(cx - hw, cy - hd), (cx + hw, cy - hd), (cx + hw, cy + hd), (cx - hw, cy + hd)]
+    rad = math.radians(beta_deg)
+    # Match solver.py: at beta=0, depth_mm (ey) aligns along global -X, width_mm (ez) aligns along global +Z
+    ey_x, ey_z = -math.cos(rad), math.sin(rad)
+    ez_x, ez_z = math.sin(rad), math.cos(rad)
+    hy = max(0.5 * d_m * eff_mm_per_m, 1.25 * k)
+    hz = max(0.5 * w_m * eff_mm_per_m, 1.25 * k)
+    pts = [
+        (cx + sy * hy * ey_x + sz * hz * ez_x, cy + sy * hy * ey_z + sz * hz * ez_z)
+        for sy, sz in ((-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0))
+    ]
     msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "S-COL"})
 
     hatch = msp.add_hatch(dxfattribs={"layer": "S-COL-HATCH"})
     hatch.set_solid_fill(color=8)
     hatch.paths.add_polyline_path(pts, is_closed=True)
 
+    min_px = min(p[0] for p in pts)
+    max_py = max(p[1] for p in pts)
     _add_text(
         msp,
         sec_tag,
-        cx - hw - 1.0 * k,
-        cy + hd + 1.0 * k,
+        min_px - 1.0 * k,
+        max_py + 1.0 * k,
         1.85 * k,
         "S-COL",
         TextEntityAlignment.BOTTOM_RIGHT,

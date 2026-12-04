@@ -86,7 +86,7 @@ def sanitize_member_section_roles(project: ProjectState) -> list[str]:
                 sec_by_id["C1"] = default_col_sec
             asgn.section_id = default_col_sec.section_id
             repaired_cols += 1
-        elif m.member_type == "beam" and sec.category == "column":
+        elif m.member_type != "column" and sec.category == "column":
             if default_beam_sec is None:
                 from ..models import SectionDefinition
                 default_beam_sec = SectionDefinition(
@@ -246,13 +246,30 @@ def run_auto_resolve(
                     beam_secs_to_bump.add(b.section_id)
 
         if req.upsize_footings and fail_ftgs:
-            # Upsize column/pedestal sections landing on failing footings to increase punching perimeter bo
-            fail_nids = {f.node_id for f in fail_ftgs}
-            for m in project.structural_model.members:
-                if m.member_type == "column" and (m.start_node in fail_nids or m.end_node in fail_nids):
-                    asgn = asgn_by_mid.get(m.member_id)
-                    if asgn:
-                        col_secs_to_bump.add(asgn.section_id)
+            # Upsize column/pedestal sections on shear-failing footings to increase punching perimeter bo,
+            # and surface clear diagnostics for bearing-failing footings.
+            shear_fail_ftgs = [
+                f for f in fail_ftgs if f.one_way_shear_dcr > 1.0 or f.punching_shear_dcr > 1.0
+            ]
+            bearing_fail_ftgs = [f for f in fail_ftgs if f.bearing_dcr > 1.0]
+            for f in shear_fail_ftgs:
+                ftg_col_secs: set[str] = set()
+                for m in project.structural_model.members:
+                    if m.member_type == "column" and (m.start_node == f.node_id or m.end_node == f.node_id):
+                        asgn = asgn_by_mid.get(m.member_id)
+                        if asgn:
+                            col_secs_to_bump.add(asgn.section_id)
+                            ftg_col_secs.add(asgn.section_id)
+                if ftg_col_secs:
+                    iter_entry["actions"].append(
+                        f"Footing {f.footing_tag} (N{f.node_id}) shear DCR={max(f.one_way_shear_dcr, f.punching_shear_dcr):.2f}: "
+                        f"targeting supporting column(s) {sorted(ftg_col_secs)} to enlarge punching perimeter"
+                    )
+            for f in bearing_fail_ftgs:
+                iter_entry["actions"].append(
+                    f"Footing {f.footing_tag} (N{f.node_id}) bearing DCR={f.bearing_dcr:.2f} exceeds qa={f.q_allow_kpa:.0f} kPa: "
+                    "switch to combined/mat footing or review allowable soil bearing qa"
+                )
 
         resized_frame = False
         for sid in sorted(beam_secs_to_bump):

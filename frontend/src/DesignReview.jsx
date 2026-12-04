@@ -140,7 +140,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [autoLog, setAutoLog] = useState(null);
-  const [enforceScwb, setEnforceScwb] = useState(false);
+  const [enforceScwb, setEnforceScwb] = useState(true);
   const [upsizeRetainingWalls, setUpsizeRetainingWalls] = useState(true);
 
   // Pass C-2 Secondary Element Forms

@@ -401,6 +401,27 @@ def _draw_plan_grids(draw: ImageDraw.ImageDraw, project: ProjectState, to_px, x0
         draw.text((x0 + 10, py - 6), str(gz.label)[:3], fill=NAVY, font=f_b)
 
 
+def _column_plan_polygon(
+    cx: float,
+    cy: float,
+    width_mm: float,
+    depth_mm: float,
+    beta_deg: float,
+    scale: float,
+    min_half_px: float = 4.0,
+) -> list[tuple[float, float]]:
+    """Build rotated rectangular column plan polygon matching solver.py/staad.py local axes."""
+    rad = math.radians(beta_deg)
+    ey_x, ey_z = -math.cos(rad), math.sin(rad)
+    ez_x, ez_z = math.sin(rad), math.cos(rad)
+    hy = max(0.5 * (depth_mm / 1000.0) * scale, min_half_px)
+    hz = max(0.5 * (width_mm / 1000.0) * scale, min_half_px)
+    return [
+        (cx + sy * hy * ey_x + sz * hz * ez_x, cy + sy * hy * ey_z + sz * hz * ez_z)
+        for sy, sz in ((-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0))
+    ]
+
+
 def render_2d_key_framing_plan_png(project: ProjectState, floor_level: str) -> bytes:
     """Clean top-down 2D structural key framing plan for a specific floor level."""
     W, H = 1100, 620
@@ -421,15 +442,18 @@ def render_2d_key_framing_plan_png(project: ProjectState, floor_level: str) -> b
 
     xs = [_safe_float(n.x_m) for n in sm.nodes]
     zs = [_safe_float(n.z_m) for n in sm.nodes]
-    to_px, _ = _plan_transform(xs, zs, 46, 52, W - 30, H - 36)
+    to_px, scale = _plan_transform(xs, zs, 46, 52, W - 30, H - 36)
     _draw_plan_grids(draw, project, to_px, 46, 52, W - 30, H - 36)
 
+    ms = project.member_sizing
+    sec_by_id = {s.section_id: s for s in ms.sections}
+    asgn_by_mid = {a.member_id: a for a in ms.member_assignments}
     beam_sec = {b.member_id: b.section_id for b in project.analysis_design.beam_designs}
     col_sec = {c.member_id: c.section_id for c in project.analysis_design.column_designs}
 
     # Draw beams at this floor
     for m in sm.members:
-        if m.member_type != "beam" or m.floor_level != floor_level:
+        if m.member_type == "column" or m.floor_level != floor_level:
             continue
         na, nb = nmap.get(m.start_node), nmap.get(m.end_node)
         if na is None or nb is None:
@@ -437,12 +461,13 @@ def render_2d_key_framing_plan_png(project: ProjectState, floor_level: str) -> b
         pa = to_px(_safe_float(na.x_m), _safe_float(na.z_m))
         pb = to_px(_safe_float(nb.x_m), _safe_float(nb.z_m))
         draw.line([pa, pb], fill=SKY_BLUE, width=3)
-        sec = beam_sec.get(m.member_id, m.section_id or "")
+        asgn = asgn_by_mid.get(m.member_id)
+        sec = beam_sec.get(m.member_id) or (asgn.section_id if asgn else "")
         if sec:
             mx, my = (pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5
             draw.text((mx - 10, my - 12), sec, fill=NAVY, font=f_sm)
 
-    # Draw columns touching this floor
+    # Draw columns touching this floor with actual rectangular aspect & beta orientation
     drawn_cols: set[tuple[int, int]] = set()
     for m in sm.members:
         if m.member_type != "column":
@@ -457,9 +482,15 @@ def render_2d_key_framing_plan_png(project: ProjectState, floor_level: str) -> b
         if key in drawn_cols:
             continue
         drawn_cols.add(key)
-        draw.rectangle([(p[0] - 6, p[1] - 6), (p[0] + 6, p[1] + 6)], fill=NAVY, outline=(255, 255, 255), width=1)
-        sec = col_sec.get(m.member_id, m.section_id or "C")
-        draw.text((p[0] + 8, p[1] - 10), sec, fill=FAIL_COLOR, font=f_sm)
+        asgn = asgn_by_mid.get(m.member_id)
+        sec_obj = sec_by_id.get(asgn.section_id) if asgn else None
+        w_mm = sec_obj.width_mm if sec_obj else 400.0
+        d_mm = sec_obj.depth_mm if sec_obj else 400.0
+        beta = asgn.beta_angle_deg if asgn else 0.0
+        poly = _column_plan_polygon(p[0], p[1], w_mm, d_mm, beta, scale, min_half_px=4.5)
+        draw.polygon(poly, fill=NAVY, outline=(255, 255, 255))
+        sec = col_sec.get(m.member_id) or (asgn.section_id if asgn else "C")
+        draw.text((max(pt[0] for pt in poly) + 3, min(pt[1] for pt in poly) - 4), sec, fill=FAIL_COLOR, font=f_sm)
 
     return _encode_png(img)
 
@@ -505,6 +536,23 @@ def render_2d_foundation_plan_png(project: ProjectState) -> bytes:
             draw.text(((pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5 - 12), f"{rw.wall_id} Strip", fill=NAVY, font=f_sm)
 
     # 3. Isolated footings
+    ms = project.member_sizing
+    sec_by_id = {s.section_id: s for s in ms.sections}
+    asgn_by_mid = {a.member_id: a for a in ms.member_assignments}
+    col_shape_by_nid: dict[int, tuple[float, float, float]] = {}
+    for m in sm.members:
+        if m.member_type != "column":
+            continue
+        asgn = asgn_by_mid.get(m.member_id)
+        sec_obj = sec_by_id.get(asgn.section_id) if asgn else None
+        shape = (
+            sec_obj.width_mm if sec_obj else 400.0,
+            sec_obj.depth_mm if sec_obj else 400.0,
+            asgn.beta_angle_deg if asgn else 0.0,
+        )
+        col_shape_by_nid.setdefault(m.start_node, shape)
+        col_shape_by_nid.setdefault(m.end_node, shape)
+
     merged_nodes: set[int] = set()
     for cf in ad.combined_footing_designs:
         merged_nodes.update(cf.merged_node_ids)
@@ -519,12 +567,14 @@ def render_2d_foundation_plan_png(project: ProjectState) -> bytes:
         hw = max(12.0, f.b_m * 0.5 * scale)
         hl = max(12.0, f.l_m * 0.5 * scale)
         draw.rectangle([(cx - hw, cy - hl), (cx + hw, cy + hl)], fill=(209, 250, 229, 170), outline=OK_GREEN, width=2)
-        draw.rectangle([(cx - 4, cy - 4), (cx + 4, cy + 4)], fill=NAVY)
+        w_mm, d_mm, beta = col_shape_by_nid.get(f.node_id, (400.0, 400.0, 0.0))
+        draw.polygon(_column_plan_polygon(cx, cy, w_mm, d_mm, beta, scale, min_half_px=4.0), fill=NAVY)
         draw.text((cx - hw + 3, cy - hl + 2), f"{f.footing_tag}", fill=NAVY, font=f_sm)
 
     # 4. Combined footings
     for cf in ad.combined_footing_designs:
-        pts = [to_px(_safe_float(nmap[nid].x_m), _safe_float(nmap[nid].z_m)) for nid in cf.merged_node_ids if nid in nmap]
+        cf_nids = [nid for nid in cf.merged_node_ids if nid in nmap]
+        pts = [to_px(_safe_float(nmap[nid].x_m), _safe_float(nmap[nid].z_m)) for nid in cf_nids]
         if not pts:
             continue
         min_px = min(p[0] for p in pts) - max(14.0, cf.width_b_m * 0.35 * scale)
@@ -532,8 +582,9 @@ def render_2d_foundation_plan_png(project: ProjectState) -> bytes:
         min_py = min(p[1] for p in pts) - max(14.0, cf.width_b_m * 0.35 * scale)
         max_py = max(p[1] for p in pts) + max(14.0, cf.width_b_m * 0.35 * scale)
         draw.rectangle([(min_px, min_py), (max_px, max_py)], fill=(224, 231, 255, 190), outline=INDIGO, width=2)
-        for p in pts:
-            draw.rectangle([(p[0] - 4, p[1] - 4), (p[0] + 4, p[1] + 4)], fill=NAVY)
+        for nid, p in zip(cf_nids, pts):
+            w_mm, d_mm, beta = col_shape_by_nid.get(nid, (400.0, 400.0, 0.0))
+            draw.polygon(_column_plan_polygon(p[0], p[1], w_mm, d_mm, beta, scale, min_half_px=4.0), fill=NAVY)
         draw.text((min_px + 4, min_py + 2), f"{cf.combined_id} ({cf.length_l_m:.1f}x{cf.width_b_m:.1f}m)", fill=INDIGO, font=f_sm)
 
     # Bottom Legend
