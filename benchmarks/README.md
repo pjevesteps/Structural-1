@@ -6,12 +6,12 @@ This directory maintains a permanent, version-controlled collection of **indepen
 
 | Folder | Building Archetype | Primary Validation Focus | Status |
 |---|---|---|---|
-| `01_portal_1f/` | Simple 1-storey RC portal frame | Exact lateral sway ($24EI_c/h^3$), support reactions (`-0.73%`), $M_u^- / V_u / P_u / M_u$ | **Verified vs. STAAD.Pro 2025** (`100%` complete, `6/8 MATCH`, `0 CHECK`) |
-| `02_rc_frame_3f/` | Regular 3-storey RC SMRF building | Multi-storey gravity (`-0.70%`), reactions (`-0.07%`), $M_u^- / V_u / P_u / M_u$ | **Verified vs. STAAD.Pro 2025** (`100%` complete, `6/8 MATCH`, `0 CHECK`) |
-| `03_irregular_5f/` | 5-storey irregular RC building | Vertical equilibrium (`-0.67%`), drift (`-6.74%`), NSCP Sec. 208.5.3 RSA, $M_u^- / V_u / P_u$ | **Verified vs. STAAD.Pro 2025** (`100%` complete, `7/8 MATCH`, `0 CHECK`) |
-| `04_torsional_irregular/` | Plan-asymmetric RC building | Torsion $A_x$, vertical equilibrium (`-0.58%`), $M_u^+ / M_u^- / V_u / P_u$ | **Verified vs. STAAD.Pro 2025** (`100%` complete, `7/8 MATCH`, `0 CHECK`) |
-| `05_split_level_mezzanine/` | Split-level / mezzanine building | Split-level drift (`-7.10%`), equilibrium (`-0.24%`), $M_u^+ (-0.43\%)$, $M_u^- / V_u / P_u$ | **Verified vs. STAAD.Pro 2025** (`100%` complete, **8/8 MATCH**, `0 CHECK`) |
-| `06_retaining_wall_foundation/` | Cantilever retaining wall & spread footings | Footing reactions (`-0.78%`), Rankine $K_a$ / $K_{ae}$, punching shear, $M_u^- / V_u / P_u$ | **Verified vs. STAAD.Pro 2025** (`100%` complete, `6/8 MATCH`, `0 CHECK`) |
+| `01_portal_1f/` | Simple 1-storey RC portal frame | Exact lateral sway ($24EI_c/h^3$), support reactions (`-0.73%`), $M_u^- / M_u^+ / V_u / P_u / M_u$ | **Verified vs. STAAD.Pro V8i SS6** (`100%` complete, `7/8 MATCH`, `0 CHECK`) |
+| `02_rc_frame_3f/` | Regular 3-storey RC SMRF building | Multi-storey gravity (`-0.70%`), reactions (`-0.07%`), $M_u^- / M_u^+ / V_u / P_u / M_u$ | **Verified vs. STAAD.Pro V8i SS6** (`100%` complete, `7/8 MATCH`, `0 CHECK`) |
+| `03_irregular_5f/` | 5-storey irregular RC building | Vertical equilibrium (`-0.67%`), drift (`-6.74%`), NSCP Sec. 208.5.3 RSA, $M_u^- / M_u^+ / V_u / P_u$ | **Verified vs. STAAD.Pro V8i SS6** (`100%` complete, **8/8 MATCH**, `0 CHECK`) |
+| `04_torsional_irregular/` | Plan-asymmetric RC building | Torsion $A_x$, vertical equilibrium (`-0.58%`), $M_u^+ / M_u^- / V_u / P_u$ | **Verified vs. STAAD.Pro V8i SS6** (`100%` complete, `7/8 MATCH`, `0 CHECK`) |
+| `05_split_level_mezzanine/` | Split-level / mezzanine building | Split-level drift (`-7.10%`), equilibrium (`-0.24%`), $M_u^+ (-0.43\%)$, $M_u^- / V_u / P_u$ | **Verified vs. STAAD.Pro V8i SS6** (`100%` complete, **8/8 MATCH**, `0 CHECK`) |
+| `06_retaining_wall_foundation/` | Cantilever retaining wall & spread footings | Footing reactions (`-0.78%`), Rankine $K_a$ / $K_{ae}$, punching shear, $M_u^- / M_u^+ / V_u / P_u$ | **Verified vs. STAAD.Pro V8i SS6** (`100%` complete, `7/8 MATCH`, `0 CHECK`) |
 
 ## Required Artifact Structure Per Benchmark Project
 

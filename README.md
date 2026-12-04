@@ -55,14 +55,14 @@ flowchart LR
 
 To communicate engineering maturity transparently, ASEO separates what is **implemented**, what is **verified against closed-form analytical solutions**, and what still requires **external solver (STAAD.Pro) reference validation**:
 
-| Engineering Capability | Implemented | Automated Analytical Verification | External Solver (STAAD.Pro 2025) Validation |
+| Engineering Capability | Implemented | Automated Analytical Verification | External Solver (STAAD.Pro V8i SS6) Validation |
 |---|:---:|---|---|
-| **3D DSM Frame Solver** (Beams, Cantilevers, Continuous Frames, Portal Sway) | Yes | Verified (`VV-01`–`VV-04`: `0.00%`–`0.60%` error vs. Euler-Bernoulli / Clapeyron / $24EI_c/h^3$) | **Verified vs. STAAD.Pro 2025** (`01_portal_1f`, `02_rc_frame_3f`: $\sum R_y -0.7\%$, $M_u^- -3.9\%$, $V_u -1.6\%$) |
-| **Diaphragm Coupling & 5% Accidental Torsion + $A_x$ Amplification** | Yes | Verified (`VV-05`, `VV-06`: `0.00%` vertical equilibrium; `0.03%` Eq. 208-18 $A_x$ match) | **Verified vs. STAAD.Pro 2025** (`04_torsional_irregular`: `100%` complete, `7/8 MATCH`, `0 CHECK`) |
+| **3D DSM Frame Solver** (Beams, Cantilevers, Continuous Frames, Portal Sway) | Yes | Verified (`VV-01`–`VV-04`: `0.00%`–`0.60%` error vs. Euler-Bernoulli / Clapeyron / $24EI_c/h^3$) | **Verified vs. STAAD.Pro V8i SS6** (`01_portal_1f`, `02_rc_frame_3f`: $\sum R_y -0.7\%$, $M_u^- -3.9\%$, $M_u^+ -0.7\%$, $V_u -1.6\%$) |
+| **Diaphragm Coupling & 5% Accidental Torsion + $A_x$ Amplification** | Yes | Verified (`VV-05`, `VV-06`: `0.00%` vertical equilibrium; `0.03%` Eq. 208-18 $A_x$ match) | **Verified vs. STAAD.Pro V8i SS6** (`04_torsional_irregular`: `100%` complete, `7/8 MATCH`, `0 CHECK`) |
 | **Element `[K_G]` $P-\Delta$ + Force Recovery + Buckling Guard** | Yes | Verified (`VV-07`, `VV-20`: `0.006%` vs. Timoshenko $B_2 = 1/(1 - 1.2\theta)$; exact shear closure) | Analytical verified vs. Timoshenko $B_2$ |
-| **NSCP 2015 Static Seismic & Dynamic RSA (5% CQC, 90%/100% Scaling)** | Yes | Verified (`VV-08`–`VV-10`, `VV-16`, `VV-22`: 5-storey irregular RSA, SDOF period, strict failure guard) | **Verified vs. STAAD.Pro 2025** (`03_irregular_5f`: drift `-6.74%`; `05_split_level_mezzanine`: **8/8 MATCH**) |
-| **ACI 318 / NSCP RC Beams, Biaxial Columns, Footings & Retaining Walls** | Yes | Verified (`VV-11`–`VV-14`, `VV-24`: `0.000%` $\phi P_{n,\max}$, `0.003%` bearing $q$, `0.09%` Rankine $K_a$) | **Verified vs. STAAD.Pro 2025** member/reaction envelopes (`06_retaining_wall_foundation`: $\max R_y -0.78\%$, $P_u -1.4\%$ to $-4.8\%$) |
-| **Non-Destructive STAAD `.anl` Comparator** (Completeness, Tolerances, Member Diff) | Yes | Verified (`VV-15`, `VV-19`: API & completeness/member-variance tests) | **6/6 Reference Buildings Passing in CI** (`test_staad_reference_buildings.py` — `100%` complete, `0 CHECK`) |
+| **NSCP 2015 Static Seismic & Dynamic RSA (5% CQC, 90%/100% Scaling)** | Yes | Verified (`VV-08`–`VV-10`, `VV-16`, `VV-22`: 5-storey irregular RSA, SDOF period, strict failure guard) | **Verified vs. STAAD.Pro V8i SS6** (`03_irregular_5f` & `05_split_level_mezzanine`: **8/8 MATCH**) |
+| **ACI 318 / NSCP RC Beams, Biaxial Columns, Footings & Retaining Walls** | Yes | Verified (`VV-11`–`VV-14`, `VV-24`: `0.000%` $\phi P_{n,\max}$, `0.003%` bearing $q$, `0.09%` Rankine $K_a$) | **Verified vs. STAAD.Pro V8i SS6** member/reaction envelopes (`06_retaining_wall_foundation`: $\max R_y -0.78\%$, $P_u -1.4\%$ to $-4.8\%$) |
+| **Non-Destructive STAAD `.anl` Comparator** (Completeness, Tolerances, Member Diff) | Yes | Verified (`VV-15`, `VV-19`: API & completeness/member-variance tests) | **6/6 Reference Buildings Passing in CI** (`test_staad_reference_buildings.py` — `100%` complete, `44/48 MATCH`, `0 CHECK`) |
 | **Release Gate, Commit-Traceable V&V PDF & Full CI** | Yes | Verified (`VV-18`, `VV-21`, `VV-25`, `VV-26`: 15/15 runtime gate, RBAC, SHA-256 audit chain, Playwright E2E) | Active on every push to `main` |
 
 ---

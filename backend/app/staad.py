@@ -193,22 +193,26 @@ def _append_phase5_loads(lines: list[str], project: ProjectState) -> None:
         dia_lines: list[str] = []
         dia_idx = 1
         for lv in elevated_levels:
-            lvl_nodes = [
-                n
-                for n in model.nodes
-                if not n.floor_level.startswith("FTG_") and abs(n.y_m - lv.elevation_m) <= 0.05
-            ]
+            all_at_y = [n for n in model.nodes if abs(n.y_m - lv.elevation_m) <= 0.05]
+            lvl_nodes = [n for n in all_at_y if not n.floor_level.startswith("FTG_")]
+            has_excluded_at_y = any(
+                n.is_support or n.support_type != "NONE" or n.floor_level.startswith("FTG_")
+                for n in all_at_y
+            )
             unsupported_ids = sorted(
                 n.node_id for n in lvl_nodes if not n.is_support and n.support_type == "NONE"
             )
             if len(unsupported_ids) < 2:
                 continue
-            dia_lines.extend(
-                _wrap_staad_ids(
-                    unsupported_ids,
-                    prefix=f"DIA {dia_idx} TYPE RIG HEI {lv.elevation_m:.3f} JOI",
+            if has_excluded_at_y:
+                dia_lines.extend(
+                    _wrap_staad_ids(
+                        unsupported_ids,
+                        prefix=f"DIA {dia_idx} TYPE RIG HEI {lv.elevation_m:.3f} JOI",
+                    )
                 )
-            )
+            else:
+                dia_lines.append(f"DIA {dia_idx} TYPE RIG HEI {lv.elevation_m:.3f}")
             dia_idx += 1
         if dia_lines:
             lines.append("FLOOR DIAPHRAGM")

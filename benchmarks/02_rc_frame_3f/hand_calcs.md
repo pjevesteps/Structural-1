@@ -34,12 +34,12 @@ Regular 2×2 bay, 3-storey RC SMRF building (11.0 m × 9.0 m, H = 9.9 m) for mul
    pytest backend/tests/test_staad_reference_buildings.py -v
    ```
 
-## Verified STAAD.Pro 2025 Comparison Results
-- **Engine:** Bentley STAAD.Pro 2025 (`SProStaad.exe`) — **0 errors**
+## Verified STAAD.Pro V8i SS6 Comparison Results
+- **Engine:** Bentley STAAD.Pro V8i SELECTseries 6 (`SProStaad.exe`) — **0 errors**
 - **Completeness:** `COMPLETE` (`100.0%`)
 - **Verdict Summary:** `7/8` strict `MATCH`, `1` documented formulation `CLOSE`, `0` undocumented `CLOSE`, zero `CHECK` failures
 
-| Metric | STAAD.Pro 2025 (`.anl`) | ASEO 3D DSM | Diff % | Tol % | Verdict |
+| Metric | STAAD.Pro V8i SS6 (`.anl`) | ASEO 3D DSM | Diff % | Tol % | Verdict |
 |---|---:|---:|---:|---:|---|
 | Total Support Reaction Sum(Ry, ASD) | `3566.88` kN | `3541.83` kN | `-0.70%` | `±2.0%` | **MATCH** |
 | Peak Support Reaction (Max Ry, ASD) | `569.04` kN | `568.63` kN | `-0.07%` | `±5.0%` | **MATCH** |

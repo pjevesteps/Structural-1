@@ -34,12 +34,12 @@ Split-level / mezzanine RC frame (MEZZ at +2.4 m, 2F at +4.2 m, ROOF at +7.4 m) 
    pytest backend/tests/test_staad_reference_buildings.py -v
    ```
 
-## Verified STAAD.Pro 2025 Comparison Results
-- **Engine:** Bentley STAAD.Pro 2025 (`SProStaad.exe`) — **0 errors**
+## Verified STAAD.Pro V8i SS6 Comparison Results
+- **Engine:** Bentley STAAD.Pro V8i SELECTseries 6 (`SProStaad.exe`) — **0 errors**
 - **Completeness:** `COMPLETE` (`100.0%`)
 - **Verdict Summary:** `8/8` strict `MATCH`, `0` documented formulation `CLOSE`, `0` undocumented `CLOSE`, zero `CHECK` failures
 
-| Metric | STAAD.Pro 2025 (`.anl`) | ASEO 3D DSM | Diff % | Tol % | Verdict |
+| Metric | STAAD.Pro V8i SS6 (`.anl`) | ASEO 3D DSM | Diff % | Tol % | Verdict |
 |---|---:|---:|---:|---:|---|
 | Total Support Reaction Sum(Ry, ASD) | `2273.85` kN | `2268.46` kN | `-0.24%` | `±2.0%` | **MATCH** |
 | Peak Support Reaction (Max Ry, ASD) | `479.32` kN | `478.25` kN | `-0.22%` | `±5.0%` | **MATCH** |

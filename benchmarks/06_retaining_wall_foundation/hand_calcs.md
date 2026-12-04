@@ -33,12 +33,12 @@
    pytest backend/tests/test_staad_reference_buildings.py -v
    ```
 
-## Verified STAAD.Pro 2025 Comparison Results
-- **Engine:** Bentley STAAD.Pro 2025 (`SProStaad.exe`) — **0 errors**
+## Verified STAAD.Pro V8i SS6 Comparison Results
+- **Engine:** Bentley STAAD.Pro V8i SELECTseries 6 (`SProStaad.exe`) — **0 errors**
 - **Completeness:** `COMPLETE` (`100.0%`)
 - **Verdict Summary:** `7/8` strict `MATCH`, `1` documented formulation `CLOSE`, `0` undocumented `CLOSE`, zero `CHECK` failures
 
-| Metric | STAAD.Pro 2025 (`.anl`) | ASEO 3D DSM | Diff % | Tol % | Verdict |
+| Metric | STAAD.Pro V8i SS6 (`.anl`) | ASEO 3D DSM | Diff % | Tol % | Verdict |
 |---|---:|---:|---:|---:|---|
 | Total Support Reaction Sum(Ry, ASD) | `725.32` kN | `718.96` kN | `-0.88%` | `±2.0%` | **MATCH** |
 | Peak Support Reaction (Max Ry, ASD) | `181.34` kN | `179.92` kN | `-0.78%` | `±5.0%` | **MATCH** |

@@ -86,10 +86,20 @@ def discover_staad_benchmarks(root: Path = BENCHMARKS_DIR) -> list[tuple[Path, P
     return found
 
 
+def _detect_staad_engine(anl_text: str) -> tuple[str, str]:
+    header = anl_text[:2500].upper()
+    if "V8I" in header or "SELECTSERIES6" in header or "SELECTSERIES 6" in header:
+        return ("Bentley STAAD.Pro V8i SELECTseries 6", "STAAD.Pro V8i SS6")
+    if "2025" in header:
+        return ("Bentley STAAD.Pro 2025", "STAAD.Pro 2025")
+    return ("Bentley STAAD.Pro", "STAAD.Pro")
+
+
 def evaluate_staad_reference(model_json: Path, anl_path: Path, write_report: bool = True) -> dict[str, Any]:
     raw = json.loads(model_json.read_text(encoding="utf-8"))
     project = ProjectState.model_validate(_migrate_project_dict(raw))
     anl_text = anl_path.read_text(encoding="utf-8", errors="replace")
+    engine_full, engine_short = _detect_staad_engine(anl_text)
 
     dsm_state, _ = run_analysis_and_design(project.model_copy(deep=True))
     staad_state, _ = run_design_from_anl(project.model_copy(deep=True), anl_text=anl_text, filename=anl_path.name)
@@ -137,6 +147,7 @@ def evaluate_staad_reference(model_json: Path, anl_path: Path, write_report: boo
 
     report = {
         "benchmark_slug": slug,
+        "staad_engine": engine_full,
         "anl_file": anl_path.name,
         "git_commit": get_git_commit_sha(),
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -154,14 +165,15 @@ def evaluate_staad_reference(model_json: Path, anl_path: Path, write_report: boo
         hc_path = model_json.parent / "hand_calcs.md"
         if hc_path.is_file():
             txt = hc_path.read_text(encoding="utf-8")
-            marker = "## Verified STAAD.Pro 2025 Comparison Results"
-            if marker in txt:
-                txt = txt[: txt.index(marker)].rstrip()
+            strip_prefix = "## Verified STAAD.Pro"
+            if strip_prefix in txt:
+                txt = txt[: txt.index(strip_prefix)].rstrip()
+            marker = f"## Verified {engine_short} Comparison Results"
             md_lines = [
                 txt,
                 "",
                 marker,
-                "- **Engine:** Bentley STAAD.Pro 2025 (`SProStaad.exe`) — **0 errors**",
+                f"- **Engine:** {engine_full} (`SProStaad.exe`) — **0 errors**",
                 f"- **Completeness:** `{report['completeness_status']}` (`{report['completeness_pct']}%`)",
                 (
                     f"- **Verdict Summary:** `{report['match_count']}/{report['total_metrics']}` strict `MATCH`, "
@@ -169,7 +181,7 @@ def evaluate_staad_reference(model_json: Path, anl_path: Path, write_report: boo
                     f"`{unallowed_close_count}` undocumented `CLOSE`, zero `CHECK` failures"
                 ),
                 "",
-                "| Metric | STAAD.Pro 2025 (`.anl`) | ASEO 3D DSM | Diff % | Tol % | Verdict |",
+                f"| Metric | {engine_short} (`.anl`) | ASEO 3D DSM | Diff % | Tol % | Verdict |",
                 "|---|---:|---:|---:|---:|---|",
             ]
             for r in rows:

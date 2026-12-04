@@ -1,8 +1,9 @@
 {
   "benchmark_slug": "02_rc_frame_3f",
+  "staad_engine": "Bentley STAAD.Pro V8i SELECTseries 6",
   "anl_file": "model.anl",
-  "git_commit": "b23bbfc1",
-  "timestamp": "2026-12-03T16:51:52.330722+00:00",
+  "git_commit": "3130ce0a",
+  "timestamp": "2026-12-04T01:34:30.434359+00:00",
   "completeness_pct": 100.0,
   "completeness_status": "COMPLETE",
   "match_count": 7,

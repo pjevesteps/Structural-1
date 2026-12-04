@@ -1,8 +1,9 @@
 {
   "benchmark_slug": "03_irregular_5f",
+  "staad_engine": "Bentley STAAD.Pro V8i SELECTseries 6",
   "anl_file": "model.anl",
-  "git_commit": "b23bbfc1",
-  "timestamp": "2026-12-03T16:51:53.818874+00:00",
+  "git_commit": "3130ce0a",
+  "timestamp": "2026-12-04T01:34:31.608988+00:00",
   "completeness_pct": 100.0,
   "completeness_status": "COMPLETE",
   "match_count": 8,
