@@ -424,8 +424,7 @@ def design_beams(
     return out
 
 
-def _uniaxial_column_moment_capacity(
-    pu_kn: float,
+def _column_pm_envelope_points(
     b_mm: float,
     h_mm: float,
     ast_mm2: float,
@@ -435,11 +434,8 @@ def _uniaxial_column_moment_capacity(
     cover_mm: float,
     tie_dia_mm: int,
     bar_dia_mm: int,
-) -> tuple[float, float, float]:
-    """
-    Compute (phi_pn_max_kn, phi_pt_kn, phi_mn_at_pu_knm) along a principal axis
-    using the 4-point tied-column P-M interaction envelope.
-    """
+) -> tuple[float, float, float, float, float]:
+    """Precompute 4-point tied-column P-M envelope constants (phi_pn_max, phi_pt, phi_pb, phi_mb, phi_m0)."""
     ag = b_mm * h_mm
     d_eff = max(50.0, h_mm - cover_mm - tie_dia_mm - 0.5 * bar_dia_mm)
     d_prime = h_mm - d_eff
@@ -471,8 +467,15 @@ def _uniaxial_column_moment_capacity(
     a0 = (as_face * fy) / (0.85 * fc * b_mm)
     mn_0_knm = as_face * fy * max(d_eff - 0.5 * a0, 0.5 * (d_eff - d_prime)) / 1e6
     phi_m0 = max(0.90 * mn_0_knm, 1.0)
+    return phi_pn_max, phi_pt, phi_pb, phi_mb, phi_m0
 
-    # Piecewise linear interpolation along (P, M) envelope
+
+def _eval_pm_moment_at_pu(
+    pu_kn: float,
+    env_pts: tuple[float, float, float, float, float],
+) -> float:
+    """Piecewise linear interpolation along precomputed (P, M) envelope points."""
+    phi_pn_max, phi_pt, phi_pb, phi_mb, phi_m0 = env_pts
     if pu_kn >= phi_pn_max:
         phi_m = 0.05 * phi_mb
     elif pu_kn >= phi_pb:
@@ -486,8 +489,29 @@ def _uniaxial_column_moment_capacity(
         phi_m = t * phi_m0
     else:
         phi_m = 0.01
+    return max(phi_m, 0.5)
 
-    return phi_pn_max, phi_pt, max(phi_m, 0.5)
+
+def _uniaxial_column_moment_capacity(
+    pu_kn: float,
+    b_mm: float,
+    h_mm: float,
+    ast_mm2: float,
+    fc: float,
+    fy: float,
+    beta1: float,
+    cover_mm: float,
+    tie_dia_mm: int,
+    bar_dia_mm: int,
+) -> tuple[float, float, float]:
+    """
+    Compute (phi_pn_max_kn, phi_pt_kn, phi_mn_at_pu_knm) along a principal axis
+    using the 4-point tied-column P-M interaction envelope.
+    """
+    env_pts = _column_pm_envelope_points(
+        b_mm, h_mm, ast_mm2, fc, fy, beta1, cover_mm, tie_dia_mm, bar_dia_mm
+    )
+    return env_pts[0], env_pts[1], _eval_pm_moment_at_pu(pu_kn, env_pts)
 
 
 def _column_pm_dcr(
@@ -505,38 +529,40 @@ def _column_pm_dcr(
     if not demands:
         return 0.0, env.governing_combo or "LRFD"
 
+    env_x = _column_pm_envelope_points(
+        b_mm,
+        h_mm,
+        ast_mm2,
+        fc,
+        fy,
+        beta1,
+        params.clear_cover_column_mm,
+        params.stirrup_tie_dia_mm,
+        params.main_bar_dia_col_mm,
+    )
+    env_y = _column_pm_envelope_points(
+        h_mm,
+        b_mm,
+        ast_mm2,
+        fc,
+        fy,
+        beta1,
+        params.clear_cover_column_mm,
+        params.stirrup_tie_dia_mm,
+        params.main_bar_dia_col_mm,
+    )
+    phi_pn_max, phi_pt = env_x[0], env_x[1]
+
     worst_dcr = 0.0
     worst_combo = env.governing_combo or demands[0].combo_name
     for dem in demands:
-        phi_pn_max, phi_pt, phi_mnx = _uniaxial_column_moment_capacity(
-            dem.pu_kn,
-            b_mm,
-            h_mm,
-            ast_mm2,
-            fc,
-            fy,
-            beta1,
-            params.clear_cover_column_mm,
-            params.stirrup_tie_dia_mm,
-            params.main_bar_dia_col_mm,
-        )
-        _, _, phi_mny = _uniaxial_column_moment_capacity(
-            dem.pu_kn,
-            h_mm,
-            b_mm,
-            ast_mm2,
-            fc,
-            fy,
-            beta1,
-            params.clear_cover_column_mm,
-            params.stirrup_tie_dia_mm,
-            params.main_bar_dia_col_mm,
-        )
         if dem.pu_kn > phi_pn_max:
             dcr = dem.pu_kn / max(phi_pn_max, 1e-6)
         elif dem.pu_kn < phi_pt:
             dcr = abs(dem.pu_kn / min(phi_pt, -1e-6))
         else:
+            phi_mnx = _eval_pm_moment_at_pu(dem.pu_kn, env_x)
+            phi_mny = _eval_pm_moment_at_pu(dem.pu_kn, env_y)
             rx = abs(dem.mux_knm) / max(phi_mnx, 1e-6)
             ry = abs(dem.muy_knm) / max(phi_mny, 1e-6)
             biaxial = ((rx ** 1.5) + (ry ** 1.5)) ** (1.0 / 1.5)

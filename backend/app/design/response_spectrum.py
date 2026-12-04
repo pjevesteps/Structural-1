@@ -188,34 +188,21 @@ def solve_condensed_modal_rsa(
     }
 
 
-def compute_response_spectrum_summary(
-    k_ff: np.ndarray,
+def build_rsa_unit_loads(
     free_dofs: list[int],
-    n_dof: int,
     nodes: list,
     node_idx: dict[int, int],
     seismic_summary,
-    seismic_params,
-    is_irregular: bool = False,
-) -> tuple[ResponseSpectrumSummary | None, dict[str, tuple[float, float]]]:
-    """
-    Build exact Guyan-condensed lateral flexibility matrices [F_x], [F_z] using the already-assembled
-    3D DSM stiffness matrix K_ff, invert to [K_x], [K_z], and run NSCP 2015 CQC Response Spectrum
-    Analysis in both X and Z directions.
-
-    Returns (ResponseSpectrumSummary, dynamic_story_forces_by_floor: floor -> (fx_rsa_kn, fz_rsa_kn)).
-    """
+) -> tuple[np.ndarray, np.ndarray, list[list[int]], list[list[int]], list] | None:
+    """Assemble unit lateral story RHS matrices (rhs_x, rhs_z) and DOF maps for Guyan condensation."""
     if seismic_summary is None or not seismic_summary.stories:
-        return None, {}
-
+        return None
     stories = sorted(seismic_summary.stories, key=lambda s: s.elevation_m)
     n_s = len(stories)
     if n_s == 0:
-        return None, {}
+        return None
 
     free_pos = {dof: idx for idx, dof in enumerate(free_dofs)}
-
-    # Build unit lateral story load vectors (1.0 kN total per floor) in X and Z
     rhs_x = np.zeros((len(free_dofs), n_s), dtype=float)
     rhs_z = np.zeros((len(free_dofs), n_s), dtype=float)
     floor_node_dofs_x: list[list[int]] = []
@@ -228,7 +215,7 @@ def compute_response_spectrum_summary(
         ]
         free_lvl = [nd for nd in lvl_nodes if (node_idx[nd.node_id] * 6 + 0) in free_pos]
         if not free_lvl:
-            return None, {}
+            return None
         f_per = 1.0 / len(free_lvl)
         dofs_x_j: list[int] = []
         dofs_z_j: list[int] = []
@@ -242,11 +229,48 @@ def compute_response_spectrum_summary(
         floor_node_dofs_x.append(dofs_x_j)
         floor_node_dofs_z.append(dofs_z_j)
 
-    try:
-        u_unit_x = np.linalg.solve(k_ff, rhs_x)
-        u_unit_z = np.linalg.solve(k_ff, rhs_z)
-    except np.linalg.LinAlgError:
-        return None, {}
+    return rhs_x, rhs_z, floor_node_dofs_x, floor_node_dofs_z, stories
+
+
+def compute_response_spectrum_summary(
+    k_ff: np.ndarray,
+    free_dofs: list[int],
+    n_dof: int,
+    nodes: list,
+    node_idx: dict[int, int],
+    seismic_summary,
+    seismic_params,
+    is_irregular: bool = False,
+    precomputed_unit_disps: tuple[np.ndarray, np.ndarray, list[list[int]], list[list[int]], list] | None = None,
+) -> tuple[ResponseSpectrumSummary | None, dict[str, tuple[float, float]]]:
+    """
+    Build exact Guyan-condensed lateral flexibility matrices [F_x], [F_z] using the already-assembled
+    3D DSM stiffness matrix K_ff, invert to [K_x], [K_z], and run NSCP 2015 CQC Response Spectrum
+    Analysis in both X and Z directions.
+
+    Returns (ResponseSpectrumSummary, dynamic_story_forces_by_floor: floor -> (fx_rsa_kn, fz_rsa_kn)).
+    """
+    if precomputed_unit_disps is not None:
+        u_unit_x, u_unit_z, floor_node_dofs_x, floor_node_dofs_z, stories = precomputed_unit_disps
+        n_s = len(stories)
+    else:
+        bundle = build_rsa_unit_loads(free_dofs, nodes, node_idx, seismic_summary)
+        if bundle is None:
+            return None, {}
+        rhs_x, rhs_z, floor_node_dofs_x, floor_node_dofs_z, stories = bundle
+        n_s = len(stories)
+        try:
+            rhs_xz = np.hstack([rhs_x, rhs_z])
+            if hasattr(k_ff, "tocsc"):
+                from scipy.sparse import linalg as spla
+
+                u_xz = spla.splu(k_ff.tocsc()).solve(rhs_xz)
+            else:
+                u_xz = np.linalg.solve(k_ff, rhs_xz)
+            u_unit_x = u_xz[:, :n_s]
+            u_unit_z = u_xz[:, n_s:]
+        except np.linalg.LinAlgError:
+            return None, {}
 
     # Flexibility matrices F_x[i, j] = average floor-i X displacement under unit 1 kN at floor j
     flex_x = np.zeros((n_s, n_s), dtype=float)

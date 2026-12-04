@@ -144,6 +144,7 @@ class ParsedStaadModel:
     supports: dict[int, str] = field(default_factory=dict)  # nid -> "FIXED" | "PINNED"
     member_sections_mm: dict[int, tuple[float, float, str]] = field(default_factory=dict)  # mid -> (width_mm, depth_mm, raw_label)
     member_beta_deg: dict[int, float] = field(default_factory=dict)
+    member_releases: dict[int, tuple[bool, bool]] = field(default_factory=dict)  # mid -> (rel_start, rel_end)
     groups: dict[str, list[int]] = field(default_factory=dict)
     z_up: bool = False
     detected_unit: LengthUnit = "m"
@@ -304,6 +305,9 @@ def parse_staad_std(raw_text: str) -> ParsedStaadModel:
         if up.startswith("SUPPORTS"):
             section = "SUPPORTS"
             continue
+        if up.startswith("MEMBER RELEASE"):
+            section = "MEMBER_RELEASE"
+            continue
         if any(up.startswith(h) for h in (
             "LOAD ",
             "LOAD COMB",
@@ -313,7 +317,6 @@ def parse_staad_std(raw_text: str) -> ParsedStaadModel:
             "FINISH",
             "DEFINE UBC",
             "DEFINE WIND",
-            "MEMBER RELEASE",
             "MEMBER OFFSET",
             "ELEMENT PROPERTY",
             "MEMBER TRUSS",
@@ -489,6 +492,28 @@ def parse_staad_std(raw_text: str) -> ParsedStaadModel:
                 nids = _expand_staad_id_list(etoks[:sup_idx], list(parsed.nodes.keys()), parsed.groups)
                 for nid in nids:
                     parsed.supports[nid] = sup_type
+            continue
+
+        if section == "MEMBER_RELEASE":
+            for entry in line.split(";"):
+                etoks = entry.upper().strip().split()
+                if not etoks:
+                    continue
+                kw_idx = next((i for i, t in enumerate(etoks) if t in ("START", "END")), None)
+                if kw_idx is None:
+                    continue
+                tail = set(etoks[kw_idx:])
+                has_moment_rel = bool(tail & {"MY", "MZ", "MP", "MX", "KFX", "KFY", "KFZ"}) or not (
+                    tail & {"FX", "FY", "FZ"}
+                )
+                if not has_moment_rel:
+                    continue
+                is_s = "START" in tail
+                is_e = "END" in tail
+                mids = _expand_staad_id_list(etoks[:kw_idx], list(parsed.members.keys()), parsed.groups)
+                for mid in mids:
+                    prev_s, prev_e = parsed.member_releases.get(mid, (False, False))
+                    parsed.member_releases[mid] = (prev_s or is_s, prev_e or is_e)
             continue
 
     if not parsed.nodes:
@@ -859,13 +884,14 @@ def build_exact_staad_bundle(
                 cracked_iz=cr,
             )
             sections_map[key] = sec
+        rel_s, rel_e = parsed.member_releases.get(m.member_id, (False, False))
         member_assignments.append(
             MemberPropertyAssignment(
                 member_id=m.member_id,
                 section_id=sec.section_id,
                 beta_angle_deg=parsed.member_beta_deg.get(m.member_id, 0.0),
-                release_start_moment=(cat == "secondary_beam"),
-                release_end_moment=(cat == "secondary_beam"),
+                release_start_moment=rel_s,
+                release_end_moment=rel_e,
                 manual_override=True,
             )
         )

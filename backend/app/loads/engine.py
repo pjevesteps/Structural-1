@@ -547,6 +547,33 @@ def _emit_edge_load_segments(
             )
 
 
+def _build_floor_beam_spatial_index(
+    beams: list[AnalyticalMember],
+    node_by_id: dict[int, AnalyticalNode],
+    tol: float = 0.15,
+) -> dict[str, dict[int, list[AnalyticalMember]]]:
+    """Bucket floor beams by quantized Z (for X-axis beams) and X (for Z-axis beams) for O(1) edge lookup."""
+    x_buckets: dict[int, list[AnalyticalMember]] = {}
+    z_buckets: dict[int, list[AnalyticalMember]] = {}
+    step = 0.25
+    for m in beams:
+        na = node_by_id.get(m.start_node)
+        nb = node_by_id.get(m.end_node)
+        if not na or not nb or m.length_m <= 1e-4:
+            continue
+        if abs(na.z_m - nb.z_m) <= tol:
+            zc = 0.5 * (na.z_m + nb.z_m)
+            bk = int(round(zc / step))
+            for k in (bk - 1, bk, bk + 1):
+                x_buckets.setdefault(k, []).append(m)
+        if abs(na.x_m - nb.x_m) <= tol:
+            xc = 0.5 * (na.x_m + nb.x_m)
+            bk = int(round(xc / step))
+            for k in (bk - 1, bk, bk + 1):
+                z_buckets.setdefault(k, []).append(m)
+    return {"x": x_buckets, "z": z_buckets}
+
+
 def _distribute_slab_panel_loads(
     panel: SlabPanel,
     slab_thickness_mm: float,
@@ -555,6 +582,7 @@ def _distribute_slab_panel_loads(
     floor_beams: list[AnalyticalMember],
     node_by_id: dict[int, AnalyticalNode],
     out_loads: list[BeamDistributedLoad],
+    beam_index: dict[str, dict[int, list[AnalyticalMember]]] | None = None,
 ) -> tuple[float, float, float]:
     """
     Distribute slab DL (self-weight), SDL, and LL/LR from a single SlabPanel to its boundary beams.
@@ -582,10 +610,23 @@ def _distribute_slab_panel_loads(
     ll_case = "LR" if floor_cfg.is_roof else "LL"
     ll_source = "slab_lr" if floor_cfg.is_roof else "slab_ll"
 
-    bottom_beams = _match_edge_beams(floor_beams, node_by_id, "x", z_min, x_min, x_max)
-    top_beams = _match_edge_beams(floor_beams, node_by_id, "x", z_max, x_min, x_max)
-    left_beams = _match_edge_beams(floor_beams, node_by_id, "z", x_min, z_min, z_max)
-    right_beams = _match_edge_beams(floor_beams, node_by_id, "z", x_max, z_min, z_max)
+    if beam_index is not None:
+        xb = beam_index["x"]
+        zb = beam_index["z"]
+        bottom_cands = xb.get(int(round(z_min / 0.25)), [])
+        top_cands = xb.get(int(round(z_max / 0.25)), [])
+        left_cands = zb.get(int(round(x_min / 0.25)), [])
+        right_cands = zb.get(int(round(x_max / 0.25)), [])
+    else:
+        bottom_cands = floor_beams
+        top_cands = floor_beams
+        left_cands = floor_beams
+        right_cands = floor_beams
+
+    bottom_beams = _match_edge_beams(bottom_cands, node_by_id, "x", z_min, x_min, x_max)
+    top_beams = _match_edge_beams(top_cands, node_by_id, "x", z_max, x_min, x_max)
+    left_beams = _match_edge_beams(left_cands, node_by_id, "z", x_min, z_min, z_max)
+    right_beams = _match_edge_beams(right_cands, node_by_id, "z", x_max, z_min, z_max)
 
     short_span = min(dx, dz)
     is_two_way = panel.slab_action == "two_way"
@@ -909,6 +950,11 @@ def generate_loads(
         if m.member_type != "column":
             beams_by_level.setdefault(m.floor_level, []).append(m)
 
+    beam_index_by_level = {
+        lvl: _build_floor_beam_spatial_index(lvl_bms, node_by_id)
+        for lvl, lvl_bms in beams_by_level.items()
+    }
+
     # Track per-level slab/wall/live totals for seismic weight
     slab_dl_by_level: dict[str, float] = {}
     slab_sdl_by_level: dict[str, float] = {}
@@ -930,6 +976,7 @@ def generate_loads(
             floor_beams=lvl_beams,
             node_by_id=node_by_id,
             out_loads=beam_loads,
+            beam_index=beam_index_by_level.get(panel.floor_level),
         )
         slab_dl_by_level[panel.floor_level] = slab_dl_by_level.get(panel.floor_level, 0.0) + p_dl
         slab_sdl_by_level[panel.floor_level] = slab_sdl_by_level.get(panel.floor_level, 0.0) + p_sdl
