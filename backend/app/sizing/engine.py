@@ -28,6 +28,57 @@ def compute_ec_kn_m2(fc_mpa: float) -> float:
     return round(4700.0 * math.sqrt(max(fc_mpa, 1.0)) * 1000.0, 2)
 
 
+def _floating_tip_node_ids(model) -> set[int]:
+    """
+    Identify unsupported free-end cantilever tip / leaf nodes that lack any column
+    or ground support and must never receive a moment release on an attached beam end.
+    """
+    sup_nids = {n.node_id for n in model.nodes if n.is_support or n.support_type != "NONE"}
+    col_nids: set[int] = set()
+    degree: dict[int, int] = {}
+    cant_tips: set[int] = set()
+    for m in model.members:
+        degree[m.start_node] = degree.get(m.start_node, 0) + 1
+        degree[m.end_node] = degree.get(m.end_node, 0) + 1
+        if m.member_type == "column":
+            col_nids.add(m.start_node)
+            col_nids.add(m.end_node)
+        elif m.member_type == "cantilever_beam":
+            cant_tips.add(m.end_node)
+
+    floating: set[int] = set()
+    for n in model.nodes:
+        if n.node_id in sup_nids or n.node_id in col_nids:
+            continue
+        if n.node_id in cant_tips or degree.get(n.node_id, 0) <= 1:
+            floating.add(n.node_id)
+    return floating
+
+
+def _resolve_beam_releases(
+    member,
+    model,
+    pin_secondary_beams: bool,
+    floating_tip_nodes: set[int],
+) -> tuple[bool, bool]:
+    """
+    Hybrid end-release guardrails:
+      - In 'all_rigid' mode, all beam ends remain rigid (False, False).
+      - In 'hybrid' mode with pin_secondary_beams=True, release ONLY secondary_beam
+        ends that frame into valid supporting beams/columns (never cantilever_beam,
+        edge_beam, primary_beam, or any end touching a floating tip node).
+    """
+    mode = getattr(model.options, "end_release_mode", "hybrid")
+    if mode == "all_rigid" or not pin_secondary_beams:
+        return False, False
+    if member.member_type != "secondary_beam":
+        return False, False
+    return (
+        member.start_node not in floating_tip_nodes,
+        member.end_node not in floating_tip_nodes,
+    )
+
+
 def _round_up(value: float, increment: float) -> float:
     inc = max(float(increment), 1.0)
     return float(math.ceil(value / inc) * inc)
@@ -66,6 +117,7 @@ def auto_size_members(
     level_idx_by_id = {lv.id: idx for idx, lv in enumerate(levels)}
     num_stories = max(1, len(levels) - 1)
     node_by_id = {n.node_id: n for n in model.nodes}
+    floating_tip_nodes = _floating_tip_node_ids(model)
 
     prev_sizing = project.member_sizing
     prev_sec_by_id = {s.section_id: s for s in prev_sizing.sections}
@@ -210,6 +262,9 @@ def auto_size_members(
         for m in primary_beams:
             if m.member_id in prev_manual_members:
                 kept = prev_manual_members[m.member_id].model_copy(deep=True)
+                if m.member_type == "cantilever_beam":
+                    kept.release_start_moment = False
+                    kept.release_end_moment = False
                 if kept.section_id in prev_sec_by_id:
                     add_section(prev_sec_by_id[kept.section_id].model_copy(deep=True))
                 member_assignments.append(kept)
@@ -298,13 +353,16 @@ def auto_size_members(
                     add_section(prev_sec_by_id[kept.section_id].model_copy(deep=True))
                 member_assignments.append(kept)
             else:
+                rel_s, rel_e = _resolve_beam_releases(
+                    m, model, opts.pin_secondary_beams, floating_tip_nodes
+                )
                 member_assignments.append(
                     MemberPropertyAssignment(
                         member_id=m.member_id,
                         section_id=dim_to_sbid[sec_dim_map[m.member_id]],
                         beta_angle_deg=0.0,
-                        release_start_moment=opts.pin_secondary_beams,
-                        release_end_moment=opts.pin_secondary_beams,
+                        release_start_moment=rel_s,
+                        release_end_moment=rel_e,
                         manual_override=False,
                     )
                 )
@@ -521,18 +579,21 @@ def ensure_all_members_sized(project: ProjectState) -> bool:
             changed = True
         return sid
 
+    floating_tip_nodes = _floating_tip_node_ids(model)
     for m in model.members:
         existing_asgn = asgn_by_mid.get(m.member_id)
         if existing_asgn is not None and existing_asgn.section_id in sec_by_id:
             continue
         sec_id = _find_or_create_default_section(m.member_type)
-        is_sec = m.member_type in ("secondary_beam", "trimmer_beam")
+        rel_s, rel_e = _resolve_beam_releases(
+            m, model, opts.pin_secondary_beams, floating_tip_nodes
+        )
         new_asgn = MemberPropertyAssignment(
             member_id=m.member_id,
             section_id=sec_id,
             beta_angle_deg=0.0,
-            release_start_moment=bool(is_sec and opts.pin_secondary_beams),
-            release_end_moment=bool(is_sec and opts.pin_secondary_beams),
+            release_start_moment=rel_s,
+            release_end_moment=rel_e,
             manual_override=False,
         )
         if existing_asgn is not None:

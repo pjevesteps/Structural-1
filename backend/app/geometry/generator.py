@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from math import hypot, sqrt
+from math import ceil, hypot, sqrt
 import re
 
 from ..models import (
@@ -352,6 +352,7 @@ def generate_structural_model(
     tol = opts.snap_tolerance_m
     levels = sorted(project.levels, key=lambda lv: lv.elevation_m)
     saved_manual_beams = [mb.model_copy(deep=True) for mb in project.structural_model.manual_beams]
+    saved_slab_panels = [sp.model_copy(deep=True) for sp in project.structural_model.slab_panels]
 
     info_issues: list[GeometryCheckIssue] = []
     if len(levels) < 2 or not project.columns:
@@ -755,26 +756,52 @@ def generate_structural_model(
         )
 
     # 4. Slab Panel Detection (suspended framing levels above base; roof framing excluded unless include_roof_slab=True)
-    slab_panels: list[SlabPanel] = []
-    if opts.auto_detect_slab_panels:
+    def _detect_slab_panels(include_subdivided: bool = False) -> list[SlabPanel]:
+        detected: list[SlabPanel] = []
+        if not opts.auto_detect_slab_panels:
+            return detected
         for lv_idx, lv in enumerate(levels):
             if lv_idx == 0:
                 continue
             if not opts.include_roof_slab and _is_roof_framing_level_id(lv.id):
                 continue
-            lv_nodes = [
-                n for n in nodes if n.floor_level == lv.id and n.node_id not in synthesized_tip_node_ids
-            ]
+            if include_subdivided:
+                beam_nids_on_lv: set[int] = set()
+                beams_on_lv: list[AnalyticalMember] = []
+                for bm in members:
+                    if bm.member_type == "column":
+                        continue
+                    na_b = next((n for n in nodes if n.node_id == bm.start_node), None)
+                    nb_b = next((n for n in nodes if n.node_id == bm.end_node), None)
+                    if na_b is None or nb_b is None:
+                        continue
+                    if bm.floor_level == lv.id or (
+                        abs(na_b.y_m - lv.elevation_m) <= 0.05 and abs(nb_b.y_m - lv.elevation_m) <= 0.05
+                    ):
+                        beam_nids_on_lv.add(bm.start_node)
+                        beam_nids_on_lv.add(bm.end_node)
+                        beams_on_lv.append(bm)
+                lv_nodes = [
+                    n for n in nodes if n.floor_level == lv.id and n.node_id in beam_nids_on_lv
+                ]
+                bay_nodes = lv_nodes
+            else:
+                lv_nodes = [
+                    n for n in nodes if n.floor_level == lv.id and n.node_id not in synthesized_tip_node_ids
+                ]
+                # Exclude mid-span T-junction split nodes from bay coordinate clustering so rectangular
+                # slab bays remain intact while _side_is_connected walks through the split nodes.
+                bay_nodes = [n for n in lv_nodes if n.node_id not in split_junction_node_ids]
+                beams_on_lv = []
+
             beam_edges = level_beam_edges.get(lv.id, set())
             if len(lv_nodes) < 4 or len(beam_edges) < 4:
                 continue
 
-            # Exclude mid-span T-junction split nodes from bay coordinate clustering so rectangular
-            # slab bays remain intact while _side_is_connected walks through the split nodes.
-            bay_nodes = [n for n in lv_nodes if n.node_id not in split_junction_node_ids]
             xs = _cluster_coords([n.x_m for n in bay_nodes], tol)
             zs = _cluster_coords([n.z_m for n in bay_nodes], tol)
             lv_openings = _openings_for_level(project.openings, lv.id, levels)
+            node_map_lv = {n.node_id: n for n in lv_nodes}
 
             def find_node(xv: float, zv: float) -> AnalyticalNode | None:
                 for n in lv_nodes:
@@ -782,59 +809,541 @@ def generate_structural_model(
                         return n
                 return None
 
-            panel_idx = 0
-            for xi in range(len(xs) - 1):
-                x0, x1 = xs[xi], xs[xi + 1]
-                for zi in range(len(zs) - 1):
-                    z0, z1 = zs[zi], zs[zi + 1]
-                    n00 = find_node(x0, z0)
-                    n10 = find_node(x1, z0)
-                    n11 = find_node(x1, z1)
-                    n01 = find_node(x0, z1)
-                    if not (n00 and n10 and n11 and n01):
+            def _has_interior_crossing_beam(rx0: float, rx1: float, rz0: float, rz1: float) -> bool:
+                for bm in beams_on_lv:
+                    u = node_map_lv.get(bm.start_node)
+                    v = node_map_lv.get(bm.end_node)
+                    if u is None or v is None:
                         continue
+                    mx = 0.5 * (u.x_m + v.x_m)
+                    mz = 0.5 * (u.z_m + v.z_m)
+                    if (rx0 + tol < mx < rx1 - tol) and (rz0 + tol < mz < rz1 - tol):
+                        return True
+                return False
 
-                    bottom_ok = _side_is_connected(n00.node_id, n10.node_id, "z", z0, x0, x1, lv_nodes, beam_edges, tol)
-                    top_ok = _side_is_connected(n01.node_id, n11.node_id, "z", z1, x0, x1, lv_nodes, beam_edges, tol)
-                    left_ok = _side_is_connected(n00.node_id, n01.node_id, "x", x0, z0, z1, lv_nodes, beam_edges, tol)
-                    right_ok = _side_is_connected(n10.node_id, n11.node_id, "x", x1, z0, z1, lv_nodes, beam_edges, tol)
-                    if not (bottom_ok and top_ok and left_ok and right_ok):
-                        continue
-
-                    lx_m = round(x1 - x0, 4)
-                    ly_m = round(z1 - z0, 4)
-                    if lx_m <= 0.05 or ly_m <= 0.05:
-                        continue
-                    gross_area = round(lx_m * ly_m, 4)
-
-                    deduction = 0.0
-                    for op in lv_openings:
-                        clipped = _clip_polygon_to_rect(op.polygon_m, x0, z0, x1, z1)
-                        deduction += _polygon_area(clipped)
-                    deduction = round(min(deduction, gross_area), 4)
-                    net_area = round(max(0.0, gross_area - deduction), 4)
-
-                    if net_area <= 0.10 * gross_area:
-                        action = "void"
-                    elif max(lx_m, ly_m) / max(min(lx_m, ly_m), 1e-6) >= 2.0:
-                        action = "one_way"
-                    else:
-                        action = "two_way"
-
-                    panel_idx += 1
-                    slab_panels.append(
-                        SlabPanel(
-                            panel_id=f"S-{lv.id}-{panel_idx}",
-                            floor_level=lv.id,
-                            polygon_m=[[x0, z0], [x1, z0], [x1, z1], [x0, z1]],
-                            lx_m=lx_m,
-                            ly_m=ly_m,
-                            gross_area_sqm=gross_area,
-                            opening_deduction_sqm=deduction,
-                            net_area_sqm=net_area,
-                            slab_action=action,
-                        )
+            def _append_panel(panel_idx: int, x0: float, x1: float, z0: float, z1: float) -> None:
+                lx_m = round(x1 - x0, 4)
+                ly_m = round(z1 - z0, 4)
+                gross_area = round(lx_m * ly_m, 4)
+                deduction = 0.0
+                for op in lv_openings:
+                    clipped = _clip_polygon_to_rect(op.polygon_m, x0, z0, x1, z1)
+                    deduction += _polygon_area(clipped)
+                deduction = round(min(deduction, gross_area), 4)
+                net_area = round(max(0.0, gross_area - deduction), 4)
+                if net_area <= 0.10 * gross_area:
+                    action = "void"
+                elif max(lx_m, ly_m) / max(min(lx_m, ly_m), 1e-6) >= 2.0:
+                    action = "one_way"
+                else:
+                    action = "two_way"
+                detected.append(
+                    SlabPanel(
+                        panel_id=f"S-{lv.id}-{panel_idx}",
+                        floor_level=lv.id,
+                        polygon_m=[[x0, z0], [x1, z0], [x1, z1], [x0, z1]],
+                        lx_m=lx_m,
+                        ly_m=ly_m,
+                        gross_area_sqm=gross_area,
+                        opening_deduction_sqm=deduction,
+                        net_area_sqm=net_area,
+                        slab_action=action,
                     )
+                )
+
+            panel_idx = 0
+            if not include_subdivided:
+                for xi in range(len(xs) - 1):
+                    x0, x1 = xs[xi], xs[xi + 1]
+                    for zi in range(len(zs) - 1):
+                        z0, z1 = zs[zi], zs[zi + 1]
+                        n00 = find_node(x0, z0)
+                        n10 = find_node(x1, z0)
+                        n11 = find_node(x1, z1)
+                        n01 = find_node(x0, z1)
+                        if not (n00 and n10 and n11 and n01):
+                            continue
+                        bottom_ok = _side_is_connected(n00.node_id, n10.node_id, "z", z0, x0, x1, lv_nodes, beam_edges, tol)
+                        top_ok = _side_is_connected(n01.node_id, n11.node_id, "z", z1, x0, x1, lv_nodes, beam_edges, tol)
+                        left_ok = _side_is_connected(n00.node_id, n01.node_id, "x", x0, z0, z1, lv_nodes, beam_edges, tol)
+                        right_ok = _side_is_connected(n10.node_id, n11.node_id, "x", x1, z0, z1, lv_nodes, beam_edges, tol)
+                        if not (bottom_ok and top_ok and left_ok and right_ok):
+                            continue
+                        if x1 - x0 <= 0.05 or z1 - z0 <= 0.05:
+                            continue
+                        panel_idx += 1
+                        _append_panel(panel_idx, x0, x1, z0, z1)
+            else:
+                emitted_rects: list[tuple[float, float, float, float]] = []
+                for xi in range(len(xs) - 1):
+                    x0 = xs[xi]
+                    for zi in range(len(zs) - 1):
+                        z0 = zs[zi]
+                        n00 = find_node(x0, z0)
+                        if n00 is None:
+                            continue
+                        matched_rect = None
+                        for x1 in xs[xi + 1 :]:
+                            if x1 - x0 <= 0.05:
+                                continue
+                            n10 = find_node(x1, z0)
+                            if n10 is None or not _side_is_connected(n00.node_id, n10.node_id, "z", z0, x0, x1, lv_nodes, beam_edges, tol):
+                                continue
+                            for z1 in zs[zi + 1 :]:
+                                if z1 - z0 <= 0.05:
+                                    continue
+                                n01 = find_node(x0, z1)
+                                n11 = find_node(x1, z1)
+                                if not (n01 and n11):
+                                    continue
+                                top_ok = _side_is_connected(n01.node_id, n11.node_id, "z", z1, x0, x1, lv_nodes, beam_edges, tol)
+                                left_ok = _side_is_connected(n00.node_id, n01.node_id, "x", x0, z0, z1, lv_nodes, beam_edges, tol)
+                                right_ok = _side_is_connected(n10.node_id, n11.node_id, "x", x1, z0, z1, lv_nodes, beam_edges, tol)
+                                if not (top_ok and left_ok and right_ok):
+                                    continue
+                                if _has_interior_crossing_beam(x0, x1, z0, z1):
+                                    continue
+                                cx, cz = 0.5 * (x0 + x1), 0.5 * (z0 + z1)
+                                if any(rx0 <= cx <= rx1 and rz0 <= cz <= rz1 for rx0, rx1, rz0, rz1 in emitted_rects):
+                                    continue
+                                matched_rect = (x0, x1, z0, z1)
+                                break
+                            if matched_rect is not None:
+                                break
+                        if matched_rect is not None:
+                            emitted_rects.append(matched_rect)
+                            panel_idx += 1
+                            _append_panel(panel_idx, *matched_rect)
+        return detected
+
+    slab_panels: list[SlabPanel] = _detect_slab_panels(include_subdivided=False)
+
+    # 4b. Opt-in deterministic per-floor (y > 0) post-processor:
+    #     (a) node indexing -> (b) cantilevers -> (c) edge beams -> (d) secondary beams & panel subdivision
+    if (
+        opts.auto_detect_cantilevers
+        or opts.auto_connect_edge_beams
+        or opts.auto_insert_secondary_beams
+    ):
+        node_by_id = {n.node_id: n for n in nodes}
+        base_elev = levels[0].elevation_m if levels else 0.0
+
+        def _refresh_node_map() -> dict[int, AnalyticalNode]:
+            nonlocal node_by_id
+            node_by_id = {n.node_id: n for n in nodes}
+            return node_by_id
+
+        def _level_matches(raw_lvl: str, lv_idx: int, lv_id: str) -> bool:
+            cleaned = (raw_lvl or "").strip()
+            if not cleaned:
+                return False
+            if cleaned.upper() == "ALL" or cleaned.upper() == lv_id.strip().upper():
+                return True
+            return _resolve_level_index(cleaned, levels) == lv_idx
+
+        def _same_floor_beams(lv_obj: Level) -> list[AnalyticalMember]:
+            n_map = _refresh_node_map()
+            out_beams: list[AnalyticalMember] = []
+            for bm in members:
+                if bm.member_type == "column":
+                    continue
+                u = n_map.get(bm.start_node)
+                v = n_map.get(bm.end_node)
+                if u is None or v is None:
+                    continue
+                if bm.floor_level == lv_obj.id or (
+                    abs(u.y_m - lv_obj.elevation_m) <= 0.05 and abs(v.y_m - lv_obj.elevation_m) <= 0.05
+                ):
+                    out_beams.append(bm)
+            return out_beams
+
+        def _is_opening_crossed(ax: float, az: float, bx: float, bz: float, lv_ops: list[FloorOpening]) -> bool:
+            if not lv_ops:
+                return False
+            mx, mz = 0.5 * (ax + bx), 0.5 * (az + bz)
+            return any(_point_strictly_inside_polygon(mx, mz, op.polygon_m) for op in lv_ops)
+
+        def _split_beam_at_existing_node(host_m: AnalyticalMember, mid_node: AnalyticalNode) -> bool:
+            n_map = _refresh_node_map()
+            u = n_map.get(host_m.start_node)
+            v = n_map.get(host_m.end_node)
+            if u is None or v is None or mid_node.node_id in (u.node_id, v.node_id):
+                return False
+            fl_host = host_m.floor_level or u.floor_level
+            old_pair = (min(u.node_id, v.node_id), max(u.node_id, v.node_id))
+            seen_member_pairs.discard(old_pair)
+            if fl_host in level_beam_edges:
+                level_beam_edges[fl_host].discard(old_pair)
+
+            orig_end = host_m.end_node
+            host_m.end_node = mid_node.node_id
+            host_m.length_m = round(
+                sqrt((mid_node.x_m - u.x_m) ** 2 + (mid_node.y_m - u.y_m) ** 2 + (mid_node.z_m - u.z_m) ** 2),
+                4,
+            )
+            seg2_mid = max((mm.member_id for mm in members), default=0) + 1
+            seg2 = AnalyticalMember(
+                member_id=seg2_mid,
+                start_node=mid_node.node_id,
+                end_node=orig_end,
+                member_type=host_m.member_type,
+                floor_level=host_m.floor_level,
+                grid_ref=host_m.grid_ref,
+                length_m=round(
+                    sqrt((v.x_m - mid_node.x_m) ** 2 + (v.y_m - mid_node.y_m) ** 2 + (v.z_m - mid_node.z_m) ** 2),
+                    4,
+                ),
+                manual_override=host_m.manual_override,
+                auto_generated=host_m.auto_generated,
+            )
+            members.append(seg2)
+            p1 = (min(u.node_id, mid_node.node_id), max(u.node_id, mid_node.node_id))
+            p2 = (min(mid_node.node_id, orig_end), max(mid_node.node_id, orig_end))
+            seen_member_pairs.add(p1)
+            seen_member_pairs.add(p2)
+            if fl_host in level_beam_edges:
+                level_beam_edges[fl_host].add(p1)
+                level_beam_edges[fl_host].add(p2)
+            return True
+
+        def _ensure_t_junction_node(px: float, pz: float, lv_obj: Level, col_sup_ids: set[int]) -> AnalyticalNode | None:
+            n_map = _refresh_node_map()
+            existing = min(
+                (
+                    n
+                    for n in nodes
+                    if n.floor_level == lv_obj.id and hypot(n.x_m - px, n.z_m - pz) <= tol
+                ),
+                key=lambda n: hypot(n.x_m - px, n.z_m - pz),
+                default=None,
+            )
+            host_tol = max(tol, 0.15)
+            # Find any same-floor beam whose interior contains (px, pz)
+            for bm in list(_same_floor_beams(lv_obj)):
+                if bm.member_type in ("cantilever_beam", "edge_beam"):
+                    continue
+                u = n_map.get(bm.start_node)
+                v = n_map.get(bm.end_node)
+                if u is None or v is None:
+                    continue
+                dx = v.x_m - u.x_m
+                dz = v.z_m - u.z_m
+                len_sq = dx * dx + dz * dz
+                if len_sq < 1e-6:
+                    continue
+                t = ((px - u.x_m) * dx + (pz - u.z_m) * dz) / len_sq
+                if not (0.03 < t < 0.97):
+                    continue
+                proj_x = u.x_m + t * dx
+                proj_z = u.z_m + t * dz
+                if hypot(px - proj_x, pz - proj_z) <= host_tol:
+                    if existing is None:
+                        nid = get_or_create_node(proj_x, lv_obj.elevation_m, proj_z, lv_obj.id, "")
+                        existing = _refresh_node_map()[nid]
+                    if existing.node_id not in col_sup_ids:
+                        split_junction_node_ids.add(existing.node_id)
+                    _split_beam_at_existing_node(bm, existing)
+                    return existing
+            return existing
+
+        col_endpoints: set[int] = set()
+        for cm in members:
+            if cm.member_type == "column":
+                col_endpoints.add(cm.start_node)
+                col_endpoints.add(cm.end_node)
+
+        for lv_idx, lv in enumerate(levels):
+            if lv_idx == 0 or lv.elevation_m <= max(base_elev, 0.0) + 1e-4:
+                continue
+
+            lv_openings = (
+                _openings_for_level(project.openings, lv.id, levels)
+                if opts.skip_beams_through_openings
+                else []
+            )
+
+            # (a) Index column-supported vs floating nodes on lv within snap_tolerance_m
+            lv_all_nodes = [n for n in nodes if n.floor_level == lv.id]
+            col_nodes_raw = [n for n in lv_all_nodes if n.node_id in col_endpoints]
+            col_supported_nids: set[int] = set()
+            floating_nids: set[int] = set()
+            for n in lv_all_nodes:
+                if n.node_id in col_endpoints or any(
+                    hypot(n.x_m - cn.x_m, n.z_m - cn.z_m) <= tol for cn in col_nodes_raw
+                ):
+                    col_supported_nids.add(n.node_id)
+                elif not n.is_support:
+                    floating_nids.add(n.node_id)
+
+            # (b) Cantilever detection & overhang auto-projection
+            if opts.auto_detect_cantilevers:
+                col_supported_girder_beams = [
+                    bm
+                    for bm in _same_floor_beams(lv)
+                    if bm.start_node in col_supported_nids and bm.end_node in col_supported_nids
+                ]
+
+                def _lies_on_col_girder_interior(pt_node: AnalyticalNode) -> bool:
+                    if pt_node.node_id in split_junction_node_ids:
+                        return True
+                    n_map = _refresh_node_map()
+                    for gb in col_supported_girder_beams:
+                        u = n_map.get(gb.start_node)
+                        v = n_map.get(gb.end_node)
+                        if u is None or v is None:
+                            continue
+                        dx = v.x_m - u.x_m
+                        dz = v.z_m - u.z_m
+                        len_sq = dx * dx + dz * dz
+                        if len_sq < 1e-6:
+                            continue
+                        t = ((pt_node.x_m - u.x_m) * dx + (pt_node.z_m - u.z_m) * dz) / len_sq
+                        if 0.03 < t < 0.97:
+                            px = u.x_m + t * dx
+                            pz = u.z_m + t * dz
+                            if hypot(pt_node.x_m - px, pt_node.z_m - pz) <= max(tol, 0.15):
+                                return True
+                    return False
+
+                for bm in _same_floor_beams(lv):
+                    if bm.member_type in ("tie_beam", "edge_beam", "secondary_beam", "trimmer_beam"):
+                        continue
+                    s_sup = bm.start_node in col_supported_nids
+                    e_sup = bm.end_node in col_supported_nids
+                    if s_sup ^ e_sup:
+                        col_nid = bm.start_node if s_sup else bm.end_node
+                        tip_nid = bm.end_node if s_sup else bm.start_node
+                        tip_node = _refresh_node_map().get(tip_nid)
+                        if tip_node is not None and not _lies_on_col_girder_interior(tip_node):
+                            bm.member_type = "cantilever_beam"
+                            bm.start_node = col_nid
+                            bm.end_node = tip_nid
+                            pair = (min(col_nid, tip_nid), max(col_nid, tip_nid))
+                            level_beam_edges.setdefault(lv.id, set()).add(pair)
+                            floating_nids.add(tip_nid)
+
+                # Overhang auto-projection from architectural/slab footprint (> 0.25 m beyond column grid)
+                fp_pts: list[tuple[float, float]] = []
+                for sp in saved_slab_panels:
+                    if sp.slab_action != "void" and _level_matches(sp.floor_level, lv_idx, lv.id):
+                        for pt in sp.polygon_m:
+                            fp_pts.append((float(pt[0]), float(pt[1])))
+                for wl in project.chb_walls:
+                    if _level_matches(wl.floor_level, lv_idx, lv.id):
+                        fp_pts.append((float(wl.start_m[0]), float(wl.start_m[1])))
+                        fp_pts.append((float(wl.end_m[0]), float(wl.end_m[1])))
+
+                if fp_pts and col_nodes_raw:
+                    c_min_x = min(n.x_m for n in col_nodes_raw)
+                    c_max_x = max(n.x_m for n in col_nodes_raw)
+                    c_min_z = min(n.z_m for n in col_nodes_raw)
+                    c_max_z = max(n.z_m for n in col_nodes_raw)
+                    f_min_x = min(p[0] for p in fp_pts)
+                    f_max_x = max(p[0] for p in fp_pts)
+                    f_min_z = min(p[1] for p in fp_pts)
+                    f_max_z = max(p[1] for p in fp_pts)
+
+                    projections: list[tuple[AnalyticalNode, float, float]] = []
+                    if 0.25 < (c_min_x - f_min_x) <= 6.0:
+                        for cn in col_nodes_raw:
+                            if abs(cn.x_m - c_min_x) <= tol and (f_min_z - tol <= cn.z_m <= f_max_z + tol):
+                                projections.append((cn, f_min_x, cn.z_m))
+                    if 0.25 < (f_max_x - c_max_x) <= 6.0:
+                        for cn in col_nodes_raw:
+                            if abs(cn.x_m - c_max_x) <= tol and (f_min_z - tol <= cn.z_m <= f_max_z + tol):
+                                projections.append((cn, f_max_x, cn.z_m))
+                    if 0.25 < (c_min_z - f_min_z) <= 6.0:
+                        for cn in col_nodes_raw:
+                            if abs(cn.z_m - c_min_z) <= tol and (f_min_x - tol <= cn.x_m <= f_max_x + tol):
+                                projections.append((cn, cn.x_m, f_min_z))
+                    if 0.25 < (f_max_z - c_max_z) <= 6.0:
+                        for cn in col_nodes_raw:
+                            if abs(cn.z_m - c_max_z) <= tol and (f_min_x - tol <= cn.x_m <= f_max_x + tol):
+                                projections.append((cn, cn.x_m, f_max_z))
+
+                    for cn, tx, tz in sorted(projections, key=lambda item: (item[0].node_id, item[1], item[2])):
+                        dx_p, dz_p = tx - cn.x_m, tz - cn.z_m
+                        dist_p = round(hypot(dx_p, dz_p), 4)
+                        if dist_p <= 0.25 or dist_p > 6.0:
+                            continue
+                        n_map = _refresh_node_map()
+                        # Skip if cantilever already exists from cn in roughly same outward direction
+                        already_dir = False
+                        for bm in _same_floor_beams(lv):
+                            if bm.member_type == "cantilever_beam" and bm.start_node == cn.node_id:
+                                end_n = n_map.get(bm.end_node)
+                                if end_n is not None:
+                                    ex, ez = end_n.x_m - cn.x_m, end_n.z_m - cn.z_m
+                                    el = hypot(ex, ez)
+                                    if el > 1e-6 and ((ex * dx_p + ez * dz_p) / (el * dist_p)) > 0.9:
+                                        already_dir = True
+                                        break
+                        if already_dir:
+                            continue
+                        if _is_opening_crossed(cn.x_m, cn.z_m, tx, tz, lv_openings):
+                            continue
+                        tip_nid = get_or_create_node(tx, lv.elevation_m, tz, lv.id, "")
+                        pair = (min(cn.node_id, tip_nid), max(cn.node_id, tip_nid))
+                        if cn.node_id == tip_nid or pair in seen_member_pairs:
+                            continue
+                        seen_member_pairs.add(pair)
+                        level_beam_edges.setdefault(lv.id, set()).add(pair)
+                        floating_nids.add(tip_nid)
+                        members.append(
+                            AnalyticalMember(
+                                member_id=max((mm.member_id for mm in members), default=0) + 1,
+                                start_node=cn.node_id,
+                                end_node=tip_nid,
+                                member_type="cantilever_beam",
+                                floor_level=lv.id,
+                                grid_ref=f"CANT-{cn.grid_ref or cn.node_id}",
+                                length_m=dist_p,
+                                auto_generated=True,
+                            )
+                        )
+
+            # (c) Edge beams connecting adjacent cantilever tips
+            if opts.auto_connect_edge_beams:
+                cant_beams_lv = [
+                    bm for bm in _same_floor_beams(lv) if bm.member_type == "cantilever_beam"
+                ]
+                tip_nids = {bm.end_node for bm in cant_beams_lv}
+                for bm in _same_floor_beams(lv):
+                    if bm.member_type not in ("cantilever_beam", "tie_beam"):
+                        if bm.start_node in tip_nids and bm.end_node in tip_nids:
+                            bm.member_type = "edge_beam"
+                            pair = (min(bm.start_node, bm.end_node), max(bm.start_node, bm.end_node))
+                            level_beam_edges.setdefault(lv.id, set()).add(pair)
+
+                n_map = _refresh_node_map()
+                tip_nodes = [n_map[nid] for nid in sorted(tip_nids) if nid in n_map]
+                if len(tip_nodes) >= 2:
+                    edge_candidates: list[tuple[AnalyticalNode, AnalyticalNode]] = []
+                    for xc in _cluster_coords([n.x_m for n in tip_nodes], tol):
+                        row_x = sorted([n for n in tip_nodes if abs(n.x_m - xc) <= tol], key=lambda n: n.z_m)
+                        edge_candidates.extend(zip(row_x, row_x[1:]))
+                    for zc in _cluster_coords([n.z_m for n in tip_nodes], tol):
+                        row_z = sorted([n for n in tip_nodes if abs(n.z_m - zc) <= tol], key=lambda n: n.x_m)
+                        edge_candidates.extend(zip(row_z, row_z[1:]))
+
+                    for a, b in edge_candidates:
+                        pair = (min(a.node_id, b.node_id), max(a.node_id, b.node_id))
+                        if a.node_id == b.node_id or pair in seen_member_pairs:
+                            continue
+                        dist_e = round(hypot(b.x_m - a.x_m, b.z_m - a.z_m), 4)
+                        if dist_e < 0.05 or dist_e > opts.max_beam_span_m:
+                            continue
+                        if _is_opening_crossed(a.x_m, a.z_m, b.x_m, b.z_m, lv_openings):
+                            continue
+                        seen_member_pairs.add(pair)
+                        level_beam_edges.setdefault(lv.id, set()).add(pair)
+                        members.append(
+                            AnalyticalMember(
+                                member_id=max((mm.member_id for mm in members), default=0) + 1,
+                                start_node=a.node_id,
+                                end_node=b.node_id,
+                                member_type="edge_beam",
+                                floor_level=lv.id,
+                                grid_ref="EDGE",
+                                length_m=dist_e,
+                                auto_generated=True,
+                            )
+                        )
+
+            # (d) Secondary beam classification, T-junction splitting & oversized slab panel subdivision
+            if opts.auto_insert_secondary_beams:
+                n_map = _refresh_node_map()
+                for bm in list(_same_floor_beams(lv)):
+                    if bm.member_type in ("cantilever_beam", "edge_beam", "tie_beam"):
+                        continue
+                    if bm.start_node not in col_supported_nids and bm.end_node not in col_supported_nids:
+                        bm.member_type = "secondary_beam"
+                        pair = (min(bm.start_node, bm.end_node), max(bm.start_node, bm.end_node))
+                        level_beam_edges.setdefault(lv.id, set()).add(pair)
+                        for ep_nid in (bm.start_node, bm.end_node):
+                            ep_node = _refresh_node_map().get(ep_nid)
+                            if ep_node is None:
+                                continue
+                            for host in list(_same_floor_beams(lv)):
+                                if host.member_id == bm.member_id or host.member_type in ("cantilever_beam", "edge_beam"):
+                                    continue
+                                if ep_nid in (host.start_node, host.end_node):
+                                    continue
+                                hu = _refresh_node_map().get(host.start_node)
+                                hv = _refresh_node_map().get(host.end_node)
+                                if hu is None or hv is None:
+                                    continue
+                                dx = hv.x_m - hu.x_m
+                                dz = hv.z_m - hu.z_m
+                                len_sq = dx * dx + dz * dz
+                                if len_sq < 1e-6:
+                                    continue
+                                t = ((ep_node.x_m - hu.x_m) * dx + (ep_node.z_m - hu.z_m) * dz) / len_sq
+                                if 0.03 < t < 0.97:
+                                    px = hu.x_m + t * dx
+                                    pz = hu.z_m + t * dz
+                                    if hypot(ep_node.x_m - px, ep_node.z_m - pz) <= max(tol, 0.15):
+                                        if ep_nid not in col_supported_nids:
+                                            split_junction_node_ids.add(ep_nid)
+                                        _split_beam_at_existing_node(host, ep_node)
+
+                # Subdivide oversized slab panels on this floor
+                current_lv_panels = [
+                    sp for sp in _detect_slab_panels(include_subdivided=True) if sp.floor_level == lv.id
+                ]
+                for sp in current_lv_panels:
+                    if sp.slab_action == "void":
+                        continue
+                    if min(sp.lx_m, sp.ly_m) <= opts.max_slab_panel_span_m + 1e-4:
+                        continue
+                    x0 = min(pt[0] for pt in sp.polygon_m)
+                    x1 = max(pt[0] for pt in sp.polygon_m)
+                    z0 = min(pt[1] for pt in sp.polygon_m)
+                    z1 = max(pt[1] for pt in sp.polygon_m)
+                    if sp.lx_m >= sp.ly_m:
+                        # Split long X span -> secondary beams span shorter Z direction
+                        n_sub = max(2, int(ceil(sp.lx_m / opts.max_slab_panel_span_m)))
+                        lines_to_add = [
+                            ((x0 + sp.lx_m * (k / n_sub), z0), (x0 + sp.lx_m * (k / n_sub), z1))
+                            for k in range(1, n_sub)
+                        ]
+                    else:
+                        # Split long Z span -> secondary beams span shorter X direction
+                        n_sub = max(2, int(ceil(sp.ly_m / opts.max_slab_panel_span_m)))
+                        lines_to_add = [
+                            ((x0, z0 + sp.ly_m * (k / n_sub)), (x1, z0 + sp.ly_m * (k / n_sub)))
+                            for k in range(1, n_sub)
+                        ]
+
+                    for (sx, sz), (ex, ez) in lines_to_add:
+                        if _is_opening_crossed(sx, sz, ex, ez, lv_openings):
+                            continue
+                        na = _ensure_t_junction_node(sx, sz, lv, col_supported_nids)
+                        nb = _ensure_t_junction_node(ex, ez, lv, col_supported_nids)
+                        if na is None or nb is None or na.node_id == nb.node_id:
+                            continue
+                        pair = (min(na.node_id, nb.node_id), max(na.node_id, nb.node_id))
+                        if pair in seen_member_pairs:
+                            continue
+                        dist_sb = round(hypot(nb.x_m - na.x_m, nb.z_m - na.z_m), 4)
+                        if dist_sb < 0.05 or dist_sb > opts.max_beam_span_m:
+                            continue
+                        seen_member_pairs.add(pair)
+                        level_beam_edges.setdefault(lv.id, set()).add(pair)
+                        members.append(
+                            AnalyticalMember(
+                                member_id=max((mm.member_id for mm in members), default=0) + 1,
+                                start_node=na.node_id,
+                                end_node=nb.node_id,
+                                member_type="secondary_beam",
+                                floor_level=lv.id,
+                                grid_ref=f"SB-{sp.panel_id}",
+                                length_m=dist_sb,
+                                auto_generated=True,
+                            )
+                        )
+
+        slab_panels = _detect_slab_panels(include_subdivided=True)
 
     # 5. Column Pedestal Drop to Top of Footing (keeps base tie beams at grade elevation)
     if opts.footing_depth_m > 1e-4:

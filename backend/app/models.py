@@ -92,6 +92,7 @@ class AnalyticalMember(BaseModel):
     grid_ref: str = ""
     length_m: float = Field(ge=0.0)
     manual_override: bool = False
+    auto_generated: bool = False
     is_pedestal: bool = False
 
 
@@ -126,7 +127,7 @@ class GeometryCheckIssue(BaseModel):
 
 class GeometryGenerationOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    snap_tolerance_m: float = Field(default=0.05, gt=0)
+    snap_tolerance_m: float = Field(default=0.05, gt=0.0, le=0.5)
     default_support_type: Literal["FIXED", "PINNED"] = "FIXED"
     include_base_tie_beams: bool = True
     max_beam_span_m: float = Field(default=12.0, gt=0)
@@ -135,6 +136,11 @@ class GeometryGenerationOptions(BaseModel):
     include_roof_slab: bool = False
     footing_depth_m: float = Field(default=0.0, ge=0.0, le=6.0)
     roof_framing_style: Literal["full_grid", "perimeter_only"] = "full_grid"
+    auto_detect_cantilevers: bool = False
+    auto_connect_edge_beams: bool = False
+    auto_insert_secondary_beams: bool = False
+    max_slab_panel_span_m: float = Field(default=4.0, gt=1.0, le=12.0)
+    end_release_mode: Literal["hybrid", "all_rigid"] = "hybrid"
 
 
 class ManualBeamOverride(BaseModel):

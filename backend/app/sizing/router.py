@@ -175,6 +175,15 @@ def bulk_assign_members(project_id: str, payload: BulkAssignRequest):
             detail=f"Member ID(s) not found in structural model: {unknown}",
         )
 
+    if payload.release_start_moment or payload.release_end_moment:
+        member_by_id = {m.member_id: m for m in project.structural_model.members}
+        for mid in payload.member_ids:
+            if member_by_id[mid].member_type == "cantilever_beam":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Cannot release moment on a cantilever_beam (would create an unstable mechanism).",
+                )
+
     assign_by_mid = {a.member_id: a for a in sizing.member_assignments}
     for mid in payload.member_ids:
         existing = assign_by_mid.get(mid)
