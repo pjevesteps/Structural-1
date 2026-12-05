@@ -359,6 +359,78 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
     };
   }, [ad]);
 
+  // Precompute bottom-to-top NSCP 2015 Table 208-9 soft-story stiffness ratios
+  const driftStiffnessByFloor = useMemo(() => {
+    const rows = ad?.story_drifts || [];
+    const map = {};
+    const fmtPct = (v) => (v === null ? "—" : `${(v * 100).toFixed(0)}%`);
+    const axisRatios = (idx, key) => {
+      const ki = Number(rows[idx]?.[key] || 0);
+      const kAbove = Number(rows[idx + 1]?.[key] || 0);
+      const ratioAbove = ki > 0 && kAbove > 0 ? ki / kAbove : null;
+      const above3 = rows
+        .slice(idx + 1, Math.min(rows.length, idx + 4))
+        .map((r) => Number(r[key] || 0))
+        .filter((v) => v > 0);
+      const ratioAvg3 =
+        ki > 0 && above3.length >= 2
+          ? ki / (above3.reduce((acc, v) => acc + v, 0) / above3.length)
+          : null;
+      return { ratioAbove, ratioAvg3 };
+    };
+
+    for (let i = 0; i < rows.length; i += 1) {
+      const d = rows[i];
+      if (i === rows.length - 1) {
+        map[d.floor_level] = {
+          severity: "na",
+          ratioAboveX: null,
+          ratioAboveZ: null,
+          ratioAvg3X: null,
+          ratioAvg3Z: null,
+          tooltip: "Top story — no story above for Table 208-9 stiffness ratio check",
+        };
+        continue;
+      }
+
+      const x = axisRatios(i, "stiffness_x_kn_m");
+      const z = axisRatios(i, "stiffness_z_kn_m");
+      const isExtreme =
+        (x.ratioAbove !== null && x.ratioAbove < 0.6) ||
+        (z.ratioAbove !== null && z.ratioAbove < 0.6) ||
+        (x.ratioAvg3 !== null && x.ratioAvg3 < 0.7) ||
+        (z.ratioAvg3 !== null && z.ratioAvg3 < 0.7);
+      const isSoft =
+        Boolean(d.soft_story_flag) ||
+        (x.ratioAbove !== null && x.ratioAbove < 0.7) ||
+        (z.ratioAbove !== null && z.ratioAbove < 0.7) ||
+        (x.ratioAvg3 !== null && x.ratioAvg3 < 0.8) ||
+        (z.ratioAvg3 !== null && z.ratioAvg3 < 0.8);
+      const hasData = x.ratioAbove !== null || z.ratioAbove !== null;
+      const severity = isExtreme ? "extreme" : isSoft ? "soft" : hasData ? "ok" : "na";
+
+      let tooltip = hasData
+        ? `Ki / K_above: X ${fmtPct(x.ratioAbove)} · Z ${fmtPct(z.ratioAbove)}`
+        : "Zero or unavailable story stiffness (no seismic story shear computed)";
+      if (x.ratioAvg3 !== null || z.ratioAvg3 !== null) {
+        tooltip += ` | Ki / 3-story avg: X ${fmtPct(x.ratioAvg3)} · Z ${fmtPct(z.ratioAvg3)}`;
+      }
+      if (isExtreme) {
+        tooltip += " — EXTREME Soft Story (prohibited in Zone 4)";
+      }
+
+      map[d.floor_level] = {
+        severity,
+        ratioAboveX: x.ratioAbove,
+        ratioAboveZ: z.ratioAbove,
+        ratioAvg3X: x.ratioAvg3,
+        ratioAvg3Z: z.ratioAvg3,
+        tooltip,
+      };
+    }
+    return map;
+  }, [ad?.story_drifts]);
+
   const validationIssues = ad?.validation_issues || [];
   const errorCount = validationIssues.filter((i) => i.severity === "error").length;
   const warningCount = validationIssues.filter((i) => i.severity === "warning").length;
@@ -1541,6 +1613,60 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                     {pinningKey === "tab2-drift-summary" ? "Pinning..." : "Pin Summary to OBO"}
                   </button>
                 </div>
+                {(() => {
+                  const periodT = Number(lg?.seismic_summary?.period_t_sec || 0.5);
+                  const rx = Number(lg?.seismic?.r_factor_x || 8.5);
+                  const rz = Number(lg?.seismic?.r_factor_z || 8.5);
+                  const zone = lg?.seismic?.zone ?? 4;
+                  const govLimit = periodT < 0.7 ? "0.025h (T < 0.7 s)" : "0.020h (T ≥ 0.7 s)";
+                  return (
+                    <details
+                      style={{
+                        margin: "8px 12px",
+                        padding: "8px 12px",
+                        borderRadius: "6px",
+                        background: "#0b1322",
+                        border: "1px solid #1e293b",
+                        fontSize: "12px",
+                        color: "#cbd5e1",
+                      }}
+                    >
+                      <summary style={{ cursor: "pointer", fontWeight: 600, color: "#e2e8f0" }}>
+                        How Drift &amp; Soft Story Are Computed — NSCP 2015 Sec. 208.6.4 &amp; Table 208-9
+                      </summary>
+                      <div style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "6px", lineHeight: 1.5 }}>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", color: "#93c5fd" }}>
+                          <span>
+                            <strong>Period T:</strong> {periodT.toFixed(3)} s
+                            {!lg?.seismic_summary ? " (default)" : ""}
+                          </span>
+                          <span>
+                            <strong>R_x / R_z:</strong> {rx} / {rz}
+                          </span>
+                          <span>
+                            <strong>Governing Drift Limit:</strong> {govLimit}
+                          </span>
+                          <span>
+                            <strong>Seismic Zone:</strong> Zone {zone}
+                          </span>
+                        </div>
+                        <div>
+                          <strong>Formulas:</strong>{" "}
+                          <code>&Delta;s = |u_i &minus; u_(i&minus;1)|</code> (extreme corner drift used if{" "}
+                          <code>&Delta;_max &gt; 1.2&Delta;_avg</code>),{" "}
+                          <code>&Delta;M = 0.7 &middot; R &middot; &Delta;s</code> (Eq. 208-21),{" "}
+                          <code>K = V / &Delta;s</code>.
+                        </div>
+                        <div>
+                          <strong>Table 208-9 Soft Story:</strong>{" "}
+                          <code>K_i &lt; 70%</code> of story above OR <code>&lt; 80%</code> of avg of 3 stories above.{" "}
+                          <strong>Extreme Soft Story:</strong>{" "}
+                          <code>K_i &lt; 60%</code> of story above OR <code>&lt; 70%</code> of avg of 3 stories above (prohibited in Zone 4).
+                        </div>
+                      </div>
+                    </details>
+                  );
+                })()}
                 <div className="sizing-table-wrap">
                   <table className="sizing-table">
                     <thead>
@@ -1552,6 +1678,8 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                         <th>Allow (mm)</th>
                         <th>Ratio X / Z</th>
                         <th>Drift Bar</th>
+                        <th>Stiffness Kx / Kz (kN/m)</th>
+                        <th>Ki / K_above</th>
                         <th>Soft?</th>
                         <th>Status</th>
                         <th>Action</th>
@@ -1561,6 +1689,17 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                       {[...(ad?.story_drifts || [])].reverse().map((d) => {
                         const maxR = Math.max(d.drift_ratio_x, d.drift_ratio_z);
                         const pk = `drift-${d.floor_level}`;
+                        const meta = driftStiffnessByFloor[d.floor_level] || {
+                          severity: d.soft_story_flag ? "soft" : "na",
+                          ratioAboveX: null,
+                          ratioAboveZ: null,
+                          tooltip: "",
+                        };
+                        const kx = Number(d.stiffness_x_kn_m || 0);
+                        const kz = Number(d.stiffness_z_kn_m || 0);
+                        const hasK = kx > 0 || kz > 0;
+                        const hasRatio = meta.ratioAboveX !== null || meta.ratioAboveZ !== null;
+                        const fmtRatio = (r) => (r === null ? "—" : `${Math.round(r * 100)}%`);
                         return (
                           <tr key={d.floor_level}>
                             <td>
@@ -1590,10 +1729,30 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                               </div>
                             </td>
                             <td>
-                              {d.soft_story_flag ? (
-                                <span className="design-status-pill warn">SOFT</span>
+                              {hasK
+                                ? `${Math.round(kx).toLocaleString()} / ${Math.round(kz).toLocaleString()}`
+                                : "—"}
+                            </td>
+                            <td title={meta.tooltip}>
+                              {hasRatio
+                                ? `${fmtRatio(meta.ratioAboveX)} / ${fmtRatio(meta.ratioAboveZ)}`
+                                : "—"}
+                            </td>
+                            <td>
+                              {meta.severity === "extreme" ? (
+                                <span className="design-status-pill fail" title={meta.tooltip}>
+                                  EXTREME
+                                </span>
+                              ) : meta.severity === "soft" ? (
+                                <span className="design-status-pill warn" title={meta.tooltip}>
+                                  SOFT
+                                </span>
+                              ) : meta.severity === "ok" ? (
+                                <span className="design-status-pill pass" title={meta.tooltip}>
+                                  OK
+                                </span>
                               ) : (
-                                "—"
+                                <span title={meta.tooltip}>—</span>
                               )}
                             </td>
                             <td>
@@ -1638,7 +1797,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                       })}
                       {!(ad?.story_drifts || []).length && (
                         <tr>
-                          <td colSpan={10} className="loads-empty">
+                          <td colSpan={12} className="loads-empty">
                             Run Analysis &amp; RC Design or upload a STAAD .anl file to inspect
                             story drifts.
                           </td>
