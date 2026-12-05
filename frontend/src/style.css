@@ -45,7 +45,7 @@ code,.mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
   margin-bottom:14px;
 }
 .cmd-brand{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-header b{font-size:12.5px;letter-spacing:1.4px;color:#f8fafc}
+header b,header h1{margin:0;font-size:12.5px;letter-spacing:1.4px;color:#f8fafc;font-weight:700}
 header small{display:block;color:var(--text-muted);font-size:10.5px;margin-top:2px}
 .logo{
   width:34px;height:34px;border-radius:7px;
@@ -96,7 +96,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
   background:var(--bg-canvas);color:#f1f5f9;border:1px solid var(--border-hover);
   border-radius:5px;padding:7px 10px;font-size:12px;min-width:210px;
 }
-.cmd-new-proj input:focus{outline:none;border-color:var(--accent-cyan)}
+.cmd-new-proj input:focus{border-color:var(--accent-cyan)}
 .dash-section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;margin:10px 0 10px}
 .dash-section-head h2{font-size:17px;margin:3px 0 0;color:#f8fafc;letter-spacing:-.2px}
 .dash-active-pill,.dash-count-pill{
@@ -174,7 +174,7 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .pdf-upload-btn{position:relative;display:inline-flex;align-items:center;gap:8px;background:#45c9a8;color:#08251f;border:1px solid #45c9a8;border-radius:8px;padding:10px 14px;font-weight:800;font-size:11px;letter-spacing:.3px;cursor:pointer}
 .pdf-upload-btn input{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .pdf-upload-btn:focus-within{outline:2px solid var(--accent-cyan);outline-offset:2px}
-.pdf-select,.pdf-inline-form input,.pdf-inline-form select{background:#0e1828;color:#eaf0f6;border:1px solid #304560;border-radius:7px;padding:8px 10px;font-size:11px;outline:none}
+.pdf-select,.pdf-inline-form input,.pdf-inline-form select{background:#0e1828;color:#eaf0f6;border:1px solid #304560;border-radius:7px;padding:8px 10px;font-size:11px}
 .pdf-select:focus,.pdf-inline-form input:focus,.pdf-inline-form select:focus{border-color:#45c9a8}
 .pdf-alert.error{background:#2d161b;border:1px solid #7a313e;color:#f5b5be;padding:12px 14px;border-radius:9px;margin:0 0 16px;font-size:12px}
 .pdf-empty{background:#111d2e;border:1px dashed #2e425e;border-radius:12px;padding:38px 24px;text-align:center;color:#9baabe}
@@ -361,7 +361,8 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .sizing-sec-main strong{display:flex;align-items:center;gap:6px;font-size:12px;color:#eaf0f6}
 .sizing-sec-main small{display:block;font-size:10px;color:#8999ae;margin-top:2px}
 .sizing-swatch{display:inline-block;width:9px;height:9px;border-radius:3px}
-.sizing-legend-chip{cursor:pointer;padding:2px 6px;border-radius:6px;border:1px solid transparent}
+.sizing-legend-chip{display:inline-flex;align-items:center;gap:4px;background:transparent;color:var(--text-muted);font-size:11px;font-weight:600;cursor:pointer;padding:2px 6px;border-radius:6px;border:1px solid transparent}
+.sizing-legend-chip:hover:not(:disabled){background:#132438;border-color:#26364d;color:#eaf0f6}
 .sizing-legend-chip.active{border-color:#50d2b0;background:#132438;color:#eaf0f6}
 .sizing-table-wrap{overflow:auto;max-height:500px}
 .sizing-table{width:100%;border-collapse:collapse;font-size:11px}
@@ -664,7 +665,7 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
   font-variant-numeric:tabular-nums;
 }
 .design-param-field input:focus,.design-param-field select:focus,.loads-search:focus{
-  outline:none;border-color:var(--accent-cyan);
+  border-color:var(--accent-cyan);
 }
 .geom-stats-grid strong{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
 .design-status-pill{font-family:var(--font-mono);font-size:10px;letter-spacing:.4px;border-radius:4px;padding:2px 6px}
@@ -715,7 +716,7 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
   background:var(--bg-canvas);color:#f1f5f9;border:1px solid var(--border-hover);
   border-radius:6px;padding:7px 10px;font-size:12px;font-family:var(--font-sans);
 }
-.target-select:focus{outline:none;border-color:var(--accent-cyan)}
+.target-select:focus{border-color:var(--accent-cyan)}
 .target-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .resume-btn{background:var(--accent-cyan);color:#082f49;border-color:var(--accent-cyan);font-weight:800}
 .resume-btn:hover:not(:disabled){background:#7dd3fc;border-color:#7dd3fc}
@@ -816,4 +817,9 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
   background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.42);
   color:#fcd34d;border-radius:7px;padding:8px 12px;margin:0 0 12px;
   font-size:12px;font-weight:600;display:flex;align-items:center;gap:8px;
+}
+
+:where(button,a,input,select,textarea,[tabindex="0"],[role="tab"],[role="button"]):focus-visible{
+  outline:2px solid var(--accent-cyan);
+  outline-offset:2px;
 }

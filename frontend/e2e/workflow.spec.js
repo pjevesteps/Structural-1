@@ -225,12 +225,12 @@ test.describe.serial("Structural AI Office — Full Browser E2E (Modules 01 to 0
     await expect(page.locator(".notice", { hasText: /generated/i })).toBeVisible();
 
     // Verify Seismic (NSCP 208) story shear table populates
-    await page.getByRole("button", { name: "2. Seismic (NSCP 208)" }).click();
+    await page.getByRole("tab", { name: "2. Seismic (NSCP 208)" }).click();
     const seismicRows = page.locator("table.sizing-table tbody tr");
     expect(await seismicRows.count()).toBeGreaterThanOrEqual(3);
 
     // Verify Load Combinations (LRFD & ASD) tab populates
-    await page.getByRole("button", { name: /4\. Load Combinations/ }).click();
+    await page.getByRole("tab", { name: /4\. Load Combinations/ }).click();
     const comboTable = page.locator("table.sizing-table tbody");
     await expect(comboTable).toContainText("LRFD");
     await expect(comboTable).toContainText("ASD");
@@ -284,12 +284,12 @@ test.describe.serial("Structural AI Office — Full Browser E2E (Modules 01 to 0
     await expect(studio.locator("svg.pdv-blueprint-svg")).toBeVisible();
 
     // 1. Verify Story Drift & Reactions tab renders rows
-    await page.getByRole("button", { name: "2. Story Drift & Reactions" }).click();
+    await page.getByRole("tab", { name: "2. Story Drift & Reactions" }).click();
     expect(await page.locator("table.sizing-table").nth(0).locator("tbody tr").count()).toBeGreaterThanOrEqual(3);
     expect(await page.locator("table.sizing-table").nth(1).locator("tbody tr").count()).toBeGreaterThanOrEqual(9);
 
     // 2. Verify Beam Schedule tab renders rows, row click syncs 2D/3D studio inspector, and Pin to OBO works
-    await page.getByRole("button", { name: /3\. Beam Schedule/ }).click();
+    await page.getByRole("tab", { name: /3\. Beam Schedule/ }).click();
     const beamRows = page.locator("table.sizing-table tbody tr");
     expect(await beamRows.count()).toBeGreaterThan(0);
     await beamRows.first().click();
@@ -298,11 +298,11 @@ test.describe.serial("Structural AI Office — Full Browser E2E (Modules 01 to 0
     await expect(page.locator(".notice", { hasText: /Pinned/i })).toBeVisible();
 
     // 3. Verify Column Schedule tab renders rows
-    await page.getByRole("button", { name: /4\. Column Schedule/ }).click();
+    await page.getByRole("tab", { name: /4\. Column Schedule/ }).click();
     expect(await page.locator("table.sizing-table tbody tr").count()).toBeGreaterThan(0);
 
     // 4. Verify Footing Schedule tab renders rows
-    await page.getByRole("button", { name: /5\. Footing Schedule/ }).click();
+    await page.getByRole("tab", { name: /5\. Footing Schedule/ }).click();
     expect(await page.locator("table.sizing-table tbody tr").count()).toBeGreaterThanOrEqual(9);
 
     // 5. Trigger Export Schedules (CSV) download and verify non-empty CSV headers
@@ -342,14 +342,14 @@ test.describe.serial("Structural AI Office — Full Browser E2E (Modules 01 to 0
     await expect(page.locator(".notice", { hasText: /generated/i })).toBeVisible({ timeout: 60000 });
 
     // 2. Switch to BOM & Cost Estimate tab and verify all 3 tables render
-    await page.getByRole("button", { name: "2. Bill of Materials & Cost Estimate (PHP)" }).click();
+    await page.getByRole("tab", { name: "2. Bill of Materials & Cost Estimate (PHP)" }).click();
     await expect(page.locator(".report-grand-banner")).toBeVisible();
     await expect(page.locator("table.sizing-table").nth(0)).toContainText("Isolated Footings");
     await expect(page.locator("table.sizing-table").nth(1)).toContainText("Grade");
     await expect(page.locator("table.sizing-table").nth(2)).toContainText("GRAND TOTAL");
 
     // 3. Switch to Report Preview tab and verify A4 executive summary renders
-    await page.getByRole("button", { name: "3. Report Preview" }).click();
+    await page.getByRole("tab", { name: "3. Report Preview" }).click();
     await page.getByRole("button", { name: "Executive Summary" }).click();
     await expect(page.locator(".report-paper")).toContainText(PROJECT_NAME);
     await expect(page.locator(".report-paper")).toContainText("Engr. Playwright Verifier, CE");
@@ -396,9 +396,9 @@ test.describe.serial("Structural AI Office — Full Browser E2E (Modules 01 to 0
     await expect(page.locator('svg.cad-svg-canvas g[data-layer="S-TITLEBLK"]')).toBeVisible();
 
     // 2. Switch to S-2 and S-3 sheet tabs
-    await page.getByRole("button", { name: /S-2 ·/ }).click();
+    await page.getByRole("tab", { name: /S-2 ·/ }).click();
     await expect(page.locator(".geom-legend")).toContainText("S-2");
-    await page.getByRole("button", { name: /S-3 ·/ }).click();
+    await page.getByRole("tab", { name: /S-3 ·/ }).click();
     await expect(page.locator(".geom-legend")).toContainText("S-3");
 
     // 3. Toggle a CAD layer visibility checkbox in the sidebar

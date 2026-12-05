@@ -1,6 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { useDialogA11y } from "./utils/useDialogA11y.js";
 
 export default function VerificationCenter({ open, onClose, onStatusChange }) {
+  const dialogRef = useRef(null);
+  useDialogA11y(open, onClose, dialogRef);
   const [data, setData] = useState(null);
   const [auditInfo, setAuditInfo] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -81,6 +84,11 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
       }}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="vv-center-title"
+        tabIndex={-1}
         className="panel"
         style={{
           width: "min(1140px, 96vw)",
@@ -102,7 +110,7 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
           }}
         >
           <div>
-            <h2 style={{ margin: 0, fontSize: 18 }}>
+            <h2 id="vv-center-title" style={{ margin: 0, fontSize: 18 }}>
               Engineering Verification &amp; Validation (V&amp;V) Center
             </h2>
             <small style={{ color: "#94a3b8" }}>

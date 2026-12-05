@@ -1,4 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  handleInteractiveKeyDown,
+  handleTabListKeyDown,
+  useEscapeKey,
+} from "./utils/useDialogA11y.js";
 
 const CATEGORY_OPTIONS = [
   { value: "column", label: "Column" },
@@ -54,6 +59,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [stdPreview, setStdPreview] = useState(null);
+  useEscapeKey(Boolean(stdPreview), () => setStdPreview(null));
 
   // Active center tab: viewer | schedule | slabs
   const [activeTab, setActiveTab] = useState("viewer");
@@ -882,26 +888,50 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
           </button>
         </div>
 
-        <div className="pdf-modes">
+        <div
+          className="pdf-modes"
+          role="tablist"
+          aria-label="Member sizing sections"
+          onKeyDown={(e) =>
+            handleTabListKeyDown(
+              e,
+              ["viewer", "schedule", "slabs", "retwalls"],
+              activeTab,
+              setActiveTab
+            )
+          }
+        >
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "viewer"}
             className={`secondary ${activeTab === "viewer" ? "active" : ""}`}
             onClick={() => setActiveTab("viewer")}
           >
             3D &amp; Sections ({summary.sections})
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "schedule"}
             className={`secondary ${activeTab === "schedule" ? "active" : ""}`}
             onClick={() => setActiveTab("schedule")}
           >
             Member Schedule ({summary.totalMembers})
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "slabs"}
             className={`secondary ${activeTab === "slabs" ? "active" : ""}`}
             onClick={() => setActiveTab("slabs")}
           >
             Slabs ({(sizing.slab_assignments || []).length})
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "retwalls"}
             className={`secondary ${activeTab === "retwalls" ? "active" : ""}`}
             onClick={() => setActiveTab("retwalls")}
           >
@@ -986,6 +1016,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                   <div className="pdf-inline-form">
                     <select
                       className="pdf-select"
+                      aria-label="Filter 3D viewer by story"
                       value={storyFilter}
                       onChange={(e) => setStoryFilter(e.target.value)}
                     >
@@ -1013,6 +1044,9 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                 <canvas
                   ref={canvasRef}
                   className="geom-canvas-3d"
+                  role="img"
+                  aria-label="3D member sizing property viewer"
+                  tabIndex={0}
                   onMouseDown={(e) => {
                     orbitRef.current = {
                       dragging: true,
@@ -1046,8 +1080,10 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                 />
                 <div className="geom-legend">
                   {(sizing.sections || []).map((s) => (
-                    <span
+                    <button
+                      type="button"
                       key={s.section_id}
+                      aria-pressed={highlightSectionId === s.section_id}
                       className={`sizing-legend-chip ${highlightSectionId === s.section_id ? "active" : ""}`}
                       onClick={() =>
                         setHighlightSectionId((prev) =>
@@ -1057,7 +1093,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                       title="Click to highlight this section in 3D"
                     >
                       <i style={{ background: s.color_hex }} /> {s.label} ({sectionCounts[s.section_id] || 0})
-                    </span>
+                    </button>
                   ))}
                   {summary.unassigned > 0 && (
                     <span>
@@ -1160,6 +1196,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                       </label>
                       <input
                         type="color"
+                        aria-label="Section display color"
                         value={secForm.color_hex}
                         onChange={(e) => setSecForm({ ...secForm, color_hex: e.target.value })}
                         title="Section display color"
@@ -1194,11 +1231,19 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                       return (
                         <div
                           key={sec.section_id}
+                          tabIndex={0}
                           className={`sizing-sec-card ${isHi ? "active" : ""}`}
                           style={{ borderLeftColor: sec.color_hex }}
                           onClick={() =>
                             setHighlightSectionId((prev) =>
                               prev === sec.section_id ? "" : sec.section_id
+                            )
+                          }
+                          onKeyDown={(e) =>
+                            handleInteractiveKeyDown(e, () =>
+                              setHighlightSectionId((prev) =>
+                                prev === sec.section_id ? "" : sec.section_id
+                              )
                             )
                           }
                         >
@@ -1231,6 +1276,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                               type="button"
                               className="mini-btn on-reject"
                               disabled={busy || isReadOnly || cnt > 0}
+                              aria-label={`Delete section ${sec.section_id}`}
                               title={
                                 cnt > 0
                                   ? "Reassign members before deleting this section"
@@ -1259,6 +1305,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                 <div className="pdf-inline-form">
                   <select
                     className="pdf-select"
+                    aria-label="Filter member schedule by floor"
                     value={filterFloor}
                     onChange={(e) => setFilterFloor(e.target.value)}
                   >
@@ -1271,6 +1318,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                   </select>
                   <select
                     className="pdf-select"
+                    aria-label="Filter member schedule by member type"
                     value={filterType}
                     onChange={(e) => setFilterType(e.target.value)}
                   >
@@ -1283,6 +1331,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                   </select>
                   <select
                     className="pdf-select"
+                    aria-label="Filter member schedule by section"
                     value={filterSection}
                     onChange={(e) => setFilterSection(e.target.value)}
                   >
@@ -1341,14 +1390,20 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                       return (
                         <tr
                           key={m.member_id}
+                          tabIndex={0}
                           className={isChecked ? "selected" : ""}
                           onClick={() => toggleMemberSelection(m.member_id)}
+                          onKeyDown={(e) =>
+                            handleInteractiveKeyDown(e, () => toggleMemberSelection(m.member_id))
+                          }
                         >
                           <td>
                             <input
                               type="checkbox"
+                              aria-label={`Select member M${m.member_id}`}
                               checked={isChecked}
-                              onChange={() => {}}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={() => toggleMemberSelection(m.member_id)}
                             />
                           </td>
                           <td>
@@ -1435,6 +1490,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                               <input
                                 type="text"
                                 className="region-level-input"
+                                aria-label={`Slab tag for panel ${sa.panel_id}`}
                                 style={{ width: 64 }}
                                 value={draft.slab_tag}
                                 disabled={busy || isReadOnly || isVoid}
@@ -1450,6 +1506,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                               <input
                                 type="number"
                                 className="region-level-input"
+                                aria-label={`Slab thickness mm for panel ${sa.panel_id}`}
                                 style={{ width: 76 }}
                                 step="5"
                                 min="0"
@@ -1568,6 +1625,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                               <input
                                 type="number"
                                 className="region-level-input"
+                                aria-label={`Retaining wall ${rw.wall_id} retained height (m)`}
                                 style={{ width: 64 }}
                                 step="0.1"
                                 min="0.5"
@@ -1580,6 +1638,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                               <input
                                 type="number"
                                 className="region-level-input"
+                                aria-label={`Retaining wall ${rw.wall_id} total length (m)`}
                                 style={{ width: 64 }}
                                 step="0.5"
                                 min="0.5"
@@ -1592,6 +1651,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                               <input
                                 type="number"
                                 className="region-level-input"
+                                aria-label={`Retaining wall ${rw.wall_id} stem thickness (mm)`}
                                 style={{ width: 68 }}
                                 step="25"
                                 min="150"
@@ -1604,6 +1664,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                               <input
                                 type="number"
                                 className="region-level-input"
+                                aria-label={`Retaining wall ${rw.wall_id} base width B (m)`}
                                 style={{ width: 64 }}
                                 step="0.1"
                                 min="0.5"
@@ -1616,6 +1677,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                               <input
                                 type="number"
                                 className="region-level-input"
+                                aria-label={`Retaining wall ${rw.wall_id} toe width (m)`}
                                 style={{ width: 60 }}
                                 step="0.05"
                                 min="0"
@@ -1628,6 +1690,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                               <input
                                 type="number"
                                 className="region-level-input"
+                                aria-label={`Retaining wall ${rw.wall_id} base thickness (mm)`}
                                 style={{ width: 68 }}
                                 step="25"
                                 min="200"
@@ -1640,6 +1703,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                               <input
                                 type="number"
                                 className="region-level-input"
+                                aria-label={`Retaining wall ${rw.wall_id} friction angle (deg)`}
                                 style={{ width: 56 }}
                                 step="1"
                                 min="15"
@@ -1653,6 +1717,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                               <input
                                 type="number"
                                 className="region-level-input"
+                                aria-label={`Retaining wall ${rw.wall_id} surcharge (kPa)`}
                                 style={{ width: 60 }}
                                 step="1"
                                 min="0"
@@ -1665,6 +1730,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                               <input
                                 type="number"
                                 className="region-level-input"
+                                aria-label={`Retaining wall ${rw.wall_id} allowable bearing (kPa)`}
                                 style={{ width: 64 }}
                                 step="10"
                                 min="30"
@@ -1676,6 +1742,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                             <td style={{ textAlign: "center" }}>
                               <input
                                 type="checkbox"
+                                aria-label={`Retaining wall ${rw.wall_id} top restrained`}
                                 checked={Boolean(draft.is_restrained_top)}
                                 disabled={busy || isReadOnly}
                                 onChange={(e) => updateField("is_restrained_top", e.target.checked)}
@@ -1792,7 +1859,11 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
 
       {/* Live STAAD.Pro (.std) Preview Drawer */}
       {stdPreview && (
-        <div className="geom-std-drawer">
+        <div
+          className="geom-std-drawer"
+          role="region"
+          aria-label="STAAD.Pro .std preview"
+        >
           <div className="geom-panel-head">
             <strong>STAAD.Pro Full Property Preview ({stdPreview.path})</strong>
             <div className="pdf-inline-form">

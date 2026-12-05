@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Member3DDetailViewer from "./Member3DDetailViewer";
+import { handleInteractiveKeyDown, useDialogA11y } from "./utils/useDialogA11y.js";
 
 function statusColor(dcr, status) {
   if (status === "FAIL" || dcr > 1.0) return "#ef4444";
@@ -418,6 +419,7 @@ export default function PostDesignViewer({
   const pid = encodeURIComponent(project.project_id);
   const canvasRef = useRef(null);
   const svg2dRef = useRef(null);
+  const modal3dRef = useRef(null);
   const orbitRef = useRef({ dragging: false, moved: false, pan: false, lastX: 0, lastY: 0 });
   const hitListRef = useRef([]);
 
@@ -441,6 +443,7 @@ export default function PostDesignViewer({
   const [overrideForm, setOverrideForm] = useState({});
   const [detailMode, setDetailMode] = useState("2d"); // "2d" | "3d"
   const [modal3dOpen, setModal3dOpen] = useState(false);
+  useDialogA11y(modal3dOpen, () => setModal3dOpen(false), modal3dRef);
 
   const sm = project?.structural_model;
   const ad = analysisDesign;
@@ -1212,7 +1215,14 @@ export default function PostDesignViewer({
       const sy = (v) => H - pad - (v - minV) * sc;
 
       return (
-        <svg ref={svg2dRef} className="pdv-2d-svg" viewBox={`0 0 ${W} ${H}`}>
+        <svg
+          ref={svg2dRef}
+          className="pdv-2d-svg"
+          role="img"
+          aria-label="2D elevation framing and foundation viewer"
+          tabIndex={0}
+          viewBox={`0 0 ${W} ${H}`}
+        >
           {sortedLevels.map((lv) => (
             <g key={lv.id}>
               <line x1={pad - 12} y1={sy(lv.elevation_m)} x2={W - pad + 12} y2={sy(lv.elevation_m)} stroke="#1e293b" strokeDasharray="4 4" />
@@ -1233,7 +1243,15 @@ export default function PostDesignViewer({
                 x2={sx(isX ? b.z_m : b.x_m)} y2={sy(b.y_m)}
                 stroke={col} strokeWidth={isSel ? 5 : isCol ? 4 : 3}
                 style={{ cursor: "pointer" }}
+                role="button"
+                tabIndex={0}
+                aria-label={`Select ${isCol ? "column" : "beam"} M${m.member_id}`}
                 onClick={() => onSelectEntity({ type: isCol ? "column" : "beam", id: m.member_id })}
+                onKeyDown={(e) =>
+                  handleInteractiveKeyDown(e, () =>
+                    onSelectEntity({ type: isCol ? "column" : "beam", id: m.member_id })
+                  )
+                }
               />
             );
           })}
@@ -1251,7 +1269,15 @@ export default function PostDesignViewer({
                 fill={isSel ? "rgba(56,189,248,0.4)" : "rgba(232,121,249,0.28)"}
                 stroke={isSel ? "#38bdf8" : statusColor(f.governing_dcr, f.status)}
                 strokeWidth="1.6" style={{ cursor: "pointer" }}
+                role="button"
+                tabIndex={0}
+                aria-label={`Select footing N${f.node_id}`}
                 onClick={() => onSelectEntity({ type: "footing", id: f.node_id })}
+                onKeyDown={(e) =>
+                  handleInteractiveKeyDown(e, () =>
+                    onSelectEntity({ type: "footing", id: f.node_id })
+                  )
+                }
               />
             );
           })}
@@ -1282,7 +1308,14 @@ export default function PostDesignViewer({
     const planJoints = (ad?.smrf_joint_checks || []).filter((j) => j.floor_level === floorId);
 
     return (
-      <svg ref={svg2dRef} className="pdv-2d-svg" viewBox={`0 0 ${W} ${H}`}>
+      <svg
+        ref={svg2dRef}
+        className="pdv-2d-svg"
+        role="img"
+        aria-label="2D plan framing and foundation viewer"
+        tabIndex={0}
+        viewBox={`0 0 ${W} ${H}`}
+      >
         {/* Gridlines */}
         {(project?.grids?.x_grids || []).map((gx) => (
           <g key={`gx-${gx.label}`}>
@@ -1330,7 +1363,15 @@ export default function PostDesignViewer({
             <g
               key={`rw-strip-${rw.wall_id}`}
               style={{ cursor: "pointer" }}
+              role="button"
+              tabIndex={0}
+              aria-label={`Select retaining wall ${rw.wall_id}`}
               onClick={() => onSelectEntity({ type: "retaining_wall", id: rw.wall_id })}
+              onKeyDown={(e) =>
+                handleInteractiveKeyDown(e, () =>
+                  onSelectEntity({ type: "retaining_wall", id: rw.wall_id })
+                )
+              }
             >
               <polygon
                 points={polyPts}
@@ -1370,7 +1411,15 @@ export default function PostDesignViewer({
             <g
               key={`cftg-${cf.combined_id}`}
               style={{ cursor: "pointer" }}
+              role="button"
+              tabIndex={0}
+              aria-label={`Select combined footing ${cf.combined_id}`}
               onClick={() => onSelectEntity({ type: "combined_footing", id: cf.combined_id })}
+              onKeyDown={(e) =>
+                handleInteractiveKeyDown(e, () =>
+                  onSelectEntity({ type: "combined_footing", id: cf.combined_id })
+                )
+              }
             >
               <rect
                 x={sx(cxM) - rw * 0.5} y={sy(czM) - rl * 0.5} width={rw} height={rl}
@@ -1397,7 +1446,15 @@ export default function PostDesignViewer({
             <g
               key={`ftg-${f.node_id}`}
               style={{ cursor: "pointer" }}
+              role="button"
+              tabIndex={0}
+              aria-label={`Select footing ${f.footing_tag || f.node_id}`}
               onClick={() => onSelectEntity({ type: "footing", id: f.node_id })}
+              onKeyDown={(e) =>
+                handleInteractiveKeyDown(e, () =>
+                  onSelectEntity({ type: "footing", id: f.node_id })
+                )
+              }
             >
               <rect
                 x={sx(n.x_m) - rw * 0.5} y={sy(n.z_m) - rl * 0.5} width={rw} height={rl}
@@ -1426,7 +1483,15 @@ export default function PostDesignViewer({
             <g
               key={`bm-${m.member_id}`}
               style={{ cursor: "pointer" }}
+              role="button"
+              tabIndex={0}
+              aria-label={`Select beam M${m.member_id}`}
               onClick={() => onSelectEntity({ type: "beam", id: m.member_id })}
+              onKeyDown={(e) =>
+                handleInteractiveKeyDown(e, () =>
+                  onSelectEntity({ type: "beam", id: m.member_id })
+                )
+              }
             >
               <line x1={sx(a.x_m)} y1={sy(a.z_m)} x2={sx(b.x_m)} y2={sy(b.z_m)} stroke={col} strokeWidth={isSel ? 5 : 3.2} />
               {res && (
@@ -1453,7 +1518,15 @@ export default function PostDesignViewer({
               x={sx(a.x_m) - 5} y={sy(a.z_m) - 5} width={10} height={10}
               fill={col} stroke="#090e17" strokeWidth="1"
               style={{ cursor: "pointer" }}
+              role="button"
+              tabIndex={0}
+              aria-label={`Select column M${m.member_id}`}
               onClick={() => onSelectEntity({ type: "column", id: m.member_id })}
+              onKeyDown={(e) =>
+                handleInteractiveKeyDown(e, () =>
+                  onSelectEntity({ type: "column", id: m.member_id })
+                )
+              }
             />
           );
         })}
@@ -1466,7 +1539,15 @@ export default function PostDesignViewer({
             <g
               key={`j-${j.joint_node_id}`}
               style={{ cursor: "pointer" }}
+              role="button"
+              tabIndex={0}
+              aria-label={`Select SMRF joint N${j.joint_node_id}`}
               onClick={() => onSelectEntity({ type: "joint", id: j.joint_node_id })}
+              onKeyDown={(e) =>
+                handleInteractiveKeyDown(e, () =>
+                  onSelectEntity({ type: "joint", id: j.joint_node_id })
+                )
+              }
             >
               <rect x={sx(n.x_m) + 7} y={sy(n.z_m) - 14} width={34} height={13} rx="3" fill="#0f172a" stroke={jc} strokeWidth="1" />
               <text x={sx(n.x_m) + 24} y={sy(n.z_m) - 4.5} textAnchor="middle" fill={jc} fontSize="8.5" fontWeight="700">
@@ -1589,6 +1670,7 @@ export default function PostDesignViewer({
                 <>
                   <select
                     className="pdv-hud-select"
+                    aria-label="Deflected shape load case"
                     value={deflectCase}
                     onChange={(e) => setDeflectCase(e.target.value)}
                   >
@@ -1599,6 +1681,7 @@ export default function PostDesignViewer({
                   </select>
                   <input
                     type="range"
+                    aria-label="Deflection amplification scale"
                     min="1"
                     max="100"
                     value={deflectAmp}
@@ -1639,6 +1722,9 @@ export default function PostDesignViewer({
                   <canvas
                     ref={canvasRef}
                     className="pdv-3d-canvas"
+                    role="img"
+                    aria-label="3D post-design structural BIM viewer"
+                    tabIndex={0}
                     onPointerDown={on3dDown}
                     onPointerMove={on3dMove}
                     onPointerUp={on3dUp}
@@ -2033,10 +2119,18 @@ export default function PostDesignViewer({
 
       {modal3dOpen && selectedEntity && selectedData && selectedEntity.type !== "joint" && (
         <div className="m3d-modal-backdrop" onClick={() => setModal3dOpen(false)}>
-          <div className="m3d-modal" onClick={(e) => e.stopPropagation()}>
+          <div
+            ref={modal3dRef}
+            className="m3d-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pdv-3d-modal-title"
+            tabIndex={-1}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="pdv-studio-head">
               <div className="pdv-studio-title">
-                <strong>3D MEMBER REBAR CAGE INSPECTOR</strong>
+                <strong id="pdv-3d-modal-title">3D MEMBER REBAR CAGE INSPECTOR</strong>
                 <small>Drag to orbit · Scroll to zoom · Adjust concrete opacity or pin snapshot directly to Module 08 OBO Report</small>
               </div>
               <button type="button" className="secondary mini" onClick={() => setModal3dOpen(false)}>

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { handleInteractiveKeyDown, useEscapeKey } from "./utils/useDialogA11y.js";
 
 const MEMBER_COLORS = {
   column: "#38bdf8",
@@ -55,6 +56,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [stdPreview, setStdPreview] = useState(null);
+  useEscapeKey(Boolean(stdPreview), () => setStdPreview(null));
 
   // Generation options
   const [supportType, setSupportType] = useState("FIXED");
@@ -1631,6 +1633,9 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
               <canvas
                 ref={canvasRef}
                 className="geom-canvas-3d"
+                role="img"
+                aria-label="3D structural frame wireframe viewer"
+                tabIndex={0}
                 onMouseDown={(e) => {
                   orbitRef.current = { dragging: true, lastX: e.clientX, lastY: e.clientY };
                 }}
@@ -1946,6 +1951,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                   <button
                     type="button"
                     className="mini-btn"
+                    aria-label="Zoom out 2D floor plan"
                     title="Zoom Out 2D Plan"
                     onClick={() => handleZoom2dStep(1 / 1.3)}
                     disabled={zoom2d <= 1.01}
@@ -1958,6 +1964,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                   <button
                     type="button"
                     className="mini-btn"
+                    aria-label="Zoom in 2D floor plan"
                     title="Zoom In 2D Plan"
                     onClick={() => handleZoom2dStep(1.3)}
                     disabled={zoom2d >= 7.99}
@@ -2000,6 +2007,9 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
               <svg
                 ref={svg2dRef}
                 className="geom-svg-2d"
+                role="application"
+                aria-label="2D floor framing plan editor"
+                tabIndex={0}
                 viewBox={`${vbX2d} ${vbY2d} ${vbW2d} ${vbH2d}`}
                 style={{
                   cursor: pan2dRef.current.dragging ? "grabbing" : zoom2d > 1.01 ? "grab" : "default",
@@ -2133,6 +2143,9 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                       <g
                         key={`rw-2d-${rw.wall_id}`}
                         style={{ cursor: "pointer" }}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Select retaining wall ${rw.wall_id}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           if (isDeleteMode) {
@@ -2142,6 +2155,16 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                           setSelectedMemberIds([]);
                           setSelectedEntity({ type: "retaining_wall", data: rw });
                         }}
+                        onKeyDown={(e) =>
+                          handleInteractiveKeyDown(e, () => {
+                            if (isDeleteMode) {
+                              handleDeleteRetainingWall(rw.wall_id);
+                              return;
+                            }
+                            setSelectedMemberIds([]);
+                            setSelectedEntity({ type: "retaining_wall", data: rw });
+                          })
+                        }
                       >
                         <title>
                           {isDeleteMode
@@ -2254,7 +2277,11 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                     <g
                       key={m.member_id}
                       className="geom-clickable"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Select ${m.member_type.replace("_", " ")} M${m.member_id} (${m.length_m.toFixed(2)} m)`}
                       onClick={(ev) => handleBeam2DClick(m, ev)}
+                      onKeyDown={(ev) => handleInteractiveKeyDown(ev, () => handleBeam2DClick(m, ev))}
                     >
                       <line x1={pa.x} y1={pa.y} x2={pb.x} y2={pb.y} stroke="transparent" strokeWidth="12" />
                       {(isDupMem || isPrimMem || isWarnMem) && (
@@ -2591,8 +2618,11 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                 return (
                   <div
                     key={`${iss.code}-${idx}`}
+                    tabIndex={0}
+                    role="button"
                     className={`geom-issue sev-${iss.severity}`}
                     onClick={() => handleSelectIssue(iss, idx)}
+                    onKeyDown={(e) => handleInteractiveKeyDown(e, () => handleSelectIssue(iss, idx))}
                     style={{
                       cursor: "pointer",
                       outline: isSelected ? "2px solid #38bdf8" : "none",
@@ -2671,7 +2701,11 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
 
       {/* Live STAAD.Pro (.std) Preview Drawer */}
       {stdPreview && (
-        <div className="geom-std-drawer">
+        <div
+          className="geom-std-drawer"
+          role="region"
+          aria-label="STAAD.Pro .std preview"
+        >
           <div className="geom-panel-head">
             <strong>STAAD.Pro Geometry Preview ({stdPreview.path})</strong>
             <div className="pdf-inline-form">

@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { apiUrl } from "./api.js";
+import { useDialogA11y } from "./utils/useDialogA11y.js";
 
 const EMPTY_PROFILE = {
   full_name: "",
@@ -60,6 +61,8 @@ const PROFILE_FIELDS = [
 ];
 
 export default function EngineerProfileModal({ open, onClose }) {
+  const dialogRef = useRef(null);
+  useDialogA11y(open, onClose, dialogRef);
   const [form, setForm] = useState(EMPTY_PROFILE);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -95,15 +98,6 @@ export default function EngineerProfileModal({ open, onClose }) {
     };
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(e) {
-      if (e.key === "Escape") onClose?.();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
-
   if (!open) return null;
 
   function updateField(key, value) {
@@ -138,9 +132,6 @@ export default function EngineerProfileModal({ open, onClose }) {
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Engineer Profile"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose?.();
       }}
@@ -156,6 +147,11 @@ export default function EngineerProfileModal({ open, onClose }) {
       }}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="engineer-profile-title"
+        tabIndex={-1}
         className="geom-panel"
         style={{
           width: "100%",
@@ -169,7 +165,9 @@ export default function EngineerProfileModal({ open, onClose }) {
       >
         <div className="geom-panel-head" style={{ marginBottom: 8 }}>
           <div>
-            <strong>Engineer Profile</strong>
+            <h2 id="engineer-profile-title" style={{ margin: 0, fontSize: 15 }}>
+              Engineer Profile
+            </h2>
             <small style={{ display: "block", color: "#94a3b8", marginTop: 2 }}>
               Auto-fills DXF title blocks and OBO reports when project engineer fields are blank.
             </small>
@@ -244,9 +242,11 @@ export default function EngineerProfileModal({ open, onClose }) {
                 className="pdf-field-chip"
                 style={{ flexDirection: "column", alignItems: "stretch", gap: 6 }}
               >
-                <span>{slot.label}</span>
+                <label htmlFor={`ep-upload-${slot.key}`}>{slot.label}</label>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                   <input
+                    id={`ep-upload-${slot.key}`}
+                    aria-label={slot.label}
                     type="file"
                     accept="image/png,image/jpeg"
                     disabled={disabled}

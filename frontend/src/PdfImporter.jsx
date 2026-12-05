@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { handleInteractiveKeyDown } from "./utils/useDialogA11y.js";
 
 const UNITS = ["mm", "cm", "m", "ft", "in"];
 const METHODS = [
@@ -2240,6 +2241,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
           {imports.length > 0 && (
             <select
               className="pdf-select"
+              aria-label="Select imported PDF or CAD document"
               value={doc?.doc_id || ""}
               onChange={(e) => handleSelectDoc(e.target.value)}
               disabled={busy}
@@ -2346,6 +2348,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                     type="button"
                     className="mini-btn"
                     onClick={() => zoomBy(1 / 1.25)}
+                    aria-label="Zoom out"
                     title="Zoom out"
                   >
                     -
@@ -2357,6 +2360,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       setZoom(1);
                       setPan({ x: 0, y: 0 });
                     }}
+                    aria-label={`Reset zoom from ${Math.round(zoom * 100)}% to 100%`}
                     title="Reset to 100%"
                   >
                     {Math.round(zoom * 100)}%
@@ -2365,6 +2369,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                     type="button"
                     className="mini-btn"
                     onClick={() => zoomBy(1.25)}
+                    aria-label="Zoom in"
                     title="Zoom in"
                   >
                     +
@@ -2373,6 +2378,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                     type="button"
                     className="mini-btn"
                     onClick={resetView}
+                    aria-label="Fit to viewport"
                     title="Fit to viewport"
                   >
                     Fit
@@ -2724,6 +2730,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                     <div className="pdf-mode-subbar">
                       <select
                         className="pdf-select"
+                        aria-label="Opening category"
                         value={openingCategory}
                         onChange={(e) => {
                           const cat = e.target.value;
@@ -2742,6 +2749,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       <input
                         type="text"
                         className="pdf-select"
+                        aria-label="Opening label"
                         value={openingLabel}
                         onChange={(e) => setOpeningLabel(e.target.value)}
                         placeholder="Opening label"
@@ -2864,6 +2872,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       </select>
                       <input
                         type="text"
+                        aria-label="New region name"
                         value={newRegionName}
                         onChange={(e) => setNewRegionName(e.target.value)}
                         placeholder={
@@ -3015,6 +3024,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                                   ev.stopPropagation();
                                   handleDeleteRegion(reg.region_id);
                                 }}
+                                aria-label={`Delete region ${reg.name || reg.region_id}`}
                                 title="Delete region"
                               >
                                 ×
@@ -4318,6 +4328,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                                 className="mini-btn on-reject"
                                 disabled={busy}
                                 onClick={() => handleDeleteLevel(lvl.level_id)}
+                                aria-label={`Remove level ${draft.name || lvl.level_id}`}
                                 title="Remove level"
                               >
                                 ×
@@ -4497,8 +4508,10 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       pageGrids.map((g) => (
                         <div
                           key={g.id}
+                          tabIndex={0}
                           className={`pdf-cand-row status-${g.status} ${selectedId === g.id || selectedIds.includes(g.id) ? "selected" : ""}`}
                           onClick={(ev) => selectCandidate(g.id, ev)}
+                          onKeyDown={(ev) => handleInteractiveKeyDown(ev, () => selectCandidate(g.id, ev))}
                         >
                           <div className="pdf-cand-info">
                             <strong>
@@ -4514,8 +4527,10 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                             {selectedId === g.id && (
                               <>
                                 <button
+                                  type="button"
                                   className="mini-btn"
                                   disabled={busy}
+                                  aria-label={`Nudge grid ${g.label} left (-2 px)`}
                                   title="Nudge grid -2 px"
                                   onClick={(ev) => {
                                     ev.stopPropagation();
@@ -4525,8 +4540,10 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                                   ◀
                                 </button>
                                 <button
+                                  type="button"
                                   className="mini-btn"
                                   disabled={busy}
+                                  aria-label={`Nudge grid ${g.label} right (+2 px)`}
                                   title="Nudge grid +2 px"
                                   onClick={(ev) => {
                                     ev.stopPropagation();
@@ -4538,8 +4555,11 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                               </>
                             )}
                             <button
+                              type="button"
                               className={`mini-btn ${g.status === "approved" ? "on-approve" : ""}`}
                               disabled={busy}
+                              aria-label={`Approve grid ${g.label}`}
+                              title={`Approve grid ${g.label}`}
                               onClick={(ev) => {
                                 ev.stopPropagation();
                                 handleReviewCandidate(g.id, { status: "approved" });
@@ -4548,8 +4568,11 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                               ✓
                             </button>
                             <button
+                              type="button"
                               className={`mini-btn ${g.status === "rejected" ? "on-reject" : ""}`}
                               disabled={busy}
+                              aria-label={`Reject grid ${g.label}`}
+                              title={`Reject grid ${g.label}`}
                               onClick={(ev) => {
                                 ev.stopPropagation();
                                 handleReviewCandidate(g.id, { status: "rejected" });
@@ -4558,8 +4581,10 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                               −
                             </button>
                             <button
+                              type="button"
                               className="mini-btn on-reject"
                               disabled={busy}
+                              aria-label={`Delete grid ${g.label}`}
                               title="Delete grid"
                               onClick={(ev) => {
                                 ev.stopPropagation();
@@ -4583,8 +4608,10 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       pageCols.map((c) => (
                         <div
                           key={c.id}
+                          tabIndex={0}
                           className={`pdf-cand-row status-${c.status} ${selectedId === c.id || selectedIds.includes(c.id) ? "selected" : ""}`}
                           onClick={(ev) => selectCandidate(c.id, ev)}
+                          onKeyDown={(ev) => handleInteractiveKeyDown(ev, () => selectCandidate(c.id, ev))}
                         >
                           <div className="pdf-cand-info">
                             <strong>
@@ -4601,8 +4628,10 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                           <div className="pdf-cand-actions">
                             {selectedId === c.id && gridIntersections.length > 0 && (
                               <button
+                                type="button"
                                 className="mini-btn"
                                 disabled={busy}
+                                aria-label={`Snap column ${c.column_id} to nearest grid intersection`}
                                 title="Snap column to nearest grid intersection"
                                 onClick={(ev) => {
                                   ev.stopPropagation();
@@ -4613,8 +4642,11 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                               </button>
                             )}
                             <button
+                              type="button"
                               className={`mini-btn ${c.status === "approved" ? "on-approve" : ""}`}
                               disabled={busy}
+                              aria-label={`Approve column ${c.column_id}`}
+                              title={`Approve column ${c.column_id}`}
                               onClick={(ev) => {
                                 ev.stopPropagation();
                                 handleReviewCandidate(c.id, { status: "approved" });
@@ -4623,8 +4655,11 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                               ✓
                             </button>
                             <button
+                              type="button"
                               className={`mini-btn ${c.status === "rejected" ? "on-reject" : ""}`}
                               disabled={busy}
+                              aria-label={`Reject column ${c.column_id}`}
+                              title={`Reject column ${c.column_id}`}
                               onClick={(ev) => {
                                 ev.stopPropagation();
                                 handleReviewCandidate(c.id, { status: "rejected" });
@@ -4633,8 +4668,10 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                               −
                             </button>
                             <button
+                              type="button"
                               className="mini-btn on-reject"
                               disabled={busy}
+                              aria-label={`Delete column ${c.column_id}`}
                               title="Delete column"
                               onClick={(ev) => {
                                 ev.stopPropagation();
@@ -4658,9 +4695,11 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       pageBeams.map((b) => (
                         <div
                           key={b.id}
+                          tabIndex={0}
                           className={`pdf-cand-row status-${b.status} ${selectedId === b.id || selectedIds.includes(b.id) ? "selected" : ""}`}
                           style={{ borderLeftColor: "#a855f7" }}
                           onClick={(ev) => selectCandidate(b.id, ev)}
+                          onKeyDown={(ev) => handleInteractiveKeyDown(ev, () => selectCandidate(b.id, ev))}
                         >
                           <div className="pdf-cand-info">
                             <strong>
@@ -4691,8 +4730,11 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                               ))}
                             </select>
                             <button
+                              type="button"
                               className={`mini-btn ${b.status === "approved" ? "on-approve" : ""}`}
                               disabled={busy}
+                              aria-label={`Approve beam ${b.beam_id || b.id}`}
+                              title={`Approve beam ${b.beam_id || b.id}`}
                               onClick={(ev) => {
                                 ev.stopPropagation();
                                 handleReviewCandidate(b.id, { status: "approved" });
@@ -4701,8 +4743,11 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                               ✓
                             </button>
                             <button
+                              type="button"
                               className={`mini-btn ${b.status === "rejected" ? "on-reject" : ""}`}
                               disabled={busy}
+                              aria-label={`Reject beam ${b.beam_id || b.id}`}
+                              title={`Reject beam ${b.beam_id || b.id}`}
                               onClick={(ev) => {
                                 ev.stopPropagation();
                                 handleReviewCandidate(b.id, { status: "rejected" });
@@ -4711,8 +4756,10 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                               −
                             </button>
                             <button
+                              type="button"
                               className="mini-btn on-reject"
                               disabled={busy}
+                              aria-label={`Delete beam ${b.beam_id || b.id}`}
                               title="Delete diagonal beam"
                               onClick={(ev) => {
                                 ev.stopPropagation();
@@ -4736,9 +4783,13 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       pageOpenings.map((op) => (
                         <div
                           key={op.opening_id}
+                          tabIndex={0}
                           className={`pdf-cand-row ${selectedId === op.opening_id || selectedIds.includes(op.opening_id) ? "selected" : ""}`}
                           style={{ borderLeftColor: openingColor(op.category) }}
                           onClick={(ev) => selectCandidate(op.opening_id, ev)}
+                          onKeyDown={(ev) =>
+                            handleInteractiveKeyDown(ev, () => selectCandidate(op.opening_id, ev))
+                          }
                         >
                           <div className="pdf-cand-info">
                             <strong>{op.label}</strong>
@@ -4750,8 +4801,10 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                           </div>
                           <div className="pdf-cand-actions">
                             <button
+                              type="button"
                               className="mini-btn on-reject"
                               disabled={busy}
+                              aria-label={`Delete opening ${op.label || op.opening_id}`}
                               title="Delete opening"
                               onClick={(ev) => {
                                 ev.stopPropagation();
@@ -4774,12 +4827,16 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       pageChbWalls.map((w) => (
                         <div
                           key={w.wall_id}
+                          tabIndex={0}
                           className={`pdf-cand-row ${selectedId === w.wall_id || selectedIds.includes(w.wall_id) ? "selected" : ""}`}
                           style={{
                             borderLeftColor:
                               w.thickness_mm === 200 ? "#fb7185" : w.thickness_mm === 150 ? "#f59e0b" : "#38bdf8",
                           }}
                           onClick={(ev) => selectCandidate(w.wall_id, ev)}
+                          onKeyDown={(ev) =>
+                            handleInteractiveKeyDown(ev, () => selectCandidate(w.wall_id, ev))
+                          }
                         >
                           <div className="pdf-cand-info">
                             <strong>{w.label || `${w.thickness_mm}mm CHB`}</strong>
@@ -4791,8 +4848,10 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                           </div>
                           <div className="pdf-cand-actions">
                             <button
+                              type="button"
                               className="mini-btn on-reject"
                               disabled={busy}
+                              aria-label={`Delete CHB wall ${w.label || w.wall_id}`}
                               title="Delete CHB wall"
                               onClick={async (ev) => {
                                 ev.stopPropagation();

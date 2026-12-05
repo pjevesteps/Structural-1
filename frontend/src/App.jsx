@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { MODULE_IDS, STATUS_LABELS, deriveModuleStatuses } from "./utils/moduleStatus.js";
+import { useEscapeKey } from "./utils/useDialogA11y.js";
 
 const EngineerProfileModal = lazy(() => import("./EngineerProfileModal.jsx"));
 const VerificationCenter = lazy(() => import("./VerificationCenter.jsx"));
@@ -79,6 +80,7 @@ export default function App() {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [stdPreview, setStdPreview] = useState(null);
   const [stdCopied, setStdCopied] = useState(false);
+  useEscapeKey(Boolean(stdPreview), () => setStdPreview(null));
   const userMenuRef = useRef(null);
   const stdDrawerRef = useRef(null);
   const stdPreRef = useRef(null);
@@ -636,8 +638,8 @@ export default function App() {
 
   if (authEnabled && !authenticated) {
     return (
-      <main className="shell" style={{ minHeight: "100vh", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-        <div style={{ flex: 1, display: "grid", placeItems: "center", padding: "32px 16px" }}>
+      <div className="shell" style={{ minHeight: "100vh", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+        <main style={{ flex: 1, display: "grid", placeItems: "center", padding: "32px 16px" }}>
           <form
             className="geom-panel"
             onSubmit={handleLoginSubmit}
@@ -646,7 +648,7 @@ export default function App() {
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
               <div className="logo">SE</div>
               <div>
-                <b style={{ display: "block", letterSpacing: "0.06em" }}>STRUCTURAL AI OFFICE</b>
+                <h1 style={{ margin: 0, fontSize: "14px", letterSpacing: "0.06em" }}>STRUCTURAL AI OFFICE</h1>
                 <small style={{ color: "#94a3b8" }}>Colleague Beta Access · NSCP 2015</small>
               </div>
             </div>
@@ -678,21 +680,21 @@ export default function App() {
               {loginBusy ? "Signing In..." : "Sign In"}
             </button>
           </form>
-        </div>
+        </main>
         <footer>{disclaimerText}</footer>
-      </main>
+      </div>
     );
   }
 
   return (
-    <main className="shell">
+    <div className="shell">
       {/* Workstation Command Header — compact single row */}
       <header className="cmd-header">
         <div className="cmd-brand">
           <div className="logo">SE</div>
           <div>
             <div className="cmd-title-row">
-              <b>STRUCTURAL AI OFFICE</b>
+              <h1>STRUCTURAL AI OFFICE</h1>
               <span
                 className={`cmd-conn ${health === "Connected" ? "online pulse" : "status"}`}
                 title="Backend connection status"
@@ -795,6 +797,7 @@ export default function App() {
         </div>
       </header>
 
+      <main>
       <Suspense fallback={<div className="panel" style={{ padding: 24 }}>Loading module...</div>}>
       {showModule01 ? (
         <ProjectManagement
@@ -957,16 +960,16 @@ export default function App() {
                 </div>
                 <div className="pipeline-pills" role="list" aria-label="Module pipeline status">
                   {activeStatuses.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      role="listitem"
-                      className={`pipe-pill status-${s.status}${s.isNext ? " next" : ""}`}
-                      title={`${s.id} ${moduleShortName(s.id)} — ${STATUS_LABELS[s.status]}${s.metric ? ` · ${s.metric}` : ""}`}
-                      onClick={() => openModuleForProject(s.id, activeLeadProject)}
-                    >
-                      {s.id}
-                    </button>
+                    <div key={s.id} role="listitem">
+                      <button
+                        type="button"
+                        className={`pipe-pill status-${s.status}${s.isNext ? " next" : ""}`}
+                        title={`${s.id} ${moduleShortName(s.id)} — ${STATUS_LABELS[s.status]}${s.metric ? ` · ${s.metric}` : ""}`}
+                        onClick={() => openModuleForProject(s.id, activeLeadProject)}
+                      >
+                        {s.id}
+                      </button>
+                    </div>
                   ))}
                 </div>
               </>
@@ -982,7 +985,13 @@ export default function App() {
           </section>
 
           {stdPreview && (
-            <section className="std-drawer" ref={stdDrawerRef} data-testid="std-drawer">
+            <section
+              className="std-drawer"
+              role="region"
+              aria-label="STAAD.Pro .std preview"
+              ref={stdDrawerRef}
+              data-testid="std-drawer"
+            >
               <div className="geom-panel">
                 <div className="geom-panel-head">
                   <div>
@@ -1339,6 +1348,7 @@ export default function App() {
         </>
       )}
       </Suspense>
+      </main>
 
       <footer>{disclaimerText}</footer>
       {showProfileModal && (
@@ -1360,6 +1370,6 @@ export default function App() {
           />
         </Suspense>
       )}
-    </main>
+    </div>
   );
 }

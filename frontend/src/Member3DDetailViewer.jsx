@@ -593,7 +593,13 @@ export default function Member3DDetailViewer({
           />
         </label>
         {!isModal && onExpandModal && (
-          <button type="button" className="secondary mini" onClick={onExpandModal} title="Expand 3D Cage">
+          <button
+            type="button"
+            className="secondary mini"
+            onClick={onExpandModal}
+            aria-label="Expand 3D rebar cage viewer"
+            title="Expand 3D Cage"
+          >
             ⤢
           </button>
         )}
@@ -603,7 +609,9 @@ export default function Member3DDetailViewer({
         ref={canvasRef}
         className="m3d-canvas"
         style={{ height: `${height}px` }}
+        role="img"
         aria-label="3D member rebar cage viewer"
+        tabIndex={0}
         onPointerDown={(e) => {
           dragRef.current = { active: true, x: e.clientX, y: e.clientY };
         }}

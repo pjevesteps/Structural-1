@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { handleTabListKeyDown, useEscapeKey } from "./utils/useDialogA11y.js";
 
 const OCCUPANCY_PRESET_MAP = {
   residential: {
@@ -183,6 +184,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [stdPreview, setStdPreview] = useState(null);
+  useEscapeKey(Boolean(stdPreview), () => setStdPreview(null));
 
   // Active workspace tab: gravity | seismic | wind | combos
   const [activeTab, setActiveTab] = useState("gravity");
@@ -569,7 +571,19 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
       <div className="geom-workspace">
         <div className="sizing-main-col">
           {/* 4 Workspace Tabs */}
-          <div className="geom-floor-tabs loads-tabs">
+          <div
+            className="geom-floor-tabs loads-tabs"
+            role="tablist"
+            aria-label="NSCP load generation sections"
+            onKeyDown={(e) =>
+              handleTabListKeyDown(
+                e,
+                ["gravity", "seismic", "wind", "combos"],
+                activeTab,
+                setActiveTab
+              )
+            }
+          >
             {[
               ["gravity", "1. Gravity & Wall Loads"],
               ["seismic", "2. Seismic (NSCP 208)"],
@@ -579,6 +593,8 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
               <button
                 key={key}
                 type="button"
+                role="tab"
+                aria-selected={activeTab === key}
                 className={activeTab === key ? "" : "secondary"}
                 onClick={() => setActiveTab(key)}
               >
@@ -660,6 +676,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                           </td>
                           <td>
                             <select
+                              aria-label={`${fl.floor_level} occupancy preset`}
                               value={fl.occupancy_preset}
                               onChange={(e) =>
                                 updateFloorField(idx, "occupancy_preset", e.target.value)
@@ -675,6 +692,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                           <td>
                             <input
                               type="number"
+                              aria-label={`${fl.floor_level} finish SDL (kPa)`}
                               step="0.1"
                               min="0"
                               value={fl.sdl_finish_kpa}
@@ -690,6 +708,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                           <td>
                             <input
                               type="number"
+                              aria-label={`${fl.floor_level} MEP/ceiling SDL (kPa)`}
                               step="0.1"
                               min="0"
                               value={fl.sdl_ceiling_mep_kpa}
@@ -705,6 +724,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                           <td>
                             <input
                               type="number"
+                              aria-label={`${fl.floor_level} partitions SDL (kPa)`}
                               step="0.1"
                               min="0"
                               value={fl.sdl_partitions_kpa}
@@ -720,6 +740,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                           <td>
                             <input
                               type="number"
+                              aria-label={`${fl.floor_level} live load (kPa)`}
                               step="0.1"
                               min="0"
                               value={fl.live_load_kpa}
@@ -735,6 +756,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                           <td>
                             <input
                               type="checkbox"
+                              aria-label={`${fl.floor_level} is roof`}
                               checked={fl.is_roof}
                               onChange={(e) => updateFloorField(idx, "is_roof", e.target.checked)}
                             />
@@ -743,6 +765,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                             <div className="loads-wall-cell">
                               <input
                                 type="checkbox"
+                                aria-label={`Apply exterior wall load on ${fl.floor_level}`}
                                 title="Apply exterior wall to perimeter primary beams"
                                 checked={fl.apply_exterior_wall_perimeter}
                                 onChange={(e) =>
@@ -755,6 +778,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                               />
                               <input
                                 type="number"
+                                aria-label={`${fl.floor_level} exterior wall load (kN/m)`}
                                 step="0.5"
                                 min="0"
                                 disabled={!fl.apply_exterior_wall_perimeter}
@@ -773,6 +797,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                             <div className="loads-wall-cell">
                               <input
                                 type="checkbox"
+                                aria-label={`Apply interior wall load on ${fl.floor_level}`}
                                 title="Apply interior wall to interior primary beams"
                                 checked={fl.apply_interior_wall_beams}
                                 onChange={(e) =>
@@ -785,6 +810,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                               />
                               <input
                                 type="number"
+                                aria-label={`${fl.floor_level} interior wall load (kN/m)`}
                                 step="0.5"
                                 min="0"
                                 disabled={!fl.apply_interior_wall_beams}
@@ -1357,6 +1383,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                   ))}
                   <input
                     className="loads-search"
+                    aria-label="Filter load combinations"
                     type="text"
                     placeholder="Filter combos..."
                     value={comboSearch}
@@ -1504,7 +1531,11 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
 
       {/* STAAD.Pro Preview Drawer */}
       {stdPreview && (
-        <div className="geom-std-drawer">
+        <div
+          className="geom-std-drawer"
+          role="region"
+          aria-label="STAAD.Pro .std preview"
+        >
           <div className="geom-panel-head">
             <div>
               <strong>STAAD.Pro Full Input Preview ({stdPreview.source})</strong>

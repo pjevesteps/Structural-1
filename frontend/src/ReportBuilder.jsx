@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { handleTabListKeyDown } from "./utils/useDialogA11y.js";
 
 const DEFAULT_SIGNATORY = {
   engineer_name: "",
@@ -782,20 +783,36 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
       <div className="geom-workspace">
         <div className="sizing-main-col">
           {/* Tabs */}
-          <div className="geom-floor-tabs loads-tabs">
+          <div
+            className="geom-floor-tabs loads-tabs"
+            role="tablist"
+            aria-label="Report builder sections"
+            onKeyDown={(e) =>
+              handleTabListKeyDown(e, ["setup", "bom", "preview"], activeTab, setActiveTab)
+            }
+          >
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "setup"}
               className={activeTab === "setup" ? "pdf-chip active" : "pdf-chip"}
               onClick={() => setActiveTab("setup")}
             >
               1. Report Setup &amp; Signatory
             </button>
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "bom"}
               className={activeTab === "bom" ? "pdf-chip active" : "pdf-chip"}
               onClick={() => setActiveTab("bom")}
             >
               2. Bill of Materials &amp; Cost Estimate (PHP)
             </button>
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "preview"}
               className={activeTab === "preview" ? "pdf-chip active" : "pdf-chip"}
               onClick={() => setActiveTab("preview")}
             >

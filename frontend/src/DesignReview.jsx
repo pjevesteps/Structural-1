@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PostDesignViewer from "./PostDesignViewer";
+import { handleInteractiveKeyDown, handleTabListKeyDown } from "./utils/useDialogA11y.js";
 
 function project3D(pt, center, yaw, pitch, scale, width, height) {
   const dx = pt.x - center.x;
@@ -1166,7 +1167,19 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
       <div className="geom-workspace">
         <div className="sizing-main-col">
           {/* 9 Workspace Tabs */}
-          <div className="geom-floor-tabs loads-tabs">
+          <div
+            className="geom-floor-tabs loads-tabs"
+            role="tablist"
+            aria-label="Analysis and RC design views"
+            onKeyDown={(e) =>
+              handleTabListKeyDown(
+                e,
+                ["util3d", "drift", "beams", "columns", "footings", "smrf", "slabs", "retwalls", "trusses"],
+                activeTab,
+                setActiveTab
+              )
+            }
+          >
             {[
               ["util3d", "1. 3D Utilization View"],
               ["drift", "2. Story Drift & Reactions"],
@@ -1181,6 +1194,8 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
               <button
                 key={key}
                 type="button"
+                role="tab"
+                aria-selected={activeTab === key}
                 className={activeTab === key ? "" : "secondary"}
                 onClick={() => setActiveTab(key)}
               >
@@ -1203,6 +1218,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                 <div className="geom-floor-tabs">
                   <select
                     className="loads-search"
+                    aria-label="Filter 3D utilization viewer by story"
                     value={storyFilter}
                     onChange={(e) => setStoryFilter(e.target.value)}
                   >
@@ -1264,6 +1280,9 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
               <canvas
                 ref={canvasRef}
                 className="geom-canvas-3d"
+                role="img"
+                aria-label="3D member utilization viewer"
+                tabIndex={0}
                 onPointerDown={onCanvasPointerDown}
                 onPointerMove={onCanvasPointerMove}
                 onPointerUp={onCanvasPointerUp}
@@ -1676,6 +1695,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                 <div className="geom-floor-tabs">
                   <select
                     className="loads-search"
+                    aria-label="Filter beam schedule by floor"
                     value={beamFloor}
                     onChange={(e) => setBeamFloor(e.target.value)}
                   >
@@ -1688,6 +1708,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                   </select>
                   <select
                     className="loads-search"
+                    aria-label="Filter beam schedule by section"
                     value={beamSection}
                     onChange={(e) => setBeamSection(e.target.value)}
                   >
@@ -1700,6 +1721,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                   </select>
                   <select
                     className="loads-search"
+                    aria-label="Filter beam schedule by status"
                     value={beamStatus}
                     onChange={(e) => setBeamStatus(e.target.value)}
                   >
@@ -1733,6 +1755,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                       return (
                         <tr
                           key={b.member_id}
+                          tabIndex={0}
                           style={{
                             cursor: "pointer",
                             background:
@@ -1744,6 +1767,12 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                             setSelectedMemberId(b.member_id);
                             setStudioSelection({ type: "beam", id: b.member_id });
                           }}
+                          onKeyDown={(e) =>
+                            handleInteractiveKeyDown(e, () => {
+                              setSelectedMemberId(b.member_id);
+                              setStudioSelection({ type: "beam", id: b.member_id });
+                            })
+                          }
                         >
                           <td>
                             <code>M{b.member_id}</code>
@@ -1838,6 +1867,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                 <div className="geom-floor-tabs">
                   <select
                     className="loads-search"
+                    aria-label="Filter column schedule by floor"
                     value={colFloor}
                     onChange={(e) => setColFloor(e.target.value)}
                   >
@@ -1850,6 +1880,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                   </select>
                   <select
                     className="loads-search"
+                    aria-label="Filter column schedule by section"
                     value={colSection}
                     onChange={(e) => setColSection(e.target.value)}
                   >
@@ -1862,6 +1893,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                   </select>
                   <select
                     className="loads-search"
+                    aria-label="Filter column schedule by status"
                     value={colStatus}
                     onChange={(e) => setColStatus(e.target.value)}
                   >
@@ -1894,6 +1926,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                       return (
                         <tr
                           key={c.member_id}
+                          tabIndex={0}
                           style={{
                             cursor: "pointer",
                             background:
@@ -1905,6 +1938,12 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                             setSelectedMemberId(c.member_id);
                             setStudioSelection({ type: "column", id: c.member_id });
                           }}
+                          onKeyDown={(e) =>
+                            handleInteractiveKeyDown(e, () => {
+                              setSelectedMemberId(c.member_id);
+                              setStudioSelection({ type: "column", id: c.member_id });
+                            })
+                          }
                         >
                           <td>
                             <code>M{c.member_id}</code>
@@ -2015,6 +2054,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                       return (
                         <tr
                           key={f.node_id}
+                          tabIndex={0}
                           style={{
                             cursor: "pointer",
                             background:
@@ -2023,6 +2063,11 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                                 : undefined,
                           }}
                           onClick={() => setStudioSelection({ type: "footing", id: f.node_id })}
+                          onKeyDown={(e) =>
+                            handleInteractiveKeyDown(e, () =>
+                              setStudioSelection({ type: "footing", id: f.node_id })
+                            )
+                          }
                         >
                           <td>
                             <b>{f.footing_tag}</b>
@@ -2259,6 +2304,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                       return (
                         <tr
                           key={j.joint_node_id}
+                          tabIndex={0}
                           style={{
                             cursor: "pointer",
                             background:
@@ -2267,6 +2313,11 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                                 : undefined,
                           }}
                           onClick={() => setStudioSelection({ type: "joint", id: j.joint_node_id })}
+                          onKeyDown={(e) =>
+                            handleInteractiveKeyDown(e, () =>
+                              setStudioSelection({ type: "joint", id: j.joint_node_id })
+                            )
+                          }
                         >
                           <td>
                             <code>N{j.joint_node_id}</code>
@@ -2385,9 +2436,11 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                         return (
                           <tr
                             key={`${s.floor_level}-${s.panel_id}`}
+                            tabIndex={0}
                             className={isSel ? "selected" : ""}
                             style={{ cursor: "pointer" }}
                             onClick={selectSlab}
+                            onKeyDown={(e) => handleInteractiveKeyDown(e, selectSlab)}
                           >
                             <td><b>{s.panel_id}</b></td>
                             <td>{s.floor_level}</td>
@@ -2663,9 +2716,11 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                       return (
                         <tr
                           key={r.wall_id}
+                          tabIndex={0}
                           className={isSel ? "selected" : ""}
                           style={{ cursor: "pointer" }}
                           onClick={selectRw}
+                          onKeyDown={(e) => handleInteractiveKeyDown(e, selectRw)}
                         >
                           <td>
                             <b>{r.wall_id}</b>
@@ -3137,6 +3192,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                         type="button"
                         className="secondary mini"
                         disabled={busy || isReadOnly}
+                        aria-label={`Remove ${snap.title || "pinned view"}`}
                         title={`Remove ${snap.title || "pinned view"}`}
                         onClick={() => handleUnpinSnapshot(snap.id, snap.title)}
                       >

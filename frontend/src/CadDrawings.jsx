@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { sanitizeSvg } from "./utils/sanitizeSvg.js";
+import { handleTabListKeyDown } from "./utils/useDialogA11y.js";
 
 const DEFAULT_OPTIONS = {
   sheet_size: "A1",
@@ -647,6 +648,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
                         <button
                           type="button"
                           className="pdf-chip"
+                          aria-label={`Move sheet ${sh.sheet_no} up`}
                           title="Move sheet up"
                           disabled={idx === 0}
                           onClick={() => moveSheet(idx, -1)}
@@ -656,6 +658,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
                         <button
                           type="button"
                           className="pdf-chip"
+                          aria-label={`Move sheet ${sh.sheet_no} down`}
                           title="Move sheet down"
                           disabled={idx === options.sheets.length - 1}
                           onClick={() => moveSheet(idx, 1)}
@@ -665,6 +668,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
                         <button
                           type="button"
                           className="pdf-chip"
+                          aria-label={`Remove sheet ${sh.sheet_no}`}
                           title="Remove sheet"
                           disabled={options.sheets.length <= 1}
                           onClick={() => removeSheet(idx)}
@@ -719,11 +723,26 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
         <div className="sizing-main-col">
           <div className="geom-panel">
             <div className="geom-panel-head">
-              <div className="geom-floor-tabs">
+              <div
+                className="geom-floor-tabs"
+                role="tablist"
+                aria-label="CAD drawing sheets"
+                onKeyDown={(e) =>
+                  handleTabListKeyDown(
+                    e,
+                    sheets.map((s) => s.sheet_no),
+                    activeSheet,
+                    handleSelectSheet
+                  )
+                }
+              >
                 {sheets.length > 0 ? (
                   sheets.map((s) => (
                     <button
+                      type="button"
                       key={s.sheet_no}
+                      role="tab"
+                      aria-selected={activeSheet === s.sheet_no}
                       className={activeSheet === s.sheet_no ? "pdf-chip active" : "pdf-chip"}
                       disabled={busy}
                       onClick={() => handleSelectSheet(s.sheet_no)}
@@ -740,6 +759,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
                 <button
                   type="button"
                   className="pdf-chip"
+                  aria-label="Zoom out CAD preview"
                   title="Zoom out"
                   onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
                 >
@@ -749,6 +769,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
                 <button
                   type="button"
                   className="pdf-chip"
+                  aria-label="Zoom in CAD preview"
                   title="Zoom in"
                   onClick={() => setZoom((z) => Math.min(4.0, Number((z + 0.25).toFixed(2))))}
                 >
@@ -770,6 +791,9 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
             {safeSvg ? (
               <div
                 className="cad-viewport"
+                role="application"
+                aria-label={`Interactive CAD drawing preview for sheet ${activeSheet || ""}`}
+                tabIndex={0}
                 onPointerDown={onViewportPointerDown}
                 onPointerMove={onViewportPointerMove}
                 onPointerUp={onViewportPointerUp}
