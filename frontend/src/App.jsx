@@ -54,7 +54,18 @@ export default function App() {
     }
   });
   const [message, setMessage] = useState("");
+  const [messageType, setMessageType] = useState("info");
   const [busy, setBusy] = useState(false);
+
+  function showNotice(text) {
+    setMessageType("info");
+    setMessage(text);
+  }
+
+  function showError(text) {
+    setMessageType("error");
+    setMessage(text);
+  }
   const [showModule01, setShowModule01] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showVerificationModal, setShowVerificationModal] = useState(false);
@@ -72,6 +83,7 @@ export default function App() {
   const [revProject, setRevProject] = useState(null);
   const [revLabel, setRevLabel] = useState("");
   const [revNotes, setRevNotes] = useState("");
+  const [confirmRestoreId, setConfirmRestoreId] = useState("");
 
   // Dashboard UX state (live module status, target switcher, user menu, .std drawer)
   const [activeFull, setActiveFull] = useState(null);
@@ -99,6 +111,7 @@ export default function App() {
   async function openRevisions(p) {
     setBusy(true);
     setMessage("");
+    setConfirmRestoreId("");
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(p.project_id)}`);
       const body = await res.json().catch(() => null);
@@ -107,7 +120,7 @@ export default function App() {
       setRevLabel(`Rev. ${(body?.revisions || []).length} — Milestone Snapshot`);
       setRevNotes("");
     } catch (e) {
-      setMessage(e.message);
+      showError(e.message);
     } finally {
       setBusy(false);
     }
@@ -136,10 +149,10 @@ export default function App() {
       setRevProject(full);
       setRevLabel(`Rev. ${(full?.revisions || []).length} — Milestone Snapshot`);
       setRevNotes("");
-      setMessage(`Saved revision ${b?.revision_id || ""} (${b?.label || ""}).`);
+      showNotice(`Saved revision ${b?.revision_id || ""} (${b?.label || ""}).`);
       await refresh();
     } catch (err) {
-      setMessage(err.message);
+      showError(err.message);
     } finally {
       setBusy(false);
     }
@@ -149,6 +162,7 @@ export default function App() {
     if (!revProject) return;
     setBusy(true);
     setMessage("");
+    setConfirmRestoreId("");
     try {
       const pid = encodeURIComponent(revProject.project_id);
       const r = await fetch(`/api/projects/${pid}/revisions/${encodeURIComponent(revId)}/restore`, {
@@ -157,10 +171,10 @@ export default function App() {
       const b = await r.json().catch(() => null);
       if (!r.ok) throw Error(b?.detail || `HTTP ${r.status}`);
       setRevProject(b);
-      setMessage(`Restored working state to ${revId} (full revision history preserved).`);
+      showNotice(`Restored working state to ${revId} (full revision history preserved).`);
       await refresh();
     } catch (err) {
-      setMessage(err.message);
+      showError(err.message);
     } finally {
       setBusy(false);
     }
@@ -397,10 +411,10 @@ export default function App() {
       const b = await r.json();
       if (!r.ok) throw Error(b.detail || "Save failed");
       if (b.project_id) persistActiveProjectId(b.project_id);
-      setMessage("Demonstration project saved.");
+      showNotice("Demonstration project saved.");
       await refresh();
     } catch (e) {
-      setMessage(e.message);
+      showError(e.message);
       throw e;
     } finally {
       setBusy(false);
@@ -454,9 +468,9 @@ export default function App() {
       const pid = await createProjectByFields(trimmed, newLocation);
       setNewName("");
       setShowNewForm(false);
-      setMessage(`Created project ${trimmed} (${pid}).`);
+      showNotice(`Created project ${trimmed} (${pid}).`);
     } catch (err) {
-      setMessage(err.message);
+      showError(err.message);
     } finally {
       setBusy(false);
     }
@@ -502,7 +516,7 @@ export default function App() {
           }
         }, 50);
       }
-      setMessage(
+      showNotice(
         a === "staad-preview"
           ? `STAAD.Pro export created: ${b.path} · ${b.nodes} nodes · ${b.members} members. ${b.notice}`
           : a === "validate"
@@ -510,7 +524,7 @@ export default function App() {
           : b.message
       );
     } catch (e) {
-      setMessage(e.message);
+      showError(e.message);
     } finally {
       setBusy(false);
     }
@@ -598,7 +612,7 @@ export default function App() {
       setStdCopied(true);
       window.setTimeout(() => setStdCopied(false), 1800);
     } catch {
-      setMessage("Copy failed — select the .std text manually.");
+      showError("Copy failed — select the .std text manually.");
     }
   }
 
@@ -899,7 +913,14 @@ export default function App() {
             </form>
           )}
 
-          {message && <div className="notice">{message}</div>}
+          {message && (
+            <div
+              className={`notice${messageType === "error" ? " error" : ""}`}
+              role={messageType === "error" ? "alert" : "status"}
+            >
+              {message}
+            </div>
+          )}
 
           {/* Active Workspace Target switcher & resume bar */}
           <section className="target-card" aria-label="Active workspace target" data-testid="active-target-card">
@@ -1255,7 +1276,13 @@ export default function App() {
                       or safe rollback.
                     </small>
                   </div>
-                  <button className="secondary" onClick={() => setRevProject(null)}>
+                  <button
+                    className="secondary"
+                    onClick={() => {
+                      setConfirmRestoreId("");
+                      setRevProject(null);
+                    }}
+                  >
                     Close
                   </button>
                 </div>
@@ -1327,14 +1354,35 @@ export default function App() {
                               })}
                             </td>
                             <td>
-                              <button
-                                type="button"
-                                className="pdf-chip"
-                                disabled={busy}
-                                onClick={() => restoreRevision(r.revision_id)}
-                              >
-                                Restore
-                              </button>
+                              {confirmRestoreId === r.revision_id ? (
+                                <div style={{ display: "inline-flex", gap: "6px", flexWrap: "wrap" }}>
+                                  <button
+                                    type="button"
+                                    className="pdf-chip danger"
+                                    disabled={busy}
+                                    onClick={() => restoreRevision(r.revision_id)}
+                                  >
+                                    Confirm Restore
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="pdf-chip"
+                                    disabled={busy}
+                                    onClick={() => setConfirmRestoreId("")}
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="pdf-chip"
+                                  disabled={busy}
+                                  onClick={() => setConfirmRestoreId(r.revision_id)}
+                                >
+                                  Restore
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))}

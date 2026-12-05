@@ -100,6 +100,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
 
   const [fullProject, setFullProject] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState("setup"); // setup | bom | preview
@@ -539,13 +540,29 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
     }
   }
 
-  function triggerDownload(endpoint, filename) {
-    const a = document.createElement("a");
-    a.href = `/api/projects/${pid}/reports/${endpoint}`;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+  async function triggerDownload(endpoint, filename) {
+    setDownloading(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/projects/${pid}/reports/${endpoint}`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail || `Download failed (${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDownloading(false);
+    }
   }
 
   const warnings = rep?.readiness_warnings || [];
@@ -588,7 +605,12 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
           </button>
           <button
             className="secondary report-docx-btn"
-            disabled={busy || !hasPrereqs}
+            disabled={
+              busy ||
+              downloading ||
+              !hasPrereqs ||
+              !(rep?.generated_at || rep?.structural_report?.generated_at)
+            }
             onClick={() =>
               triggerDownload("download/docx", `${project.project_id}_Structural_Calculation_Report.docx`)
             }
@@ -597,7 +619,12 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
           </button>
           <button
             className="secondary report-pdf-btn"
-            disabled={busy || !hasPrereqs}
+            disabled={
+              busy ||
+              downloading ||
+              !hasPrereqs ||
+              !(rep?.generated_at || rep?.structural_report?.generated_at)
+            }
             onClick={() =>
               triggerDownload("download/pdf", `${project.project_id}_Structural_Calculation_Report.pdf`)
             }
@@ -606,7 +633,12 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
           </button>
           <button
             className="secondary loads-download-btn"
-            disabled={busy || !hasPrereqs}
+            disabled={
+              busy ||
+              downloading ||
+              !hasPrereqs ||
+              !(rep?.generated_at || rep?.bom_report?.generated_at || bom)
+            }
             onClick={() => triggerDownload("download/bom-csv", `${project.project_id}_Structural_BOM.csv`)}
           >
             Export BOM (CSV)
@@ -630,7 +662,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(320px, 100%), 1fr))",
           gap: "12px",
           marginBottom: "12px",
         }}
@@ -694,7 +726,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
             <button
               type="button"
               className="secondary"
-              disabled={busy || srStatus === "missing"}
+              disabled={busy || downloading || srStatus === "missing"}
               onClick={() =>
                 triggerDownload(
                   "structural-report/download/docx",
@@ -707,7 +739,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
             <button
               type="button"
               className="secondary"
-              disabled={busy || srStatus === "missing"}
+              disabled={busy || downloading || srStatus === "missing"}
               onClick={() =>
                 triggerDownload(
                   "structural-report/download/pdf",
@@ -768,7 +800,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
             <button
               type="button"
               className="secondary"
-              disabled={busy || bomStatus === "missing"}
+              disabled={busy || downloading || bomStatus === "missing"}
               onClick={() =>
                 triggerDownload("bom/download/csv", `${project.project_id}_Structural_BOM.csv`)
               }
@@ -1875,8 +1907,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                         src={pdfPreviewUrl}
                         style={{
                           width: "100%",
-                          height: "78vh",
-                          minHeight: "720px",
+                          height: "clamp(360px, 72vh, 840px)",
                           border: "1px solid var(--border, #253447)",
                           borderRadius: "8px",
                           background: "#ffffff",
@@ -1960,6 +1991,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                 </div>
 
                 <h3>Story Drift Verification (NSCP 2015 Sec. 208.6.4)</h3>
+                <div className="sizing-table-wrap">
                 <table className="report-paper-table">
                   <thead>
                     <tr>
@@ -1994,8 +2026,10 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                     ))}
                   </tbody>
                 </table>
+                </div>
 
                 <h3>RC Member Design Compliance Summary</h3>
+                <div className="sizing-table-wrap">
                 <table className="report-paper-table">
                   <thead>
                     <tr>
@@ -2039,6 +2073,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                     ))}
                   </tbody>
                 </table>
+                </div>
 
                 {bom && (
                   <div className="report-paper-total">

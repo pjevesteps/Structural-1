@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PostDesignViewer from "./PostDesignViewer";
-import { handleInteractiveKeyDown, handleTabListKeyDown } from "./utils/useDialogA11y.js";
+import {
+  handleInteractiveKeyDown,
+  handleTabListKeyDown,
+  useDialogA11y,
+} from "./utils/useDialogA11y.js";
 
 function project3D(pt, center, yaw, pitch, scale, width, height) {
   const dx = pt.x - center.x;
@@ -131,12 +135,18 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
   const canvasRef = useRef(null);
   const fileInputRef = useRef(null);
   const benchmarkInputRef = useRef(null);
+  const overrideModalRef = useRef(null);
   const orbitRef = useRef({ dragging: false, moved: false, lastX: 0, lastY: 0 });
   const projectedRef = useRef([]);
 
   const [fullProject, setFullProject] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [busyStage, setBusyStage] = useState("");
+  const [overrideModalOpen, setOverrideModalOpen] = useState(false);
+  const [overrideReason, setOverrideReason] = useState("");
+  const [overrideError, setOverrideError] = useState("");
+  useDialogA11y(overrideModalOpen, () => setOverrideModalOpen(false), overrideModalRef);
   const [benchmarkResult, setBenchmarkResult] = useState(null);
   const [pinningKey, setPinningKey] = useState("");
   const [notice, setNotice] = useState("");
@@ -481,6 +491,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
   }, [activeTab, model, ad, beamByMid, colByMid, storyFilter, selectedMemberId, yaw, pitch, zoom3d]);
 
   function onCanvasPointerDown(e) {
+    e.currentTarget.setPointerCapture?.(e.pointerId);
     orbitRef.current = { dragging: true, moved: false, lastX: e.clientX, lastY: e.clientY };
   }
   function onCanvasPointerMove(e) {
@@ -513,10 +524,18 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
     }
     setSelectedMemberId(best);
   }
-  function onCanvasWheel(e) {
-    e.preventDefault();
-    setZoom3d((z) => Math.max(0.4, Math.min(3.5, z * (e.deltaY < 0 ? 1.1 : 0.91))));
-  }
+
+  useEffect(() => {
+    if (activeTab !== "util3d") return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e) => {
+      e.preventDefault();
+      setZoom3d((z) => Math.max(0.4, Math.min(3.5, z * (e.deltaY < 0 ? 1.1 : 0.91))));
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", onWheel);
+  }, [activeTab, model?.nodes?.length]);
 
   async function handleRunDesign() {
     setBusy(true);
@@ -567,6 +586,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
 
   async function handleAutoResolve() {
     setBusy(true);
+    setBusyStage("Auto-Resolving failing beams, columns, footings, and drifts...");
     setError("");
     setNotice("");
     setAutoLog(null);
@@ -593,6 +613,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
       setError(err.message);
     } finally {
       setBusy(false);
+      setBusyStage("");
     }
   }
 
@@ -601,6 +622,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
     e.target.value = "";
     if (!file) return;
     setBusy(true);
+    setBusyStage(`Importing STAAD.Pro results from ${file.name}...`);
     setError("");
     setNotice("");
     try {
@@ -617,20 +639,38 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
       setError(err.message);
     } finally {
       setBusy(false);
+      setBusyStage("");
     }
   }
 
-  function handleExportCsv() {
-    const a = document.createElement("a");
-    a.href = `/api/projects/${pid}/design/export-csv`;
-    a.download = `${project.project_id}_rc_schedules.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+  async function handleExportCsv() {
+    setDownloading(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/projects/${pid}/design/export-csv`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail || `Download failed (${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${project.project_id}_rc_schedules.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDownloading(false);
+    }
   }
 
   async function handleApproveDesign() {
     setBusy(true);
+    setBusyStage("Recording engineer approval for Module 06...");
     setError("");
     setNotice("");
     try {
@@ -644,37 +684,50 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
       if (onUpdated) await onUpdated();
     } catch (err) {
       if (String(err.message || "").includes("UNVERIFIED_BUILD")) {
-        const reason = window.prompt(
-          "Software Release Gate is UNVERIFIED_BUILD.\n\n" +
-            "Recommended: Click Cancel and run the V&V Center first.\n" +
-            "Or enter a documented override justification (min 10 chars) to record a controlled-evaluation approval:",
-          ""
-        );
-        if (reason && reason.trim().length >= 10) {
-          try {
-            const updated = await apiJson(`/api/projects/${pid}/design/approve`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                allow_unverified_override: true,
-                override_reason: reason.trim(),
-              }),
-            });
-            setFullProject((prev) => (prev ? { ...prev, analysis_design: updated } : prev));
-            setNotice(
-              `Engineer approval recorded with documented UNVERIFIED_BUILD override: "${reason.trim()}"`
-            );
-            if (onUpdated) await onUpdated();
-            return;
-          } catch (overrideErr) {
-            setError(overrideErr.message);
-            return;
-          }
-        }
+        setOverrideReason("");
+        setOverrideError("");
+        setOverrideModalOpen(true);
+        return;
       }
       setError(err.message);
     } finally {
       setBusy(false);
+      setBusyStage("");
+    }
+  }
+
+  async function submitUnverifiedOverride(e) {
+    e.preventDefault();
+    const trimmed = overrideReason.trim();
+    if (trimmed.length < 10) {
+      setOverrideError("Enter a documented override justification of at least 10 characters.");
+      return;
+    }
+    setBusy(true);
+    setBusyStage("Recording controlled-evaluation override approval...");
+    setOverrideError("");
+    setError("");
+    try {
+      const updated = await apiJson(`/api/projects/${pid}/design/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          allow_unverified_override: true,
+          override_reason: trimmed,
+        }),
+      });
+      setOverrideModalOpen(false);
+      setOverrideReason("");
+      setFullProject((prev) => (prev ? { ...prev, analysis_design: updated } : prev));
+      setNotice(
+        `Engineer approval recorded with documented UNVERIFIED_BUILD override: "${trimmed}"`
+      );
+      if (onUpdated) await onUpdated();
+    } catch (overrideErr) {
+      setOverrideError(overrideErr.message);
+    } finally {
+      setBusy(false);
+      setBusyStage("");
     }
   }
 
@@ -818,7 +871,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
           </button>
           <button
             className="secondary loads-download-btn"
-            disabled={busy || !ad?.generated_at}
+            disabled={busy || downloading || !ad?.generated_at}
             onClick={handleExportCsv}
           >
             Export Schedules (CSV)
@@ -1289,7 +1342,6 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                 onPointerLeave={() => {
                   orbitRef.current.dragging = false;
                 }}
-                onWheel={onCanvasWheel}
               />
 
               <div className="geom-legend">
@@ -1303,7 +1355,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                   <i style={{ background: "#ef4444" }} /> &gt; 0.95 / FAIL
                 </span>
                 <span>
-                  <i style={{ background: "#475569" }} /> Not Designed Yet
+                  <i style={{ background: "#64748b" }} /> Not Designed Yet
                 </span>
               </div>
 
@@ -2328,10 +2380,16 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                           <td>{j.sum_mnb_knm.toFixed(1)}</td>
                           <td
                             style={{
-                              color: j.scwb_status === "PASS" ? "#10b981" : "#ef4444",
+                              color: j.scwb_status === "PASS" ? "#6ee7b7" : undefined,
                             }}
                           >
-                            <b>{j.scwb_ratio.toFixed(2)}</b>
+                            {j.scwb_status === "PASS" ? (
+                              <b>{j.scwb_ratio.toFixed(2)}</b>
+                            ) : (
+                              <span className="design-status-pill fail">
+                                {j.scwb_ratio.toFixed(2)}
+                              </span>
+                            )}
                           </td>
                           <td
                             style={{
@@ -3206,6 +3264,76 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
           )}
         </aside>
       </div>
+
+      {overrideModalOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="override-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !busy) setOverrideModalOpen(false);
+          }}
+        >
+          <div className="modal" ref={overrideModalRef}>
+            <div className="modal-head">
+              <h2 id="override-modal-title">Release Gate is UNVERIFIED_BUILD</h2>
+              <button
+                type="button"
+                className="secondary mini"
+                disabled={busy}
+                onClick={() => setOverrideModalOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+            <p className="pdf-hint" style={{ marginTop: "6px" }}>
+              Recommended: Cancel and run the Verification &amp; Validation (V&amp;V) Center first.
+              Or enter a documented override justification (minimum 10 characters) to record a
+              controlled-evaluation approval.
+            </p>
+            <form onSubmit={submitUnverifiedOverride} style={{ marginTop: "12px" }}>
+              <label htmlFor="override-reason-input" style={{ display: "block", fontWeight: 600, marginBottom: "6px" }}>
+                Override Justification
+              </label>
+              <textarea
+                id="override-reason-input"
+                rows={3}
+                value={overrideReason}
+                onChange={(e) => {
+                  setOverrideReason(e.target.value);
+                  if (overrideError) setOverrideError("");
+                }}
+                placeholder="Document technical justification (at least 10 characters)..."
+                disabled={busy}
+                style={{ width: "100%", padding: "8px 10px", borderRadius: "6px", border: "1px solid #334155", background: "#0b1322", color: "#e6edf3" }}
+              />
+              {overrideError && (
+                <div className="pdf-alert error" role="alert" style={{ marginTop: "8px" }}>
+                  {overrideError}
+                </div>
+              )}
+              <div className="geom-header-actions" style={{ justifyContent: "flex-end", marginTop: "12px" }}>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => setOverrideModalOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="danger"
+                  disabled={busy || overrideReason.trim().length < 10}
+                >
+                  Record Override Approval
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

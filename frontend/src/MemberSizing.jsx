@@ -64,6 +64,18 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
   // Active center tab: viewer | schedule | slabs
   const [activeTab, setActiveTab] = useState("viewer");
 
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e) => {
+      e.preventDefault();
+      const f = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      setZoom3d((z) => Math.min(4.0, Math.max(0.4, Number((z * f).toFixed(3)))));
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", onWheel);
+  }, [activeTab, fullProject?.member_sizing?.sections?.length]);
+
   // Material & Design Basis form state
   const [fcPreset, setFcPreset] = useState("28");
   const [fcCustom, setFcCustom] = useState("28");
@@ -1072,11 +1084,6 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                     orbitRef.current.dragging = false;
                   }}
                   onClick={handleCanvasClick}
-                  onWheel={(e) => {
-                    e.preventDefault();
-                    const f = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-                    setZoom3d((z) => Math.min(4.0, Math.max(0.4, Number((z * f).toFixed(3)))));
-                  }}
                 />
                 <div className="geom-legend">
                   {(sizing.sections || []).map((s) => (

@@ -49,8 +49,8 @@ header b,header h1{margin:0;font-size:12.5px;letter-spacing:1.4px;color:#f8fafc;
 header small{display:block;color:var(--text-muted);font-size:10.5px;margin-top:2px}
 .logo{
   width:34px;height:34px;border-radius:7px;
-  background:linear-gradient(135deg,#10b981,#059669);
-  color:#042f2e;display:grid;place-items:center;
+  background:linear-gradient(135deg,#34d399,#10b981);
+  color:#021f1e;display:grid;place-items:center;
   font-weight:900;font-family:var(--font-mono);font-size:13px;
   box-shadow:0 0 0 1px rgba(16,185,129,.4);
 }
@@ -87,6 +87,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
   padding:9px 12px;border-radius:6px;margin:0 0 14px;color:#a7f3d0;
   font-size:12px;overflow-wrap:anywhere;
 }
+.notice.error{background:#2d161b;border-color:#7a313e;color:#f5b5be}
 .cmd-new-proj{
   background:var(--bg-panel);border:1px solid var(--border-hover);
   border-radius:8px;padding:10px 12px;margin-bottom:14px;
@@ -125,7 +126,7 @@ h2{font-size:18px;margin:4px 0 10px;color:#f8fafc}
   padding:2px 6px;border-radius:4px;
 }
 .module-phase-dot.done{color:#6ee7b7;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.35)}
-.module-phase-dot.pending{color:#64748b;background:rgba(30,41,59,.6);border:1px solid var(--border)}
+.module-phase-dot.pending{color:#94a3b8;background:rgba(30,41,59,.6);border:1px solid var(--border)}
 .grid h3{font-size:13px;margin:2px 0 0;color:#f1f5f9}
 .grid p,.projects p{font-size:11px;line-height:1.45;color:var(--text-muted);margin:0}
 .projects{background:var(--bg-panel);border:1px solid var(--border);border-radius:8px;overflow:hidden}
@@ -154,14 +155,15 @@ h2{font-size:18px;margin:4px 0 10px;color:#f8fafc}
 .proj-phase-bar{display:flex;gap:3px;margin-top:2px}
 .phase-seg{
   font-family:var(--font-mono);font-size:9px;font-weight:700;
-  padding:2px 5px;border-radius:3px;background:#090e17;color:#475569;
+  padding:2px 5px;border-radius:3px;background:#090e17;color:#94a3b8;
   border:1px solid var(--border);font-variant-numeric:tabular-nums;
 }
 .phase-seg.done{background:rgba(16,185,129,.15);color:#6ee7b7;border-color:rgba(16,185,129,.45)}
 .projects nav{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
-footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-top:1px solid var(--border)}
+footer{color:#94a3b8;font-size:10.5px;margin-top:22px;padding-top:12px;border-top:1px solid var(--border)}
 @media(max-width:1024px){.grid{grid-template-columns:repeat(2,1fr)}.projects article{align-items:flex-start;flex-direction:column}.projects nav{justify-content:flex-start}}
-@media(max-width:520px){.shell{padding:0 12px 24px}.grid{gap:8px}.projects nav button{flex:1}}
+@media(max-width:600px){.grid{grid-template-columns:1fr}}
+@media(max-width:520px){.shell{padding:0 12px 24px}.grid{gap:8px}.proj-meta-col{min-width:0;width:100%}.projects nav button{flex:1}}
 
 
 /* Phase 2: PDF Plan Importer */
@@ -222,7 +224,7 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .pdf-cand-info strong{display:block;font-size:12px;color:#eaf0f6}
 .pdf-cand-info small{display:block;font-size:10px;color:#8999ae;margin-top:2px;overflow-wrap:anywhere}
 .pdf-cand-actions{display:flex;gap:5px;flex-shrink:0}
-.mini-btn{background:#1b2a40;color:#d0dcea;border:1px solid #344860;border-radius:6px;padding:5px 7px;font-size:10px;font-weight:700}
+.mini-btn{display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px;background:#1b2a40;color:#d0dcea;border:1px solid #344860;border-radius:6px;padding:5px 7px;font-size:10px;font-weight:700}
 .mini-btn.on-approve{background:#163830;border-color:#45c9a8;color:#7be0c3}
 .mini-btn.on-reject{background:#381920;border-color:#e06c75;color:#f5b5be}
 .pdf-transfer-box{border-top:1px solid #223147;padding-top:12px;display:flex;flex-direction:column;gap:8px}
@@ -302,8 +304,6 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .pdf-level-top input[type="text"]{flex:1;background:#111d2e;color:#eaf0f6;border:1px solid #304560;border-radius:6px;padding:6px 8px;font-size:11px;font-weight:700}
 
 /* Phase 3: Module 03 Structural Geometry Generation */
-.module-clickable{cursor:pointer;transition:border-color .15s,background .15s}
-.module-clickable:hover{border-color:#45c9a8;background:#15253a}
 .geom-launch-btn{border-color:#355d8f;color:#8ec5ff}
 .geom-builder{padding:26px 0 12px}
 .geom-options-bar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:#111d2e;border:1px solid #26364d;border-radius:10px;padding:10px 12px;margin-bottom:14px}
@@ -312,10 +312,7 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .geom-viewports.layout-split{grid-template-columns:1fr 1fr}
 .geom-viewports.layout-3d,.geom-viewports.layout-2d{grid-template-columns:1fr}
 .geom-panel{background:#111d2e;border:1px solid #26364d;border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
-.geom-panel-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid #223147}
-.geom-panel-head strong{display:block;font-size:12px;color:#eaf0f6}
-.geom-panel-head small{display:block;font-size:10px;color:#8999ae;margin-top:2px}
-.geom-canvas-3d{width:100%;height:440px;display:block;cursor:grab;background:#070c14}
+.geom-canvas-3d{width:100%;height:440px;display:block;cursor:grab;background:#070c14;touch-action:none}
 .geom-canvas-3d:active{cursor:grabbing}
 .geom-svg-2d{width:100%;height:440px;display:block;background:#070c14}
 .geom-clickable{cursor:pointer}
@@ -364,13 +361,6 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .sizing-legend-chip{display:inline-flex;align-items:center;gap:4px;background:transparent;color:var(--text-muted);font-size:11px;font-weight:600;cursor:pointer;padding:2px 6px;border-radius:6px;border:1px solid transparent}
 .sizing-legend-chip:hover:not(:disabled){background:#132438;border-color:#26364d;color:#eaf0f6}
 .sizing-legend-chip.active{border-color:#50d2b0;background:#132438;color:#eaf0f6}
-.sizing-table-wrap{overflow:auto;max-height:500px}
-.sizing-table{width:100%;border-collapse:collapse;font-size:11px}
-.sizing-table th,.sizing-table td{padding:8px 9px;border-bottom:1px solid #1e2d42;text-align:left;white-space:nowrap}
-.sizing-table th{position:sticky;top:0;background:#0e1828;color:#8999ae;font-size:10px;text-transform:uppercase;letter-spacing:.5px}
-.sizing-table tbody tr{cursor:pointer}
-.sizing-table tbody tr:hover{background:#132236}
-.sizing-table tbody tr.selected{background:#182d46}
 .sizing-tag-pill{display:inline-block;padding:2px 7px;border-radius:12px;border:1px solid;font-weight:800;font-size:10px}
 @media(max-width:1100px){.sizing-split{grid-template-columns:1fr}}
 
@@ -420,10 +410,6 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .design-inspect-card{padding:10px 14px;border-top:1px solid #223147;background:#0e1828}
 .design-inspect-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;font-size:12px;color:#eaf0f6}
 .design-inspect-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:6px 14px;font-size:11px;color:#cbd5e1}
-.design-status-pill{display:inline-block;padding:2px 7px;border-radius:10px;font-size:10px;font-weight:800;letter-spacing:.4px}
-.design-status-pill.pass{background:#123228;color:#6ee7b7;border:1px solid #10b981}
-.design-status-pill.fail{background:#3a171f;color:#fca5a5;border:1px solid #ef4444}
-.design-status-pill.warn{background:#332412;color:#fcd34d;border:1px solid #f59e0b}
 .new-proj-form{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;padding:12px;background:#111d2e;border:1px solid #2b3c55;border-radius:10px}
 .new-proj-form input{background:#0b1320;color:#eaf0f6;border:1px solid #2b3c55;border-radius:7px;padding:7px 10px;font-size:13px;min-width:210px}
 
@@ -453,16 +439,16 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .report-paper-wrap{background:#0b1320;border:1px solid #26364d;border-radius:10px;padding:18px;overflow:auto}
 .report-paper{max-width:780px;margin:0 auto;background:#ffffff;color:#0f172a;border-radius:6px;padding:28px 32px;box-shadow:0 12px 32px rgba(0,0,0,.45)}
 .report-paper-cover{border-bottom:2px solid #1b365d;padding-bottom:14px;margin-bottom:16px}
-.report-paper-kicker{font-size:10px;font-weight:800;letter-spacing:.9px;color:#64748b}
+.report-paper-kicker{font-size:10px;font-weight:800;letter-spacing:.9px;color:#475569}
 .report-paper h1{margin:6px 0 4px;font-size:22px;color:#1b365d}
 .report-paper-sub{margin:0 0 12px;font-size:12px;color:#334155}
 .report-paper-meta{display:grid;grid-template-columns:repeat(2,1fr);gap:8px 16px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:10px 12px;font-size:11px}
-.report-paper-meta span{display:block;font-size:9px;text-transform:uppercase;color:#64748b;letter-spacing:.4px}
+.report-paper-meta span{display:block;font-size:9px;text-transform:uppercase;color:#475569;letter-spacing:.4px}
 .report-paper-meta strong{color:#0f172a}
 .report-paper h3{margin:16px 0 8px;font-size:12px;color:#1b365d;text-transform:uppercase;letter-spacing:.5px;border-bottom:1px solid #cbd5e1;padding-bottom:4px}
 .report-paper-kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:10px}
 .report-paper-kpis div{background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;padding:8px 10px}
-.report-paper-kpis small{display:block;font-size:9px;color:#64748b;text-transform:uppercase}
+.report-paper-kpis small{display:block;font-size:9px;color:#475569;text-transform:uppercase}
 .report-paper-kpis strong{display:block;font-size:12px;color:#0f172a;margin-top:2px}
 .report-paper-table{width:100%;border-collapse:collapse;font-size:11px;margin-bottom:10px}
 .report-paper-table th{background:#1b365d;color:#ffffff;text-align:left;padding:6px 8px;font-size:10px}
@@ -482,7 +468,7 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .cad-builder{padding:26px 0 12px}
 .cad-zoom-controls{display:flex;align-items:center;gap:5px}
 .cad-zoom-readout{font-size:11px;color:#cbd5e1;min-width:40px;text-align:center;font-family:Consolas,ui-monospace,monospace}
-.cad-viewport{position:relative;width:100%;height:560px;background:#0b111e;overflow:hidden;cursor:grab;user-select:none;display:flex;align-items:center;justify-content:center}
+.cad-viewport{position:relative;width:100%;height:560px;background:#0b111e;overflow:hidden;cursor:grab;user-select:none;display:flex;align-items:center;justify-content:center;touch-action:none}
 .cad-viewport:active{cursor:grabbing}
 .cad-viewport-inner{width:100%;height:100%;transform-origin:center center;transition:transform 60ms linear;display:flex;align-items:center;justify-content:center}
 .cad-svg-canvas{width:100%;height:100%;display:block}
@@ -552,7 +538,7 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .pdv-viewports.mode-3d,.pdv-viewports.mode-2d{grid-template-columns:1fr}
 .pdv-pane{position:relative;display:flex;flex-direction:column;min-height:480px;overflow:hidden}
 .pdv-3d-pane{border-right:1px solid #1e293b}
-.pdv-3d-canvas{width:100%;height:100%;min-height:480px;display:block;cursor:grab}
+.pdv-3d-canvas{width:100%;height:100%;min-height:480px;display:block;cursor:grab;touch-action:none}
 .pdv-3d-canvas:active{cursor:grabbing}
 .pdv-cam-pills{position:absolute;top:10px;right:10px;z-index:2;display:flex;gap:4px}
 .pdv-cam-pill{background:rgba(15,23,42,.85);color:#cbd5e1;border:1px solid #334155;border-radius:4px;font-size:10px;padding:3px 7px;cursor:pointer;font-weight:600}
@@ -607,12 +593,13 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
   border-radius:8px;
 }
 .geom-panel-head{
+  display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;
   padding:8px 12px;
   background:rgba(9,14,23,.55);
   border-bottom:1px solid var(--border);
 }
-.geom-panel-head strong{font-size:12px;color:#f1f5f9;letter-spacing:.2px}
-.geom-panel-head small{font-size:10.5px;color:var(--text-muted)}
+.geom-panel-head strong{display:block;font-size:12px;color:#f1f5f9;letter-spacing:.2px}
+.geom-panel-head small{display:block;font-size:10.5px;color:var(--text-muted);margin-top:2px}
 
 /* Segmented Pill Tab Bars across Modules 03-08 */
 .geom-floor-tabs.loads-tabs{
@@ -650,9 +637,11 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 }
 .sizing-table tbody td{
   padding:6px 9px;border-bottom:1px solid var(--border);
-  color:#e2e8f0;vertical-align:middle;
+  color:#e2e8f0;vertical-align:middle;white-space:nowrap;
 }
+.sizing-table tbody tr{cursor:pointer}
 .sizing-table tbody tr:hover{background:rgba(56,189,248,.06)}
+.sizing-table tbody tr.selected{background:#182d46}
 .sizing-table tbody td code{
   font-family:var(--font-mono);font-size:11px;color:var(--accent-cyan);
 }
@@ -668,7 +657,7 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
   border-color:var(--accent-cyan);
 }
 .geom-stats-grid strong{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
-.design-status-pill{font-family:var(--font-mono);font-size:10px;letter-spacing:.4px;border-radius:4px;padding:2px 6px}
+.design-status-pill{display:inline-block;font-family:var(--font-mono);font-size:10px;font-weight:800;letter-spacing:.4px;border-radius:4px;padding:2px 6px}
 .design-status-pill.pass{background:rgba(16,185,129,.15);color:#6ee7b7;border:1px solid rgba(16,185,129,.4)}
 .design-status-pill.fail{background:rgba(239,68,68,.15);color:#fca5a5;border:1px solid rgba(239,68,68,.45)}
 .design-status-pill.warn{background:rgba(245,158,11,.15);color:#fcd34d;border:1px solid rgba(245,158,11,.45)}
@@ -678,10 +667,10 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .m3d-toolbar{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
 .m3d-opacity{display:inline-flex;align-items:center;gap:5px;font-family:var(--font-mono);font-size:10px;color:var(--text-muted)}
 .m3d-opacity input{width:64px}
-.m3d-canvas{width:100%;display:block;background:#090e17;border:1px solid var(--border);border-radius:7px;cursor:grab}
+.m3d-canvas{width:100%;display:block;background:#090e17;border:1px solid var(--border);border-radius:7px;cursor:grab;touch-action:none}
 .m3d-canvas:active{cursor:grabbing}
 .m3d-modal-backdrop{position:fixed;inset:0;z-index:1000;background:rgba(2,6,23,.78);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:24px}
-.m3d-modal{width:min(860px,95vw);background:var(--bg-panel);border:1px solid var(--border-hover);border-radius:10px;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.65)}
+.m3d-modal{width:min(860px,95vw);max-height:92vh;overflow-y:auto;background:var(--bg-panel);border:1px solid var(--border-hover);border-radius:10px;box-shadow:0 24px 64px rgba(0,0,0,.65)}
 
 /* ============================================================================
    UI Audit Fixes: Missing Shell, Navigation, Table, Status, Chip & RBAC Classes
@@ -822,4 +811,13 @@ footer{color:#64748b;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 :where(button,a,input,select,textarea,[tabindex="0"],[role="tab"],[role="button"]):focus-visible{
   outline:2px solid var(--accent-cyan);
   outline-offset:2px;
+}
+
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{
+    animation-duration:0.01ms !important;
+    animation-iteration-count:1 !important;
+    transition-duration:0.01ms !important;
+    scroll-behavior:auto !important;
+  }
 }

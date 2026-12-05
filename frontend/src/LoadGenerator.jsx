@@ -181,6 +181,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
 
   const [fullProject, setFullProject] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [stdPreview, setStdPreview] = useState(null);
@@ -410,14 +411,29 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
     }
   }
 
-  function handleDownloadStaad() {
-    const url = `/api/projects/${pid}/staad/download`;
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${project.project_id}.std`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+  async function handleDownloadStaad() {
+    setDownloading(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/projects/${pid}/staad/download`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail || `Download failed (${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${project.project_id}.std`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDownloading(false);
+    }
   }
 
   function updateFloorField(idx, field, value) {
@@ -473,7 +489,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
           </button>
           <button
             className="secondary loads-download-btn"
-            disabled={busy || !hasPrereqs}
+            disabled={busy || downloading || !hasPrereqs}
             onClick={handleDownloadStaad}
           >
             Download .std
@@ -1553,7 +1569,11 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
               >
                 Copy .std
               </button>
-              <button className="secondary mini" onClick={handleDownloadStaad}>
+              <button
+                className="secondary mini"
+                disabled={busy || downloading || !hasPrereqs}
+                onClick={handleDownloadStaad}
+              >
                 Download .std
               </button>
               <button className="secondary mini" onClick={() => setStdPreview(null)}>

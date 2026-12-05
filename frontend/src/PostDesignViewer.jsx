@@ -437,6 +437,7 @@ export default function PostDesignViewer({
   const [zoom3d, setZoom3d] = useState(1.0);
   const [pan3d, setPan3d] = useState({ x: 0, y: 0 });
   const [pulsePhase, setPulsePhase] = useState(0);
+  const [canvasSizeTick, setCanvasSizeTick] = useState(0);
 
   // Override & pin state
   const [saving, setSaving] = useState(false);
@@ -523,10 +524,37 @@ export default function PostDesignViewer({
 
   // Animate pulsing highlight when footing clashes exist
   useEffect(() => {
-    if (!clashNodeSet.size || collapsed) return;
+    if (!clashNodeSet.size || collapsed || layoutMode === "2d") return;
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+    ) {
+      return;
+    }
     const id = setInterval(() => setPulsePhase((p) => (p + 1) % 20), 140);
     return () => clearInterval(id);
-  }, [clashNodeSet.size, collapsed]);
+  }, [clashNodeSet.size, collapsed, layoutMode]);
+
+  // Attach non-passive wheel listener & ResizeObserver on 3D canvas
+  useEffect(() => {
+    if (collapsed || layoutMode === "2d") return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e) => {
+      e.preventDefault();
+      setZoom3d((z) => Math.max(0.4, Math.min(3.5, z * (e.deltaY < 0 ? 1.1 : 0.91))));
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    let ro = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => setCanvasSizeTick((t) => t + 1));
+      ro.observe(canvas);
+    }
+    return () => {
+      canvas.removeEventListener("wheel", onWheel);
+      if (ro) ro.disconnect();
+    };
+  }, [collapsed, layoutMode, sm?.nodes?.length]);
 
   // Summary KPIs
   const summary = useMemo(() => {
@@ -1012,11 +1040,12 @@ export default function PostDesignViewer({
     hitListRef.current = { primary: hits, rw: rwHits, slabs: slabHits };
   }, [
     collapsed, layoutMode, sm, ad, selectedEntity, overlayMode, showDeflected,
-    deflectAmp, dispByElev, yaw, pitch, zoom3d, pan3d, pulsePhase,
+    deflectAmp, dispByElev, yaw, pitch, zoom3d, pan3d, pulsePhase, canvasSizeTick,
     beamByMid, colByMid, nodeById, clashNodeSet, slabDesignByKey, levelElevById,
   ]);
 
   function on3dDown(e) {
+    e.currentTarget.setPointerCapture?.(e.pointerId);
     orbitRef.current = {
       dragging: true,
       moved: false,
@@ -1078,10 +1107,6 @@ export default function PostDesignViewer({
       }
     }
     onSelectEntity(best);
-  }
-  function on3dWheel(e) {
-    e.preventDefault();
-    setZoom3d((z) => Math.max(0.4, Math.min(3.5, z * (e.deltaY < 0 ? 1.1 : 0.91))));
   }
 
   function applyCameraPreset(preset) {
@@ -1729,7 +1754,6 @@ export default function PostDesignViewer({
                     onPointerMove={on3dMove}
                     onPointerUp={on3dUp}
                     onPointerLeave={() => { orbitRef.current.dragging = false; }}
-                    onWheel={on3dWheel}
                     onContextMenu={(e) => e.preventDefault()}
                   />
                   <div className="pdv-legend">

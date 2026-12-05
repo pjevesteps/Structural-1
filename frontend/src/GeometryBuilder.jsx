@@ -112,6 +112,8 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
   const vbH2d = 440 / zoom2d;
   const vbX2d = (640 - vbW2d) * 0.5 + pan2d.x;
   const vbY2d = (440 - vbH2d) * 0.5 + pan2d.y;
+  const zoom2dStateRef = useRef({ zoom2d: 1.0, pan2d: { x: 0, y: 0 } });
+  zoom2dStateRef.current = { zoom2d, pan2d };
 
   function handleZoom2dStep(factor) {
     setZoom2d((z) => {
@@ -126,26 +128,28 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
     setPan2d({ x: 0, y: 0 });
   }
 
-  function handleSvg2DWheel(e) {
-    e.preventDefault();
+  useEffect(() => {
     const svg = svg2dRef.current;
-    const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
-    const nextZoom = Math.max(1.0, Math.min(8.0, Number((zoom2d * factor).toFixed(3))));
-    if (nextZoom === zoom2d) return;
-    if (nextZoom <= 1.001) {
-      setZoom2d(1.0);
-      setPan2d({ x: 0, y: 0 });
-      return;
-    }
-    if (svg) {
+    if (!svg) return;
+    const onSvgWheel = (e) => {
+      e.preventDefault();
+      const { zoom2d: curZoom, pan2d: curPan } = zoom2dStateRef.current;
+      const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+      const nextZoom = Math.max(1.0, Math.min(8.0, Number((curZoom * factor).toFixed(3))));
+      if (nextZoom === curZoom) return;
+      if (nextZoom <= 1.001) {
+        setZoom2d(1.0);
+        setPan2d({ x: 0, y: 0 });
+        return;
+      }
       const rect = svg.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         const fx = (e.clientX - rect.left) / rect.width;
         const fy = (e.clientY - rect.top) / rect.height;
-        const curW = 640 / zoom2d;
-        const curH = 440 / zoom2d;
-        const curX = (640 - curW) * 0.5 + pan2d.x;
-        const curY = (440 - curH) * 0.5 + pan2d.y;
+        const curW = 640 / curZoom;
+        const curH = 440 / curZoom;
+        const curX = (640 - curW) * 0.5 + curPan.x;
+        const curY = (440 - curH) * 0.5 + curPan.y;
         const focusX = curX + fx * curW;
         const focusY = curY + fy * curH;
         const newW = 640 / nextZoom;
@@ -157,9 +161,23 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
           y: newVbY - (440 - newH) * 0.5,
         });
       }
-    }
-    setZoom2d(nextZoom);
-  }
+      setZoom2d(nextZoom);
+    };
+    svg.addEventListener("wheel", onSvgWheel, { passive: false });
+    return () => svg.removeEventListener("wheel", onSvgWheel);
+  }, [viewLayout, activeFloor, fullProject?.structural_model?.nodes?.length]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onCanvasWheel = (e) => {
+      e.preventDefault();
+      const f = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      setZoom3d((z) => Math.min(4.0, Math.max(0.4, Number((z * f).toFixed(3)))));
+    };
+    canvas.addEventListener("wheel", onCanvasWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", onCanvasWheel);
+  }, [viewLayout, fullProject?.structural_model?.nodes?.length]);
 
   function handleSvg2DMouseDown(e) {
     if (e.button !== 0 && e.button !== 1) return;
@@ -1654,11 +1672,6 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                 onMouseLeave={() => {
                   orbitRef.current.dragging = false;
                 }}
-                onWheel={(e) => {
-                  e.preventDefault();
-                  const f = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-                  setZoom3d((z) => Math.min(4.0, Math.max(0.4, Number((z * f).toFixed(3)))));
-                }}
               />
               <div className="geom-legend">
                 <span>
@@ -1917,7 +1930,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                     <span
                       key={`rw-chip-${rw.wall_id}`}
                       className="pdf-field-chip"
-                      style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "2px 8px" }}
+                      style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 8px" }}
                     >
                       <span>
                         <strong>{rw.wall_id}</strong>
@@ -1926,7 +1939,6 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                       <button
                         type="button"
                         className="mini-btn on-reject"
-                        style={{ padding: "0 5px", lineHeight: "16px" }}
                         disabled={busy}
                         title={`Delete retaining wall ${rw.wall_id}`}
                         aria-label={`Delete retaining wall ${rw.wall_id}`}
@@ -2016,7 +2028,6 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                   height: viewLayout === "2d" ? 620 : undefined,
                   userSelect: "none",
                 }}
-                onWheel={handleSvg2DWheel}
                 onMouseDown={handleSvg2DMouseDown}
                 onMouseUp={handleSvg2DMouseUp}
                 onClick={(e) => {
@@ -2059,13 +2070,14 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                   const p1 = toSvg2D(g.coord_m, floorData.bounds.minZ);
                   const p2 = toSvg2D(g.coord_m, floorData.bounds.maxZ);
                   return (
-                    <g key={`xg-${g.label}`} opacity={0.45}>
+                    <g key={`xg-${g.label}`}>
                       <line
                         x1={p1.x}
                         y1={p1.y}
                         x2={p2.x}
                         y2={p2.y}
                         stroke="#475569"
+                        strokeOpacity={0.45}
                         strokeDasharray="4 4"
                       />
                       <text x={p2.x} y={16} textAnchor="middle" fill="#94a3b8" fontSize="10" fontWeight="700">
@@ -2078,13 +2090,14 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                   const p1 = toSvg2D(floorData.bounds.minX, g.coord_m);
                   const p2 = toSvg2D(floorData.bounds.maxX, g.coord_m);
                   return (
-                    <g key={`yg-${g.label}`} opacity={0.45}>
+                    <g key={`yg-${g.label}`}>
                       <line
                         x1={p1.x}
                         y1={p1.y}
                         x2={p2.x}
                         y2={p2.y}
                         stroke="#475569"
+                        strokeOpacity={0.45}
                         strokeDasharray="4 4"
                       />
                       <text x={14} y={p1.y + 3} fill="#94a3b8" fontSize="10" fontWeight="700">
@@ -2283,6 +2296,17 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                       onClick={(ev) => handleBeam2DClick(m, ev)}
                       onKeyDown={(ev) => handleInteractiveKeyDown(ev, () => handleBeam2DClick(m, ev))}
                     >
+                      <title>
+                        {`M${m.member_id} (${m.member_type.replace("_", " ")}) — ${
+                          relStart && relEnd
+                            ? "Both ends pinned"
+                            : relStart
+                              ? "Start end pinned"
+                              : relEnd
+                                ? "End pinned"
+                                : "Moment fixed"
+                        }`}
+                      </title>
                       <line x1={pa.x} y1={pa.y} x2={pb.x} y2={pb.y} stroke="transparent" strokeWidth="12" />
                       {(isDupMem || isPrimMem || isWarnMem) && (
                         <line

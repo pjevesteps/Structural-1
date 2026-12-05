@@ -155,6 +155,26 @@ export default function Member3DDetailViewer({
   const [pitch, setPitch] = useState(0.38);
   const [zoom, setZoom] = useState(1.0);
   const [concreteOpacity, setConcreteOpacity] = useState(0.45);
+  const [canvasSizeTick, setCanvasSizeTick] = useState(0);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e) => {
+      e.preventDefault();
+      setZoom((z) => Math.max(0.5, Math.min(3.0, z * (e.deltaY < 0 ? 1.1 : 0.91))));
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    let ro = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => setCanvasSizeTick((t) => t + 1));
+      ro.observe(canvas);
+    }
+    return () => {
+      canvas.removeEventListener("wheel", onWheel);
+      if (ro) ro.disconnect();
+    };
+  }, [entity, data]);
 
   const summaryCaption = useMemo(() => {
     if (!entity || !data) return "";
@@ -544,7 +564,7 @@ export default function Member3DDetailViewer({
     ctx.fillStyle = "#cbd5e1";
     ctx.font = "10px ui-monospace, SFMono-Regular, monospace";
     ctx.fillText(summaryCaption.slice(0, Math.floor(w / 6.2)), 8, h - 8);
-  }, [entity, data, yaw, pitch, zoom, concreteOpacity, height, summaryCaption]);
+  }, [entity, data, yaw, pitch, zoom, concreteOpacity, height, summaryCaption, canvasSizeTick]);
 
   function applyPreset(p) {
     setZoom(1.0);
@@ -613,6 +633,7 @@ export default function Member3DDetailViewer({
         aria-label="3D member rebar cage viewer"
         tabIndex={0}
         onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
           dragRef.current = { active: true, x: e.clientX, y: e.clientY };
         }}
         onPointerMove={(e) => {
@@ -625,10 +646,6 @@ export default function Member3DDetailViewer({
         }}
         onPointerUp={() => { dragRef.current.active = false; }}
         onPointerLeave={() => { dragRef.current.active = false; }}
-        onWheel={(e) => {
-          e.preventDefault();
-          setZoom((z) => Math.max(0.5, Math.min(3.0, z * (e.deltaY < 0 ? 1.1 : 0.91))));
-        }}
       />
 
       {onPinSnapshot && (

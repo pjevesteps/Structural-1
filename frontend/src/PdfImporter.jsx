@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { handleInteractiveKeyDown } from "./utils/useDialogA11y.js";
+import { handleInteractiveKeyDown, useDialogA11y } from "./utils/useDialogA11y.js";
 
 const UNITS = ["mm", "cm", "m", "ft", "in"];
 const METHODS = [
@@ -119,6 +119,9 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [clearGridsConfirm, setClearGridsConfirm] = useState(null);
+  const clearGridsModalRef = useRef(null);
+  useDialogA11y(Boolean(clearGridsConfirm), () => setClearGridsConfirm(null), clearGridsModalRef);
 
   // Zoom & Pan state
   const [zoom, setZoom] = useState(1);
@@ -1497,7 +1500,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
     }
   }
 
-  async function handleClearRegionGrids() {
+  function handleClearRegionGrids() {
     if (!doc || !activeRegion || busy) return;
     const regionGridCount = (doc.grid_candidates || []).filter(
       (g) => g.region_id === activeRegion.region_id
@@ -1506,22 +1509,27 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
       setNotice(`Region '${activeRegion.name}' has no grid lines to clear.`);
       return;
     }
-    const ok = window.confirm(
-      `Clear all ${regionGridCount} grid line(s) in '${activeRegion.name}'? Columns and openings will be kept.`
-    );
-    if (!ok) return;
+    setClearGridsConfirm({
+      regionId: activeRegion.region_id,
+      regionName: activeRegion.name,
+      count: regionGridCount,
+    });
+  }
 
+  async function executeClearRegionGrids(confirmTarget) {
+    if (!doc || !confirmTarget || busy) return;
+    setClearGridsConfirm(null);
     setBusy(true);
     setError("");
     try {
       const updated = await apiJson(
-        `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/regions/${encodeURIComponent(activeRegion.region_id)}/grids`,
+        `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/regions/${encodeURIComponent(confirmTarget.regionId)}/grids`,
         { method: "DELETE" }
       );
       setDoc(updated);
-      setUndoStack((prev) => prev.filter((e) => e.payload?.region_id !== activeRegion.region_id));
-      setRedoStack((prev) => prev.filter((e) => e.payload?.region_id !== activeRegion.region_id));
-      setNotice(`Cleared ${regionGridCount} grid line(s) from '${activeRegion.name}'.`);
+      setUndoStack((prev) => prev.filter((e) => e.payload?.region_id !== confirmTarget.regionId));
+      setRedoStack((prev) => prev.filter((e) => e.payload?.region_id !== confirmTarget.regionId));
+      setNotice(`Cleared ${confirmTarget.count} grid line(s) from '${confirmTarget.regionName}'.`);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -3192,7 +3200,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                               style={{
                                 background: "#92400e",
                                 color: "#fef3c7",
-                                padding: "2px 6px",
+                                padding: "3px 8px",
                                 borderRadius: "4px",
                                 fontWeight: 700,
                               }}
@@ -3208,7 +3216,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                               value={activeCalibration.unit}
                               disabled={busy}
                               onChange={(e) => handleQuickSetUnit(e.target.value)}
-                              style={{ padding: "2px 6px", fontSize: "11px" }}
+                              style={{ padding: "4px 8px", fontSize: "12px" }}
                             >
                               {UNITS.map((u) => (
                                 <option key={u} value={u}>
@@ -5050,6 +5058,54 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
             </aside>
           </div>
         </>
+      )}
+
+      {clearGridsConfirm && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="clear-grids-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setClearGridsConfirm(null);
+          }}
+        >
+          <div className="modal" ref={clearGridsModalRef}>
+            <div className="modal-head">
+              <h2 id="clear-grids-modal-title">Clear Region Grid Lines?</h2>
+              <button
+                type="button"
+                className="secondary mini"
+                onClick={() => setClearGridsConfirm(null)}
+              >
+                Close
+              </button>
+            </div>
+            <p className="pdf-hint" style={{ marginTop: "6px" }}>
+              Clear all <strong>{clearGridsConfirm.count}</strong> grid line(s) in region{" "}
+              <strong>&lsquo;{clearGridsConfirm.regionName}&rsquo;</strong>? Columns and openings
+              will be kept.
+            </p>
+            <div className="geom-header-actions" style={{ justifyContent: "flex-end", marginTop: "14px" }}>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => setClearGridsConfirm(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="danger"
+                disabled={busy}
+                onClick={() => executeClearRegionGrids(clearGridsConfirm)}
+              >
+                Clear {clearGridsConfirm.count} Grid Line(s)
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </section>
   );

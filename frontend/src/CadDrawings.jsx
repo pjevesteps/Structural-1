@@ -58,11 +58,13 @@ function renumberSheets(sheetList, prefix) {
 export default function CadDrawings({ project, onClose, onUpdated }) {
   const pid = encodeURIComponent(project.project_id);
   const panRef = useRef({ dragging: false, startX: 0, startY: 0, origX: 0, origY: 0 });
+  const viewportRef = useRef(null);
   const svgHostRef = useRef(null);
   const stateEpochRef = useRef(0);
 
   const [fullProject, setFullProject] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
@@ -355,13 +357,29 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
     triggerDownload("download/dwg", `${project.project_id}_Structural_Plans.dwg`);
   }
 
-  function triggerDownload(endpoint, filename) {
-    const a = document.createElement("a");
-    a.href = `/api/projects/${pid}/cad/${endpoint}`;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+  async function triggerDownload(endpoint, filename) {
+    setDownloading(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/projects/${pid}/cad/${endpoint}`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail || `Download failed (${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDownloading(false);
+    }
   }
 
   function toggleLayer(lname) {
@@ -369,6 +387,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
   }
 
   function onViewportPointerDown(e) {
+    e.currentTarget.setPointerCapture?.(e.pointerId);
     panRef.current = {
       dragging: true,
       startX: e.clientX,
@@ -387,12 +406,19 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
   function onViewportPointerUp() {
     panRef.current.dragging = false;
   }
-  function onViewportWheel(e) {
-    e.preventDefault();
-    setZoom((z) =>
-      Math.max(0.5, Math.min(4.0, Number((z * (e.deltaY < 0 ? 1.15 : 0.87)).toFixed(2))))
-    );
-  }
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const handleWheel = (e) => {
+      e.preventDefault();
+      setZoom((z) =>
+        Math.max(0.5, Math.min(4.0, Number((z * (e.deltaY < 0 ? 1.15 : 0.87)).toFixed(2))))
+      );
+    };
+    el.addEventListener("wheel", handleWheel, { passive: false });
+    return () => el.removeEventListener("wheel", handleWheel);
+  }, [safeSvg]);
 
   return (
     <section className="cad-builder">
@@ -413,7 +439,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
           </button>
           <button
             className="secondary cad-dwg-btn"
-            disabled={busy || !hasPrereqs}
+            disabled={busy || downloading || !hasPrereqs || !cad?.generated_at}
             title={
               dwgStatus?.available
                 ? `Export binary ${options.dwg_version} .dwg via ${dwgStatus.backend}`
@@ -425,21 +451,21 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
           </button>
           <button
             className="secondary cad-download-btn"
-            disabled={busy || !hasPrereqs}
+            disabled={busy || downloading || !hasPrereqs || !cad?.generated_at}
             onClick={() => triggerDownload("download/dxf", `${project.project_id}_Structural_Plans.dxf`)}
           >
             Download DXF (.dxf)
           </button>
           <button
             className="secondary report-pdf-btn"
-            disabled={busy || !hasPrereqs}
+            disabled={busy || downloading || !hasPrereqs || !cad?.generated_at}
             onClick={() => triggerDownload("download/pdf", `${project.project_id}_Structural_Plans.pdf`)}
           >
             Download PDF (.pdf)
           </button>
           <button
             className="secondary loads-download-btn"
-            disabled={busy || !hasPrereqs}
+            disabled={busy || downloading || !hasPrereqs || !cad?.generated_at}
             onClick={() =>
               triggerDownload("download/zip", `${project.project_id}_Structural_Plans_Sheets.zip`)
             }
@@ -790,6 +816,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
 
             {safeSvg ? (
               <div
+                ref={viewportRef}
                 className="cad-viewport"
                 role="application"
                 aria-label={`Interactive CAD drawing preview for sheet ${activeSheet || ""}`}
@@ -798,7 +825,6 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
                 onPointerMove={onViewportPointerMove}
                 onPointerUp={onViewportPointerUp}
                 onPointerLeave={onViewportPointerUp}
-                onWheel={onViewportWheel}
               >
                 <div
                   ref={svgHostRef}

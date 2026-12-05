@@ -33,6 +33,8 @@ export default function ProjectManagement({
   // Full active project state for metadata / seismic / wind form
   const [fullProject, setFullProject] = useState(null);
   const [loadingActive, setLoadingActive] = useState(false);
+  const [activeLoadError, setActiveLoadError] = useState("");
+  const [activeReloadTick, setActiveReloadTick] = useState(0);
   const [metaName, setMetaName] = useState("");
   const [metaLocation, setMetaLocation] = useState("");
   const [metaCode, setMetaCode] = useState("NSCP 2015");
@@ -45,15 +47,23 @@ export default function ProjectManagement({
     async function loadActive() {
       if (!activeProject || activeProject.corrupted) {
         setFullProject(null);
+        setActiveLoadError("");
         return;
       }
       setLoadingActive(true);
+      setActiveLoadError("");
       try {
         const res = await fetch(
           `/api/projects/${encodeURIComponent(activeProject.project_id)}`
         );
         if (!res.ok) {
-          if (!cancelled) setFullProject(null);
+          const errBody = await res.json().catch(() => null);
+          if (!cancelled) {
+            setFullProject(null);
+            setActiveLoadError(
+              errBody?.detail || `Failed to load project configuration (HTTP ${res.status}).`
+            );
+          }
           return;
         }
         const data = await res.json();
@@ -66,8 +76,11 @@ export default function ProjectManagement({
         setMetaFc(String(info.materials?.fc_mpa ?? 28));
         setMetaFy(String(info.materials?.fy_mpa ?? 415));
         setMetaDensity(String(info.materials?.concrete_density_kn_m3 ?? 23.54));
-      } catch {
-        if (!cancelled) setFullProject(null);
+      } catch (err) {
+        if (!cancelled) {
+          setFullProject(null);
+          setActiveLoadError(err?.message || "Failed to load project configuration.");
+        }
       } finally {
         if (!cancelled) setLoadingActive(false);
       }
@@ -76,7 +89,7 @@ export default function ProjectManagement({
     return () => {
       cancelled = true;
     };
-  }, [activeProject?.project_id, activeProject?.corrupted]);
+  }, [activeProject?.project_id, activeProject?.corrupted, activeReloadTick]);
 
   const filteredProjects = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -484,6 +497,17 @@ export default function ProjectManagement({
                 Load Demonstration Project
               </button>
             </div>
+          </div>
+        ) : activeLoadError ? (
+          <div className="pdf-alert error" role="alert" style={{ margin: 16, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+            <span>{activeLoadError}</span>
+            <button
+              type="button"
+              className="secondary mini"
+              onClick={() => setActiveReloadTick((t) => t + 1)}
+            >
+              Retry
+            </button>
           </div>
         ) : loadingActive || !fullProject ? (
           <div className="proj-empty" style={{ padding: 16 }}>

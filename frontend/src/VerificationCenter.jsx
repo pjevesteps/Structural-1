@@ -106,6 +106,7 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
             justifyContent: "space-between",
             alignItems: "flex-start",
             gap: 12,
+            flexWrap: "wrap",
             marginBottom: 14,
           }}
         >
@@ -146,7 +147,7 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
         </div>
 
         {error && (
-          <div className="notice" style={{ borderColor: "#ef4444", color: "#fecaca", marginBottom: 12 }}>
+          <div className="pdf-alert error" role="alert" style={{ marginBottom: 12 }}>
             {error}
           </div>
         )}
