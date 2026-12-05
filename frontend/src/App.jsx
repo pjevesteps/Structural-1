@@ -98,9 +98,11 @@ export default function App() {
     setBusy(true);
     setMessage("");
     try {
-      const full = await fetch(`/api/projects/${encodeURIComponent(p.project_id)}`).then((r) => r.json());
-      setRevProject(full);
-      setRevLabel(`Rev. ${(full.revisions || []).length} — Milestone Snapshot`);
+      const res = await fetch(`/api/projects/${encodeURIComponent(p.project_id)}`);
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(body?.detail || `HTTP ${res.status}`);
+      setRevProject(body);
+      setRevLabel(`Rev. ${(body?.revisions || []).length} — Milestone Snapshot`);
       setRevNotes("");
     } catch (e) {
       setMessage(e.message);
@@ -124,13 +126,15 @@ export default function App() {
           notes: revNotes.trim(),
         }),
       });
-      const b = await r.json();
-      if (!r.ok) throw Error(b.detail || "Failed to save revision");
-      const full = await fetch(`/api/projects/${pid}`).then((res) => res.json());
+      const b = await r.json().catch(() => null);
+      if (!r.ok) throw Error(b?.detail || `HTTP ${r.status}`);
+      const fullRes = await fetch(`/api/projects/${pid}`);
+      const full = await fullRes.json().catch(() => null);
+      if (!fullRes.ok) throw new Error(full?.detail || `HTTP ${fullRes.status}`);
       setRevProject(full);
-      setRevLabel(`Rev. ${(full.revisions || []).length} — Milestone Snapshot`);
+      setRevLabel(`Rev. ${(full?.revisions || []).length} — Milestone Snapshot`);
       setRevNotes("");
-      setMessage(`Saved revision ${b.revision_id} (${b.label}).`);
+      setMessage(`Saved revision ${b?.revision_id || ""} (${b?.label || ""}).`);
       await refresh();
     } catch (err) {
       setMessage(err.message);
@@ -148,8 +152,8 @@ export default function App() {
       const r = await fetch(`/api/projects/${pid}/revisions/${encodeURIComponent(revId)}/restore`, {
         method: "POST",
       });
-      const b = await r.json();
-      if (!r.ok) throw Error(b.detail || "Restore failed");
+      const b = await r.json().catch(() => null);
+      if (!r.ok) throw Error(b?.detail || `HTTP ${r.status}`);
       setRevProject(b);
       setMessage(`Restored working state to ${revId} (full revision history preserved).`);
       await refresh();
@@ -824,6 +828,7 @@ export default function App() {
       ) : sizingProject ? (
         <MemberSizing
           project={sizingProject}
+          userRole={authRole || "engineer"}
           onClose={() => setSizingProject(null)}
           onUpdated={async () => {
             await refresh();
@@ -832,6 +837,7 @@ export default function App() {
       ) : loadsProject ? (
         <LoadGenerator
           project={loadsProject}
+          userRole={authRole || "engineer"}
           onClose={() => setLoadsProject(null)}
           onUpdated={async () => {
             await refresh();
@@ -840,6 +846,7 @@ export default function App() {
       ) : designProject ? (
         <DesignReview
           project={designProject}
+          userRole={authRole || "engineer"}
           onClose={() => setDesignProject(null)}
           onUpdated={async () => {
             await refresh();
@@ -1230,8 +1237,9 @@ export default function App() {
                 <div className="geom-panel-head">
                   <div>
                     <strong>
-                      Revision Snapshots &amp; History — {revProject.project_info.project_name} (
-                      {revProject.project_info.project_id})
+                      Revision Snapshots &amp; History —{" "}
+                      {revProject?.project_info?.project_name || "Project"} (
+                      {revProject?.project_info?.project_id || revProject?.project_id || ""})
                     </strong>
                     <small>
                       Freeze immutable design milestones (Rev. 0, Rev. 1…) for BOM delta comparison

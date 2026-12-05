@@ -2223,8 +2223,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
             />
           </label>
           <label
-            className="pdf-upload-btn cad-upload-btn"
-            style={{ borderColor: "#a855f7", color: "#e9d5ff" }}
+            className="pdf-upload-btn staad-upload-btn"
             title="Import STAAD.Pro .std model directly into Module 02 & exact 1:1 Module 03/04 geometry + sections"
           >
             {busy ? "Working..." : "Upload STAAD (.std)"}

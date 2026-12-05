@@ -124,7 +124,8 @@ function renderSummaryCardPng({ title, subtitle = "", status = "PASS", rows = []
   return canvas.toDataURL("image/png");
 }
 
-export default function DesignReview({ project, onClose, onUpdated }) {
+export default function DesignReview({ project, userRole = "engineer", onClose, onUpdated }) {
+  const isReadOnly = userRole === "viewer";
   const pid = encodeURIComponent(project.project_id);
   const canvasRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -775,12 +776,12 @@ export default function DesignReview({ project, onClose, onUpdated }) {
           </h2>
         </div>
         <div className="geom-header-actions">
-          <button disabled={busy || !hasPrereqs} onClick={handleRunDesign}>
+          <button disabled={busy || isReadOnly || !hasPrereqs} onClick={handleRunDesign}>
             {ad?.generated_at ? "Re-Run Analysis & RC Design" : "Run Analysis & RC Design"}
           </button>
           <button
             className="secondary design-autoresolve-btn"
-            disabled={busy || !hasPrereqs}
+            disabled={busy || isReadOnly || !hasPrereqs}
             onClick={handleAutoResolve}
           >
             Auto-Resolve Failures
@@ -794,7 +795,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
           />
           <button
             className="secondary design-anl-btn"
-            disabled={busy || !model?.nodes?.length}
+            disabled={busy || isReadOnly || !model?.nodes?.length}
             onClick={() => fileInputRef.current?.click()}
           >
             Upload STAAD .anl
@@ -823,7 +824,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
           </button>
           <button
             className="secondary"
-            disabled={busy || !ad?.generated_at || errorCount > 0}
+            disabled={busy || isReadOnly || !ad?.generated_at || errorCount > 0}
             onClick={handleApproveDesign}
           >
             {ad?.engineer_approved ? "Approved ✓" : "Approve Design"}
@@ -834,13 +835,18 @@ export default function DesignReview({ project, onClose, onUpdated }) {
         </div>
       </div>
 
+      {isReadOnly && (
+        <div className="rbac-readonly-banner" role="status">
+          Read-only viewer role — engineer access required to modify or approve
+        </div>
+      )}
       {!hasPrereqs && fullProject && (
-        <div className="pdf-error">
+        <div className="pdf-alert error">
           Complete Modules 03 (Geometry), 04 (Member Sizing), and 05 (NSCP Loads) before running
           internal analysis &amp; RC design.
         </div>
       )}
-      {error && <div className="pdf-error">{error}</div>}
+      {error && <div className="pdf-alert error">{error}</div>}
       {busy && busyStage && (
         <div className="notice" style={{ borderLeft: "3px solid #38bdf8" }}>
           <strong>Working...</strong> {busyStage}
@@ -858,7 +864,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                   <>
                     {" · "}
                     <span
-                      className={`status-pill ${
+                      className={`design-status-pill ${
                         benchmarkResult.completeness.status === "COMPLETE" ? "pass" : "warn"
                       }`}
                       style={{ marginLeft: 4 }}
@@ -877,8 +883,8 @@ export default function DesignReview({ project, onClose, onUpdated }) {
               Close
             </button>
           </div>
-          <div className="table-wrap">
-            <table className="data-table">
+          <div className="sizing-table-wrap">
+            <table className="sizing-table">
               <thead>
                 <tr>
                   <th>Structural Metric</th>
@@ -907,7 +913,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                     </td>
                     <td style={{ textAlign: "center" }}>
                       <span
-                        className={`status-pill ${
+                        className={`design-status-pill ${
                           r.verdict === "MATCH" ? "pass" : r.verdict === "CLOSE" ? "warn" : "fail"
                         }`}
                       >
@@ -925,8 +931,8 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                 Individual Member-by-Member Comparison (Top {benchmarkResult.member_comparisons.length} Variance Members ·{" "}
                 {benchmarkResult.member_match_count}/{benchmarkResult.member_total_compared} within tolerance)
               </div>
-              <div className="table-wrap">
-                <table className="data-table">
+              <div className="sizing-table-wrap">
+                <table className="sizing-table">
                   <thead>
                     <tr>
                       <th>Member</th>
@@ -955,7 +961,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                         </td>
                         <td style={{ textAlign: "center" }}>
                           <span
-                            className={`status-pill ${
+                            className={`design-status-pill ${
                               mc.verdict === "MATCH" ? "pass" : mc.verdict === "CLOSE" ? "warn" : "fail"
                             }`}
                           >
@@ -1103,9 +1109,10 @@ export default function DesignReview({ project, onClose, onUpdated }) {
             }
           />
         </label>
-        <label className="pdf-check">
+        <label className="pdf-check-chip">
           <input
             type="checkbox"
+            disabled={busy || isReadOnly}
             checked={params.include_staad_concrete_design}
             onChange={(e) =>
               setParams((p) => ({ ...p, include_staad_concrete_design: e.target.checked }))
@@ -1113,17 +1120,19 @@ export default function DesignReview({ project, onClose, onUpdated }) {
           />
           STAAD ACI Design Block
         </label>
-        <label className="pdf-check" title="Upsize columns during Auto-Resolve if Sum(Mnc)/Sum(Mnb) < 1.20 or joint shear fails">
+        <label className="pdf-check-chip" title="Upsize columns during Auto-Resolve if Sum(Mnc)/Sum(Mnb) < 1.20 or joint shear fails">
           <input
             type="checkbox"
+            disabled={busy || isReadOnly}
             checked={enforceScwb}
             onChange={(e) => setEnforceScwb(e.target.checked)}
           />
           Enforce SCWB &ge; 1.20
         </label>
-        <label className="pdf-check" title="Iteratively widen base and thicken stem/base of failing retaining walls during Auto-Resolve">
+        <label className="pdf-check-chip" title="Iteratively widen base and thicken stem/base of failing retaining walls during Auto-Resolve">
           <input
             type="checkbox"
+            disabled={busy || isReadOnly}
             checked={upsizeRetainingWalls}
             onChange={(e) => setUpsizeRetainingWalls(e.target.checked)}
           />
@@ -1136,6 +1145,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
         <PostDesignViewer
           project={fullProject}
           analysisDesign={ad}
+          isReadOnly={isReadOnly}
           selectedEntity={studioSelection}
           onSelectEntity={(ent) => {
             setStudioSelection(ent);
@@ -1216,7 +1226,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                   <button
                     type="button"
                     className="secondary mini"
-                    disabled={busy || Boolean(pinningKey) || !ad?.generated_at}
+                    disabled={busy || isReadOnly || Boolean(pinningKey) || !ad?.generated_at}
                     onClick={() => {
                       const maxB = Math.max(0, ...(ad?.beam_designs || []).map((b) => b.governing_dcr));
                       const maxC = Math.max(0, ...(ad?.column_designs || []).map((c) => c.governing_dcr));
@@ -1374,7 +1384,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                         Mass Participation X/Z: {ad.response_spectrum_summary.total_mass_participation_x_pct}% / {ad.response_spectrum_summary.total_mass_participation_z_pct}%
                       </small>
                     </div>
-                    <span className={`status-pill ${ad.response_spectrum_summary.active ? "pass" : "warn"}`}>
+                    <span className={`design-status-pill ${ad.response_spectrum_summary.active ? "pass" : "warn"}`}>
                       {ad.response_spectrum_summary.active ? "RSA ACTIVE" : "ELFP + MODAL"}
                     </span>
                   </div>
@@ -1430,7 +1440,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                   <button
                     type="button"
                     className="secondary mini"
-                    disabled={busy || Boolean(pinningKey) || !(ad?.story_drifts || []).length}
+                    disabled={busy || isReadOnly || Boolean(pinningKey) || !(ad?.story_drifts || []).length}
                     onClick={() => {
                       const drifts = ad?.story_drifts || [];
                       const rxns = ad?.support_reactions || [];
@@ -1528,7 +1538,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                               <button
                                 type="button"
                                 className="secondary mini"
-                                disabled={busy || Boolean(pinningKey)}
+                                disabled={busy || isReadOnly || Boolean(pinningKey)}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   handlePinToObo(
@@ -1621,7 +1631,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                               <button
                                 type="button"
                                 className="secondary mini"
-                                disabled={busy || Boolean(pinningKey)}
+                                disabled={busy || isReadOnly || Boolean(pinningKey)}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   handlePinToObo(
@@ -1775,7 +1785,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                             <button
                               type="button"
                               className="secondary mini"
-                              disabled={busy || Boolean(pinningKey)}
+                              disabled={busy || isReadOnly || Boolean(pinningKey)}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handlePinToObo(
@@ -1930,7 +1940,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                             <button
                               type="button"
                               className="secondary mini"
-                              disabled={busy || Boolean(pinningKey)}
+                              disabled={busy || isReadOnly || Boolean(pinningKey)}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handlePinToObo(
@@ -2048,7 +2058,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                             <button
                               type="button"
                               className="secondary mini"
-                              disabled={busy || Boolean(pinningKey)}
+                              disabled={busy || isReadOnly || Boolean(pinningKey)}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handlePinToObo(
@@ -2097,7 +2107,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                               <button
                                 type="button"
                                 className="secondary mini"
-                                disabled={busy || Boolean(pinningKey)}
+                                disabled={busy || isReadOnly || Boolean(pinningKey)}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   handlePinToObo(
@@ -2122,7 +2132,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                               <button
                                 type="button"
                                 className="secondary mini"
-                                disabled={busy}
+                                disabled={busy || isReadOnly}
                                 style={{ borderColor: "#f87171", color: "#fca5a5" }}
                                 title={`Unmerge ${cf.combined_id} back into isolated footings`}
                                 onClick={async (e) => {
@@ -2172,7 +2182,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                             <button
                               type="button"
                               className="secondary mini"
-                              disabled={busy || Boolean(pinningKey)}
+                              disabled={busy || isReadOnly || Boolean(pinningKey)}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handlePinToObo(
@@ -2291,7 +2301,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                             <button
                               type="button"
                               className="secondary mini"
-                              disabled={busy || Boolean(pinningKey)}
+                              disabled={busy || isReadOnly || Boolean(pinningKey)}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handlePinToObo(
@@ -2408,7 +2418,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                                 <button
                                   type="button"
                                   className="secondary mini"
-                                  disabled={busy || Boolean(pinningKey)}
+                                  disabled={busy || isReadOnly || Boolean(pinningKey)}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     const pk = `slab-${s.floor_level}-${s.panel_id}`;
@@ -2484,7 +2494,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                     <input type="number" step="0.2" value={stairForm.live_load_kpa} onChange={(e) => setStairForm({ ...stairForm, live_load_kpa: parseFloat(e.target.value) || 4.8 })} />
                   </label>
                   <button
-                    disabled={busy}
+                    disabled={busy || isReadOnly}
                     onClick={() => postSecondary("stairs", stairForm, `Designed RC stair ${stairForm.stair_id}.`)}
                   >
                     Design Stair
@@ -2525,7 +2535,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                               <button
                                 type="button"
                                 className="secondary mini"
-                                disabled={busy || Boolean(pinningKey)}
+                                disabled={busy || isReadOnly || Boolean(pinningKey)}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   const pk = `stair-${st.stair_id}`;
@@ -2552,7 +2562,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                               <button
                                 type="button"
                                 className="secondary mini"
-                                disabled={busy}
+                                disabled={busy || isReadOnly}
                                 onClick={() => deleteSecondary(`stairs/${encodeURIComponent(st.stair_id)}`, `Removed stair ${st.stair_id}.`)}
                               >
                                 Delete
@@ -2606,12 +2616,12 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                   <span>Surcharge (kPa)</span>
                   <input type="number" step="1" value={rwForm.surcharge_kpa} onChange={(e) => setRwForm({ ...rwForm, surcharge_kpa: parseFloat(e.target.value) || 10 })} />
                 </label>
-                <label className="pdf-check">
+                <label className="pdf-check-chip">
                   <input type="checkbox" checked={rwForm.is_restrained_top} onChange={(e) => setRwForm({ ...rwForm, is_restrained_top: e.target.checked })} />
                   Restrained Top
                 </label>
                 <button
-                  disabled={busy}
+                  disabled={busy || isReadOnly}
                   onClick={() => postSecondary("retaining-walls", rwForm, `Designed retaining wall ${rwForm.wall_id}.`)}
                 >
                   Design Wall
@@ -2699,7 +2709,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                               <button
                                 type="button"
                                 className="secondary mini"
-                                disabled={busy || Boolean(pinningKey)}
+                                disabled={busy || isReadOnly || Boolean(pinningKey)}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   const pk = `rw-${r.wall_id}`;
@@ -2793,7 +2803,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                       style={{ width: 72 }}
                     />
                   </label>
-                  <label className="pdf-check">
+                  <label className="pdf-check-chip">
                     <input
                       type="checkbox"
                       checked={trussForm.transfer_to_roof_beams ?? true}
@@ -2802,7 +2812,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                     Transfer Reactions to ROOF Beams
                   </label>
                   <button
-                    disabled={busy}
+                    disabled={busy || isReadOnly}
                     onClick={() => postSecondary("roof-trusses", trussForm, `Designed steel roof truss ${trussForm.truss_id}.`)}
                   >
                     Design Truss
@@ -2852,7 +2862,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                               <button
                                 type="button"
                                 className="secondary mini"
-                                disabled={busy || Boolean(pinningKey)}
+                                disabled={busy || isReadOnly || Boolean(pinningKey)}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   const pk = `truss-${t.truss_id}`;
@@ -2879,7 +2889,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                               <button
                                 type="button"
                                 className="secondary mini"
-                                disabled={busy}
+                                disabled={busy || isReadOnly}
                                 onClick={() => deleteSecondary(`roof-trusses/${encodeURIComponent(t.truss_id)}`, `Removed truss ${t.truss_id}.`)}
                               >
                                 Delete
@@ -2914,7 +2924,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                     <input type="number" min="1" value={strapForm.interior_node_id} onChange={(e) => setStrapForm({ ...strapForm, interior_node_id: parseInt(e.target.value, 10) || 2 })} />
                   </label>
                   <button
-                    disabled={busy}
+                    disabled={busy || isReadOnly}
                     onClick={() => postSecondary("strap-footings", strapForm, `Designed strap footing ${strapForm.strap_id}.`)}
                   >
                     Design Strap Footing
@@ -2955,7 +2965,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                               <button
                                 type="button"
                                 className="secondary mini"
-                                disabled={busy || Boolean(pinningKey)}
+                                disabled={busy || isReadOnly || Boolean(pinningKey)}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   const pk = `strap-${sf.strap_id}`;
@@ -2982,7 +2992,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                               <button
                                 type="button"
                                 className="secondary mini"
-                                disabled={busy}
+                                disabled={busy || isReadOnly}
                                 onClick={() => deleteSecondary(`strap-footings/${encodeURIComponent(sf.strap_id)}`, `Removed strap ${sf.strap_id}.`)}
                               >
                                 Delete
@@ -3126,7 +3136,7 @@ export default function DesignReview({ project, onClose, onUpdated }) {
                       <button
                         type="button"
                         className="secondary mini"
-                        disabled={busy}
+                        disabled={busy || isReadOnly}
                         title={`Remove ${snap.title || "pinned view"}`}
                         onClick={() => handleUnpinSnapshot(snap.id, snap.title)}
                       >

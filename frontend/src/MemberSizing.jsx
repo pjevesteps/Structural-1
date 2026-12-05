@@ -42,7 +42,8 @@ function pointToSegmentDist(px, py, x1, y1, x2, y2) {
   return Math.hypot(px - (x1 + t * vx), py - (y1 + t * vy));
 }
 
-export default function MemberSizing({ project, onClose, onUpdated }) {
+export default function MemberSizing({ project, userRole = "engineer", onClose, onUpdated }) {
+  const isReadOnly = userRole === "viewer";
   const pid = encodeURIComponent(project.project_id);
   const canvasRef = useRef(null);
   const orbitRef = useRef({ dragging: false, moved: false, lastX: 0, lastY: 0 });
@@ -752,13 +753,14 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
           </h2>
         </div>
         <div className="pdf-topbar-actions">
-          <button disabled={busy || summary.totalMembers === 0} onClick={handleAutoSize}>
+          <button disabled={busy || isReadOnly || summary.totalMembers === 0} onClick={handleAutoSize}>
             Auto-Size Preliminary Sections
           </button>
           <button
             className="secondary pdf-launch-btn"
             disabled={
               busy ||
+              isReadOnly ||
               summary.totalMembers === 0 ||
               summary.errors > 0 ||
               sizing.engineer_approved
@@ -781,6 +783,11 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
         </div>
       </div>
 
+      {isReadOnly && (
+        <div className="rbac-readonly-banner" role="status">
+          Read-only viewer role — engineer access required to modify or approve
+        </div>
+      )}
       {error && <div className="pdf-alert error">{error}</div>}
       {notice && <div className="notice">{notice}</div>}
 
@@ -868,7 +875,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
           <button
             type="button"
             className="mini-btn on-approve"
-            disabled={busy}
+            disabled={busy || isReadOnly}
             onClick={handleApplyMaterialBasis}
           >
             Apply Basis
@@ -950,7 +957,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
               <option value="true">End: Pinned (MY MZ)</option>
               <option value="false">End: Fixed</option>
             </select>
-            <button disabled={busy || !bulkSectionId} onClick={handleBulkAssign}>
+            <button disabled={busy || isReadOnly || !bulkSectionId} onClick={handleBulkAssign}>
               Assign to Selected
             </button>
             <button
@@ -1070,7 +1077,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                   <button
                     type="button"
                     className="mini-btn on-approve"
-                    disabled={busy}
+                    disabled={busy || isReadOnly}
                     onClick={startNewSection}
                   >
                     + Add Section
@@ -1157,7 +1164,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                         onChange={(e) => setSecForm({ ...secForm, color_hex: e.target.value })}
                         title="Section display color"
                       />
-                      <button type="submit" className="mini-btn on-approve" disabled={busy}>
+                      <button type="submit" className="mini-btn on-approve" disabled={busy || isReadOnly}>
                         Save
                       </button>
                       <button
@@ -1212,7 +1219,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                             <button
                               type="button"
                               className="mini-btn"
-                              disabled={busy}
+                              disabled={busy || isReadOnly}
                               onClick={(ev) => {
                                 ev.stopPropagation();
                                 startEditSection(sec);
@@ -1223,7 +1230,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                             <button
                               type="button"
                               className="mini-btn on-reject"
-                              disabled={busy || cnt > 0}
+                              disabled={busy || isReadOnly || cnt > 0}
                               title={
                                 cnt > 0
                                   ? "Reassign members before deleting this section"
@@ -1430,7 +1437,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                                 className="region-level-input"
                                 style={{ width: 64 }}
                                 value={draft.slab_tag}
-                                disabled={busy || isVoid}
+                                disabled={busy || isReadOnly || isVoid}
                                 onChange={(e) =>
                                   setSlabDrafts((prev) => ({
                                     ...prev,
@@ -1447,7 +1454,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                                 step="5"
                                 min="0"
                                 value={draft.thickness_mm}
-                                disabled={busy || isVoid}
+                                disabled={busy || isReadOnly || isVoid}
                                 onChange={(e) =>
                                   setSlabDrafts((prev) => ({
                                     ...prev,
@@ -1461,7 +1468,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                                 <button
                                   type="button"
                                   className="mini-btn on-approve"
-                                  disabled={busy}
+                                  disabled={busy || isReadOnly}
                                   onClick={() => handleSaveSlab(sa)}
                                 >
                                   Save
@@ -1565,7 +1572,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                                 step="0.1"
                                 min="0.5"
                                 value={draft.retained_height_m}
-                                disabled={busy}
+                                disabled={busy || isReadOnly}
                                 onChange={(e) => updateField("retained_height_m", e.target.value)}
                               />
                             </td>
@@ -1577,7 +1584,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                                 step="0.5"
                                 min="0.5"
                                 value={draft.total_length_m}
-                                disabled={busy}
+                                disabled={busy || isReadOnly}
                                 onChange={(e) => updateField("total_length_m", e.target.value)}
                               />
                             </td>
@@ -1589,7 +1596,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                                 step="25"
                                 min="150"
                                 value={draft.stem_thickness_mm}
-                                disabled={busy}
+                                disabled={busy || isReadOnly}
                                 onChange={(e) => updateField("stem_thickness_mm", e.target.value)}
                               />
                             </td>
@@ -1601,7 +1608,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                                 step="0.1"
                                 min="0.5"
                                 value={draft.base_width_m}
-                                disabled={busy}
+                                disabled={busy || isReadOnly}
                                 onChange={(e) => updateField("base_width_m", e.target.value)}
                               />
                             </td>
@@ -1613,7 +1620,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                                 step="0.05"
                                 min="0"
                                 value={draft.toe_width_m}
-                                disabled={busy}
+                                disabled={busy || isReadOnly}
                                 onChange={(e) => updateField("toe_width_m", e.target.value)}
                               />
                             </td>
@@ -1625,7 +1632,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                                 step="25"
                                 min="200"
                                 value={draft.base_thickness_mm}
-                                disabled={busy}
+                                disabled={busy || isReadOnly}
                                 onChange={(e) => updateField("base_thickness_mm", e.target.value)}
                               />
                             </td>
@@ -1638,7 +1645,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                                 min="15"
                                 max="45"
                                 value={draft.friction_angle_deg}
-                                disabled={busy}
+                                disabled={busy || isReadOnly}
                                 onChange={(e) => updateField("friction_angle_deg", e.target.value)}
                               />
                             </td>
@@ -1650,7 +1657,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                                 step="1"
                                 min="0"
                                 value={draft.surcharge_kpa}
-                                disabled={busy}
+                                disabled={busy || isReadOnly}
                                 onChange={(e) => updateField("surcharge_kpa", e.target.value)}
                               />
                             </td>
@@ -1662,7 +1669,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                                 step="10"
                                 min="30"
                                 value={draft.allowable_bearing_kpa}
-                                disabled={busy}
+                                disabled={busy || isReadOnly}
                                 onChange={(e) => updateField("allowable_bearing_kpa", e.target.value)}
                               />
                             </td>
@@ -1670,14 +1677,14 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                               <input
                                 type="checkbox"
                                 checked={Boolean(draft.is_restrained_top)}
-                                disabled={busy}
+                                disabled={busy || isReadOnly}
                                 onChange={(e) => updateField("is_restrained_top", e.target.checked)}
                               />
                             </td>
                             <td>
                               {rwDesign ? (
                                 <span
-                                  className={`status-pill ${rwDesign.status === "PASS" ? "pass" : "fail"}`}
+                                  className={`design-status-pill ${rwDesign.status === "PASS" ? "pass" : "fail"}`}
                                 >
                                   {rwDesign.status}
                                 </span>
@@ -1691,7 +1698,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                                   <button
                                     type="button"
                                     className="mini-btn on-approve"
-                                    disabled={busy}
+                                    disabled={busy || isReadOnly}
                                     onClick={() => handleSaveRetainingWall(rw)}
                                   >
                                     Save
@@ -1700,7 +1707,7 @@ export default function MemberSizing({ project, onClose, onUpdated }) {
                                 <button
                                   type="button"
                                   className="mini-btn on-reject"
-                                  disabled={busy}
+                                  disabled={busy || isReadOnly}
                                   onClick={() => handleDeleteRetainingWall(rw.wall_id)}
                                 >
                                   Delete

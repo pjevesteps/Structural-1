@@ -250,8 +250,8 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
 
         {/* Benchmark Evidence Table */}
         {latest ? (
-          <div className="table-wrap" style={{ marginBottom: 16 }}>
-            <table className="data-table">
+          <div className="sizing-table-wrap" style={{ marginBottom: 16 }}>
+            <table className="sizing-table">
               <thead>
                 <tr>
                   <th>ID</th>
@@ -286,7 +286,7 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
                       {Number(b.error_pct).toFixed(2)}% / ±{b.tolerance_pct}%
                     </td>
                     <td style={{ textAlign: "center" }}>
-                      <span className={`status-pill ${b.status === "PASS" ? "pass" : "fail"}`}>
+                      <span className={`design-status-pill ${b.status === "PASS" ? "pass" : "fail"}`}>
                         {b.status}
                       </span>
                     </td>
@@ -310,8 +310,8 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
         {(data?.history || []).length > 0 && (
           <div>
             <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Verification Run History (Last 25)</h3>
-            <div className="table-wrap">
-              <table className="data-table">
+            <div className="sizing-table-wrap">
+              <table className="sizing-table">
                 <thead>
                   <tr>
                     <th>Run ID</th>
@@ -338,7 +338,7 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
                       <td>{h.duration_ms} ms</td>
                       <td style={{ textAlign: "center" }}>
                         <span
-                          className={`status-pill ${
+                          className={`design-status-pill ${
                             h.release_gate === "VERIFIED_RELEASE" ? "pass" : "fail"
                           }`}
                         >

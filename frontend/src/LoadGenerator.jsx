@@ -174,7 +174,8 @@ function computeBeamLoadForceKn(load, memberLength) {
   return 0.5 * (Math.abs(load.w1_kn_m) + Math.abs(load.w2_kn_m)) * span;
 }
 
-export default function LoadGenerator({ project, onClose, onUpdated }) {
+export default function LoadGenerator({ project, userRole = "engineer", onClose, onUpdated }) {
+  const isReadOnly = userRole === "viewer";
   const pid = encodeURIComponent(project.project_id);
 
   const [fullProject, setFullProject] = useState(null);
@@ -455,12 +456,12 @@ export default function LoadGenerator({ project, onClose, onUpdated }) {
           </h2>
         </div>
         <div className="geom-header-actions">
-          <button disabled={busy || !hasPrereqs} onClick={() => runGenerate()}>
+          <button disabled={busy || isReadOnly || !hasPrereqs} onClick={() => runGenerate()}>
             {lg?.generated_at ? "Regenerate NSCP Loads" : "Generate NSCP Loads"}
           </button>
           <button
             className="secondary"
-            disabled={busy || !lg?.generated_at || errorCount > 0}
+            disabled={busy || isReadOnly || !lg?.generated_at || errorCount > 0}
             onClick={handleApprove}
           >
             {lg?.engineer_approved ? "Approved ✓" : "Approve Loads"}
@@ -481,13 +482,18 @@ export default function LoadGenerator({ project, onClose, onUpdated }) {
         </div>
       </div>
 
+      {isReadOnly && (
+        <div className="rbac-readonly-banner" role="status">
+          Read-only viewer role — engineer access required to modify or approve
+        </div>
+      )}
       {!hasPrereqs && fullProject && (
-        <div className="pdf-error">
+        <div className="pdf-alert error">
           Phase 3 geometry and Phase 4 member sizing must be generated before running Module 05.
           Open Module 03 &amp; Module 04 first.
         </div>
       )}
-      {error && <div className="pdf-error">{error}</div>}
+      {error && <div className="pdf-alert error">{error}</div>}
       {notice && <div className="notice">{notice}</div>}
 
       {/* Quick Preset & Export Options Bar */}
@@ -499,7 +505,7 @@ export default function LoadGenerator({ project, onClose, onUpdated }) {
               key={p.id}
               type="button"
               className="secondary mini"
-              disabled={busy || !hasPrereqs}
+              disabled={busy || isReadOnly || !hasPrereqs}
               onClick={() => applyRegionalPreset(p)}
             >
               {p.label}
@@ -507,33 +513,37 @@ export default function LoadGenerator({ project, onClose, onUpdated }) {
           ))}
         </div>
         <div className="loads-toggles-row">
-          <label className="pdf-check">
+          <label className="pdf-check-chip">
             <input
               type="checkbox"
+              disabled={busy || isReadOnly}
               checked={options.include_rigid_diaphragm}
               onChange={(e) => handleToggleOption("include_rigid_diaphragm", e.target.checked)}
             />
             Rigid Diaphragm
           </label>
-          <label className="pdf-check">
+          <label className="pdf-check-chip">
             <input
               type="checkbox"
+              disabled={busy || isReadOnly}
               checked={options.include_lrfd_combos}
               onChange={(e) => handleToggleOption("include_lrfd_combos", e.target.checked)}
             />
             LRFD Combos
           </label>
-          <label className="pdf-check">
+          <label className="pdf-check-chip">
             <input
               type="checkbox"
+              disabled={busy || isReadOnly}
               checked={options.include_asd_combos}
               onChange={(e) => handleToggleOption("include_asd_combos", e.target.checked)}
             />
             ASD Combos
           </label>
-          <label className="pdf-check">
+          <label className="pdf-check-chip">
             <input
               type="checkbox"
+              disabled={busy || isReadOnly}
               checked={options.use_repeat_load_combos}
               onChange={(e) => handleToggleOption("use_repeat_load_combos", e.target.checked)}
             />
@@ -542,6 +552,7 @@ export default function LoadGenerator({ project, onClose, onUpdated }) {
           <label className="loads-inline-field">
             <span>f1 Live:</span>
             <select
+              disabled={busy || isReadOnly}
               value={String(options.f1_live_load_factor)}
               onChange={(e) =>
                 handleToggleOption("f1_live_load_factor", parseFloat(e.target.value))
@@ -588,7 +599,7 @@ export default function LoadGenerator({ project, onClose, onUpdated }) {
                   </small>
                 </div>
                 <button
-                  disabled={busy || !hasPrereqs || floorLoads.length === 0}
+                  disabled={busy || isReadOnly || !hasPrereqs || floorLoads.length === 0}
                   onClick={() =>
                     saveConfig({ floor_loads: floorLoads }, "Floor gravity & wall loads updated.")
                   }
@@ -809,7 +820,7 @@ export default function LoadGenerator({ project, onClose, onUpdated }) {
                   </small>
                 </div>
                 <button
-                  disabled={busy || !hasPrereqs}
+                  disabled={busy || isReadOnly || !hasPrereqs}
                   onClick={() => saveConfig({ seismic }, "Seismic parameters updated & recalculated.")}
                 >
                   Update Seismic &amp; Recalculate
@@ -986,9 +997,10 @@ export default function LoadGenerator({ project, onClose, onUpdated }) {
                     <option value="explicit_story_forces">Explicit Story Forces (JOINT LOAD)</option>
                   </select>
                 </label>
-                <label className="pdf-check loads-check-field">
+                <label className="pdf-check-chip loads-check-field">
                   <input
                     type="checkbox"
+                    disabled={busy || isReadOnly}
                     checked={seismic.include_vertical_ev}
                     onChange={(e) =>
                       setSeismic((s) => ({ ...s, include_vertical_ev: e.target.checked }))
@@ -996,9 +1008,10 @@ export default function LoadGenerator({ project, onClose, onUpdated }) {
                   />
                   Include Vertical Ev = 0.5 Ca I D
                 </label>
-                <label className="pdf-check loads-check-field">
+                <label className="pdf-check-chip loads-check-field">
                   <input
                     type="checkbox"
+                    disabled={busy || isReadOnly}
                     checked={Boolean(seismic.use_method_b_period)}
                     onChange={(e) =>
                       setSeismic((s) => ({ ...s, use_method_b_period: e.target.checked }))
@@ -1006,20 +1019,22 @@ export default function LoadGenerator({ project, onClose, onUpdated }) {
                   />
                   Method B Period (T_Rayleigh ≤ 1.3 Ta)
                 </label>
-                <label className="pdf-check loads-check-field">
+                <label className="pdf-check-chip loads-check-field">
                   <input
                     type="checkbox"
+                    disabled={busy || isReadOnly}
                     checked={Boolean(seismic.use_pdelta)}
                     onChange={(e) => setSeismic((s) => ({ ...s, use_pdelta: e.target.checked }))}
                   />
                   P-Delta Second-Order Analysis ([K + K_G])
                 </label>
                 <label
-                  className="pdf-check loads-check-field"
+                  className="pdf-check-chip loads-check-field"
                   title="Solve Guyan-condensed lumped-mass eigenvalues, NSCP 2015 Fig. 208-3 spectrum Sa(T), CQC 5% damping combination, and Sec. 208.5.3.5 base-shear scaling"
                 >
                   <input
                     type="checkbox"
+                    disabled={busy || isReadOnly}
                     checked={Boolean(seismic.use_response_spectrum)}
                     onChange={(e) =>
                       setSeismic((s) => ({ ...s, use_response_spectrum: e.target.checked }))
@@ -1148,7 +1163,7 @@ export default function LoadGenerator({ project, onClose, onUpdated }) {
                   </small>
                 </div>
                 <button
-                  disabled={busy || !hasPrereqs}
+                  disabled={busy || isReadOnly || !hasPrereqs}
                   onClick={() => saveConfig({ wind }, "Wind parameters updated & recalculated.")}
                 >
                   Update Wind &amp; Recalculate

@@ -413,6 +413,7 @@ export default function PostDesignViewer({
   onDesignUpdated,
   onNotice,
   onError,
+  isReadOnly = false,
 }) {
   const pid = encodeURIComponent(project.project_id);
   const canvasRef = useRef(null);
@@ -998,7 +999,7 @@ export default function PostDesignViewer({
         ctx.arc(p.sx, p.sy, 6.5, 0, Math.PI * 2);
         ctx.fillStyle = jc;
         ctx.fill();
-        ctx.fillStyle = "#090e17";
+        ctx.fillStyle = "#f1f5f9";
         ctx.font = "bold 9px ui-monospace, monospace";
         ctx.fillText(j.scwb_ratio.toFixed(1), p.sx + 8, p.sy + 3);
         hits.push({ type: "joint", id: j.joint_node_id, kind: "point", x: p.sx, y: p.sy, r: 10 });
@@ -1516,7 +1517,7 @@ export default function PostDesignViewer({
               <button
                 type="button"
                 className="secondary mini"
-                disabled={saving}
+                disabled={saving || isReadOnly}
                 style={{ borderColor: "#34d399", color: "#6ee7b7" }}
                 title="Automatically merge overlapping isolated footings into NSCP 2015 Combined Footings (CF-1, CF-2, ...)"
                 onClick={handleAutoCombineFootings}
@@ -1612,7 +1613,7 @@ export default function PostDesignViewer({
               <button
                 type="button"
                 className="pdv-pin-btn"
-                disabled={saving}
+                disabled={saving || isReadOnly}
                 onClick={handlePinSnapshot}
               >
                 Pin to OBO Report
@@ -2016,7 +2017,7 @@ export default function PostDesignViewer({
                     )}
                     <button
                       type="button"
-                      disabled={saving}
+                      disabled={saving || isReadOnly}
                       onClick={handleApplyOverride}
                       style={{ width: "100%", marginTop: "8px" }}
                     >

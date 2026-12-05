@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { sanitizeSvg } from "./utils/sanitizeSvg.js";
 
 const DEFAULT_OPTIONS = {
   sheet_size: "A1",
@@ -141,6 +142,8 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
     };
   }, [project.project_id]);
 
+  const safeSvg = useMemo(() => sanitizeSvg(preview?.svg || ""), [preview?.svg]);
+
   useEffect(() => {
     const host = svgHostRef.current;
     if (!host) return;
@@ -149,7 +152,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
       const lname = g.getAttribute("data-layer");
       g.style.display = hiddenLayers[lname] ? "none" : "";
     });
-  }, [preview, hiddenLayers]);
+  }, [safeSvg, hiddenLayers]);
 
   const model = fullProject?.structural_model;
   const sizing = fullProject?.member_sizing;
@@ -764,7 +767,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
               </div>
             </div>
 
-            {preview?.svg ? (
+            {safeSvg ? (
               <div
                 className="cad-viewport"
                 onPointerDown={onViewportPointerDown}
@@ -779,7 +782,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
                   style={{
                     transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
                   }}
-                  dangerouslySetInnerHTML={{ __html: preview.svg }}
+                  dangerouslySetInnerHTML={{ __html: safeSvg }}
                 />
               </div>
             ) : (
