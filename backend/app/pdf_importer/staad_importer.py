@@ -212,6 +212,12 @@ def _expand_staad_id_list(
                 if i + 1 < n and tokens[i].upper() == "BY" and re.fullmatch(r"\d+", tokens[i + 1]):
                     step = max(1, int(tokens[i + 1]))
                     i += 2
+                span_count = abs(end_v - start_v) // step + 1
+                if span_count > 100_000:
+                    raise ValueError(
+                        f"STAAD ID range {start_v} TO {end_v} BY {step} expands to {span_count:,} IDs "
+                        "(maximum allowed is 100,000)."
+                    )
                 if start_v <= end_v:
                     out.extend(range(start_v, end_v + 1, step))
                 else:

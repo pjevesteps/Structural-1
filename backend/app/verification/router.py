@@ -45,6 +45,12 @@ def api_verification_report_pdf():
     latest = status.get("latest_run")
     if latest is None:
         latest = run_verification_suite(persist=True)
+    else:
+        latest = {
+            **latest,
+            "release_gate": status.get("release_gate", latest.get("release_gate")),
+            "gate_reason": status.get("gate_reason", latest.get("gate_reason")),
+        }
     pdf_bytes = build_verification_pdf(latest)
     gate_tag = "VERIFIED" if latest.get("release_gate") == "VERIFIED_RELEASE" else "UNVERIFIED"
     filename = f"ASEO_VV_Certificate_{latest.get('run_id', 'RUN')}_{gate_tag}.pdf"

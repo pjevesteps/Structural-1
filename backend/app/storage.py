@@ -373,6 +373,7 @@ def list_projects():
 
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = _migrate_project_dict(raw)
             # Validate full schema so corrupted/broken JSONs are surfaced cleanly instead of crashing later
             ProjectState.model_validate(raw)
             info = dict(raw["project_info"])
@@ -451,6 +452,8 @@ def delete_project(project_id: str) -> dict:
         (data_root / "imports" / safe).resolve(),
         (data_root / "revisions" / safe).resolve(),
         (data_root / "exports" / safe).resolve(),
+        (data_root / "exports" / "reports" / safe).resolve(),
+        (data_root / "backups" / safe).resolve(),
     ]
     for d in scoped_dirs:
         if not d.is_relative_to(data_root):
@@ -464,31 +467,36 @@ def delete_project(project_id: str) -> dict:
             if resolved.is_relative_to(exports_root):
                 export_files.append(resolved)
 
-    exists_any = (
-        proj_file.exists()
-        or any(d.exists() for d in scoped_dirs)
-        or bool(export_files)
-    )
-    if not exists_any:
-        raise FileNotFoundError(safe)
-
     # Release any uncollected PyMuPDF / file handles on Windows before unlinking
     gc.collect()
 
-    if proj_file.exists():
-        proj_file.unlink()
+    removed_exports = 0
+    with _STORAGE_WRITE_LOCK:
+        exists_any = (
+            proj_file.exists()
+            or any(d.exists() for d in scoped_dirs)
+            or bool(export_files)
+        )
+        if not exists_any:
+            raise FileNotFoundError(safe)
 
-    for d in scoped_dirs:
-        if d.exists():
-            shutil.rmtree(d, onerror=_handle_remove_readonly)
+        if proj_file.exists():
+            proj_file.unlink()
 
-    for ef in export_files:
-        if ef.is_file():
-            try:
-                ef.unlink()
-            except OSError:
-                pass
-        elif ef.is_dir():
-            shutil.rmtree(ef, onerror=_handle_remove_readonly)
+        for d in scoped_dirs:
+            if d.exists():
+                shutil.rmtree(d, onerror=_handle_remove_readonly)
 
+        for ef in export_files:
+            if ef.is_file():
+                try:
+                    ef.unlink()
+                    removed_exports += 1
+                except OSError:
+                    pass
+            elif ef.is_dir():
+                shutil.rmtree(ef, onerror=_handle_remove_readonly)
+                removed_exports += 1
+
+    _append_audit_event("delete_project", safe, {"removed_exports": removed_exports})
     return {"deleted": True, "project_id": safe}

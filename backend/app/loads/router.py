@@ -87,6 +87,9 @@ def update_loads_config(project_id: str, payload: UpdateLoadsConfigRequest):
 
 @router.post("/loads/approve", response_model=LoadGenerationState)
 def approve_loads(project_id: str):
+    from ..auth import require_roles
+
+    require_roles("engineer", "admin")
     project = _load_or_404(project_id)
     lg = project.load_generation
     if lg.generated_at is None:

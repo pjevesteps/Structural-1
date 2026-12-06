@@ -233,6 +233,9 @@ def update_slab_assignment(project_id: str, panel_id: str, payload: SlabUpdateRe
 
 @router.post("/approve", response_model=MemberSizingState)
 def approve_sizing(project_id: str):
+    from ..auth import require_roles
+
+    require_roles("engineer", "admin")
     project = _load_or_404(project_id)
     sizing = project.member_sizing
     sizing.validation_issues = validate_member_sizing(project)

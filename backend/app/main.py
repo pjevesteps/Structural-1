@@ -13,6 +13,7 @@ from .auth import (
     current_user,
     get_role_for_user,
     is_auth_enabled,
+    require_roles,
     set_session_cookie,
     verify_credentials,
 )
@@ -177,6 +178,7 @@ def get_profile():
 
 @app.put("/api/profile", response_model=EngineerProfile)
 def put_profile(payload: EngineerProfile):
+    require_roles("engineer", "admin")
     return save_engineer_profile(payload)
 
 @app.get("/api/projects")
@@ -185,6 +187,37 @@ def projects():
 
 @app.post("/api/projects")
 def create_project(project: ProjectState):
+    existing = None
+    try:
+        existing = load_project(project.project_info.project_id)
+    except (FileNotFoundError, ValueError):
+        existing = None
+
+    if existing is not None:
+        project.structural_model.engineer_approved = existing.structural_model.engineer_approved
+        project.member_sizing.engineer_approved = existing.member_sizing.engineer_approved
+        project.load_generation.engineer_approved = existing.load_generation.engineer_approved
+        project.analysis_design.engineer_approved = existing.analysis_design.engineer_approved
+        project.analysis_design.approved_at = existing.analysis_design.approved_at
+        project.analysis_design.approved_by = existing.analysis_design.approved_by
+        project.analysis_design.approved_git_commit = existing.analysis_design.approved_git_commit
+        project.analysis_design.approved_verification_run_id = existing.analysis_design.approved_verification_run_id
+        project.analysis_design.approved_release_gate = existing.analysis_design.approved_release_gate
+        project.analysis_design.approved_unverified_override = existing.analysis_design.approved_unverified_override
+        project.analysis_design.approved_override_reason = existing.analysis_design.approved_override_reason
+    else:
+        project.structural_model.engineer_approved = False
+        project.member_sizing.engineer_approved = False
+        project.load_generation.engineer_approved = False
+        project.analysis_design.engineer_approved = False
+        project.analysis_design.approved_at = None
+        project.analysis_design.approved_by = None
+        project.analysis_design.approved_git_commit = None
+        project.analysis_design.approved_verification_run_id = None
+        project.analysis_design.approved_release_gate = None
+        project.analysis_design.approved_unverified_override = False
+        project.analysis_design.approved_override_reason = None
+
     try:
         save_project(project)
     except ValueError as exc:
@@ -203,6 +236,7 @@ def get_project(project_id: str):
 
 @app.delete("/api/projects/{project_id}")
 def remove_project(project_id: str):
+    require_roles("engineer", "admin")
     try:
         return delete_project(project_id)
     except FileNotFoundError:
@@ -216,6 +250,8 @@ def validate_project(project_id: str):
         p = load_project(project_id)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Project not found.")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     warnings = []
     if len(p.levels) < 2: warnings.append("At least two levels are needed for vertical members.")
     if not p.columns: warnings.append("No columns are defined.")
@@ -228,7 +264,9 @@ def staad_preview(project_id: str):
         p = load_project(project_id)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Project not found.")
-    path = get_exports_dir() / f"{project_id}_geometry_preview.std"
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    path = get_exports_dir() / f"{p.project_info.project_id}_geometry_preview.std"
     try:
         return write_staad_preview(p, path)
     except KeyError as exc:
@@ -240,6 +278,8 @@ def simulate(project_id: str):
         p = load_project(project_id)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Project not found.")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return simulate_placeholder(p)
 
 
@@ -252,10 +292,16 @@ class CreateRevisionRequest(BaseModel):
 @app.post("/api/projects/{project_id}/pdf-import/upload-cad", response_model=ImportDocumentState)
 async def upload_cad_plan_alias(project_id: str, file: UploadFile = File(...)):
     from .pdf_importer import cad_importer as pdf_cad_importer
+    from .security import MAX_CAD_UPLOAD_BYTES, read_upload_limited
 
+    safe_name, content = await read_upload_limited(
+        file,
+        MAX_CAD_UPLOAD_BYTES,
+        (".dxf", ".dwg"),
+        fallback_name="plan.dxf",
+    )
     try:
-        content = await file.read()
-        return pdf_cad_importer.upload_cad_plan(project_id, file.filename or "plan.dxf", content)
+        return pdf_cad_importer.upload_cad_plan(project_id, safe_name, content)
     except Exception as exc:
         raise _handle_pdf_error(exc)
 
@@ -271,6 +317,8 @@ def create_project_revision(project_id: str, payload: CreateRevisionRequest):
         p = load_project(project_id)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Project not found.")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     snap = create_revision_snapshot(p, label=payload.label, notes=payload.notes)
     p.revisions.append(snap)
     save_project(p)
@@ -279,10 +327,13 @@ def create_project_revision(project_id: str, payload: CreateRevisionRequest):
 
 @app.post("/api/projects/{project_id}/revisions/{revision_id}/restore", response_model=ProjectState)
 def restore_project_revision(project_id: str, revision_id: str):
+    require_roles("engineer", "admin")
     try:
         p = load_project(project_id)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Project not found.")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     try:
         restored = restore_revision_snapshot(p, revision_id)
     except KeyError as exc:
@@ -300,6 +351,8 @@ def compare_project_revision(
         p = load_project(project_id)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Project not found.")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     try:
         return compare_against_revision(p, base_rev)
     except KeyError as exc:

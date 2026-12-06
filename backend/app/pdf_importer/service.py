@@ -515,6 +515,7 @@ def list_imports(project_id: str) -> list[ImportDocumentSummary]:
                     doc_id=st.doc_id,
                     project_id=st.project_id,
                     filename=st.filename,
+                    source_format=st.source_format,
                     page_count=st.page_count,
                     created_at=st.created_at,
                     updated_at=st.updated_at,

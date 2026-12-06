@@ -781,6 +781,10 @@ def inspect_and_render_pdf(
     try:
         if len(doc) == 0:
             raise InvalidPdfError("PDF document contains no pages.")
+        if len(doc) > 100:
+            raise InvalidPdfError(
+                f"PDF document has {len(doc)} pages (maximum allowed is 100 pages per import)."
+            )
 
         pages: list[PageInfo] = []
         regions: list[PlanRegion] = []
