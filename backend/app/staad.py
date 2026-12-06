@@ -374,7 +374,7 @@ def _append_phase5_loads(lines: list[str], project: ProjectState) -> None:
         beam_ids = sorted(
             m.member_id
             for m in model.members
-            if m.member_type in ("primary_beam", "secondary_beam", "tie_beam", "trimmer_beam")
+            if m.member_type in ("primary_beam", "secondary_beam", "tie_beam", "trimmer_beam", "cantilever_beam", "edge_beam")
         )
         col_ids = sorted(m.member_id for m in model.members if m.member_type == "column")
         max_bar_m = max(ad_params.main_bar_dia_beam_mm, ad_params.main_bar_dia_col_mm) / 1000.0
@@ -431,7 +431,7 @@ def write_staad_preview(project: ProjectState, destination: Path):
         beam_ids = sorted(
             m.member_id
             for m in model.members
-            if m.member_type in ("primary_beam", "secondary_beam", "trimmer_beam")
+            if m.member_type in ("primary_beam", "secondary_beam", "trimmer_beam", "cantilever_beam", "edge_beam")
         )
         tie_ids = sorted(m.member_id for m in model.members if m.member_type == "tie_beam")
 

@@ -1344,52 +1344,90 @@ def _draw_schedule_item(msp, project: ProjectState, key: str, box: tuple[float, 
     ad = project.analysis_design
 
     if key == "schedule_footings":
-        seen: dict[str, list[str]] = {}
+        gov_ftg: dict[str, tuple[float, list[str]]] = {}
         for f in ad.footing_designs:
-            if f.footing_tag not in seen:
-                seen[f.footing_tag] = [
-                    f.footing_tag,
-                    f"{f.b_m:.2f}x{f.l_m:.2f}x{f.thickness_mm:.0f}",
-                    f.bottom_bars_x,
-                    f.bottom_bars_z,
-                    f"{f.base_elevation_m:+.2f}m",
-                ]
-        rows = [seen[t] for t in sorted(seen.keys())] or [["F1", "-", "-", "-", "0.00m"]]
+            dcr = float(getattr(f, "governing_dcr", 0.0) or 0.0)
+            prev = gov_ftg.get(f.footing_tag)
+            if prev is None or dcr > prev[0]:
+                gov_ftg[f.footing_tag] = (
+                    dcr,
+                    [
+                        f.footing_tag,
+                        f"{f.b_m:.2f}x{f.l_m:.2f}x{f.thickness_mm:.0f}",
+                        f.bottom_bars_x,
+                        f.bottom_bars_z,
+                        f"{f.base_elevation_m:+.2f}m",
+                    ],
+                )
+        rows = [gov_ftg[t][1] for t in sorted(gov_ftg.keys())]
+        for cf in ad.combined_footing_designs:
+            rows.append([
+                cf.combined_id,
+                f"{cf.length_l_m:.2f}x{cf.width_b_m:.2f}x{cf.thickness_mm:.0f}",
+                f"Bot: {cf.bot_long_bars}",
+                f"Trans: {cf.bot_trans_bars}",
+                f"{cf.y_m:+.2f}m",
+            ])
+        if ad.mat_foundation_design is not None:
+            mat = ad.mat_foundation_design
+            rows.append([
+                mat.mat_id,
+                f"{mat.width_bx_m:.2f}x{mat.length_lz_m:.2f}x{mat.thickness_mm:.0f}",
+                f"X: {mat.bot_bars_x}",
+                f"Z: {mat.bot_bars_z}",
+                f"{mat.y_m:+.2f}m",
+            ])
+        sched_title = (
+            "SCHEDULE OF ISOLATED & MAT FOOTINGS"
+            if (ad.mat_foundation_design is not None or ad.combined_footing_designs)
+            else "SCHEDULE OF ISOLATED FOOTINGS"
+        )
+        rows = rows or [["F1", "-", "-", "-", "0.00m"]]
         _draw_cad_table(
-            msp, x0, y1, w, h, k, "SCHEDULE OF ISOLATED FOOTINGS",
+            msp, x0, y1, w, h, k, sched_title,
             ["TAG", "B x L x t", "BOT BARS X", "BOT BARS Z", "TOF ELEV"],
             rows, [10, 22, 26, 26, 16],
         )
     elif key == "schedule_columns":
-        seen = {}
+        gov_col: dict[str, tuple[float, list[str]]] = {}
         for c in ad.column_designs:
-            if c.section_id not in seen:
-                seen[c.section_id] = [
-                    c.section_id,
-                    f"{c.width_mm:.0f}x{c.depth_mm:.0f}",
-                    c.main_bars,
-                    c.ties_confined,
-                    c.ties_mid,
-                ]
-        rows = [seen[t] for t in sorted(seen.keys())] or [["C1", "-", "-", "-", "-"]]
+            dcr = float(getattr(c, "governing_dcr", 0.0) or 0.0)
+            prev = gov_col.get(c.section_id)
+            if prev is None or dcr > prev[0]:
+                gov_col[c.section_id] = (
+                    dcr,
+                    [
+                        c.section_id,
+                        f"{c.width_mm:.0f}x{c.depth_mm:.0f}",
+                        c.main_bars,
+                        c.ties_confined,
+                        c.ties_mid,
+                    ],
+                )
+        rows = [gov_col[t][1] for t in sorted(gov_col.keys())] or [["C1", "-", "-", "-", "-"]]
         _draw_cad_table(
             msp, x0, y1, w, h, k, "SCHEDULE OF COLUMNS & PEDESTALS",
             ["MARK", "SIZE (mm)", "MAIN BARS", "CONFINED TIES", "MID TIES"],
             rows, [12, 18, 18, 26, 26],
         )
     elif key == "schedule_beams":
-        seen = {}
+        gov_beam: dict[str, tuple[float, list[str]]] = {}
         for b in ad.beam_designs:
-            if b.section_id not in seen:
-                seen[b.section_id] = [
-                    b.section_id,
-                    f"{b.width_mm:.0f}x{b.depth_mm:.0f}",
-                    b.bars_top_start,
-                    b.bars_bot_mid,
-                    b.bars_top_end,
-                    b.stirrups_support,
-                ]
-        rows = [seen[t] for t in sorted(seen.keys())] or [["B1", "-", "-", "-", "-", "-"]]
+            dcr = float(getattr(b, "governing_dcr", 0.0) or 0.0)
+            prev = gov_beam.get(b.section_id)
+            if prev is None or dcr > prev[0]:
+                gov_beam[b.section_id] = (
+                    dcr,
+                    [
+                        b.section_id,
+                        f"{b.width_mm:.0f}x{b.depth_mm:.0f}",
+                        b.bars_top_start,
+                        b.bars_bot_mid,
+                        b.bars_top_end,
+                        b.stirrups_support,
+                    ],
+                )
+        rows = [gov_beam[t][1] for t in sorted(gov_beam.keys())] or [["B1", "-", "-", "-", "-", "-"]]
         _draw_cad_table(
             msp, x0, y1, w, h, k, "SCHEDULE OF BEAMS & TIE BEAMS",
             ["MARK", "SIZE (mm)", "TOP START", "BOT MID", "TOP END", "STIRRUPS (SUP)"],

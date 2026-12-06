@@ -298,7 +298,14 @@ def parse_staad_anl(anl_text: str, project: ProjectState) -> AnalysisResults:
             env_c = ColumnForceEnvelope(member_id=mid, pu_min_kn=1e18)
             best_score = -1.0
             for lc, rows in active:
-                pu = max(r[1] for r in rows)
+                fx_by_node = {r[0]: r[1] for r in rows}
+                fx_start = fx_by_node.get(m.start_node, rows[0][1])
+                if m.end_node in fx_by_node:
+                    pu = 0.5 * (fx_start - fx_by_node[m.end_node])
+                elif len(rows) >= 2:
+                    pu = 0.5 * (rows[0][1] - rows[-1][1])
+                else:
+                    pu = fx_start
                 mux = max(abs(r[6]) for r in rows)
                 muy = max(abs(r[5]) for r in rows)
                 vu = max(math.hypot(r[2], r[3]) for r in rows)

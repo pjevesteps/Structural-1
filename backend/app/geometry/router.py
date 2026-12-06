@@ -441,6 +441,7 @@ def add_member(project_id: str, payload: AddMemberRequest):
                 continue
 
             ogref = payload.grid_ref.strip() or f"{oa.grid_ref}-{ob.grid_ref}".strip("-") or "MANUAL"
+            next_mid = max((m.member_id for m in model.members), default=0) + 1
             model.members.append(
                 AnalyticalMember(
                     member_id=next_mid,
@@ -455,7 +456,6 @@ def add_member(project_id: str, payload: AddMemberRequest):
             )
             existing_pairs.add(opair)
             _record_manual_beam_override(model, oa, ob, payload.member_type, other_floor, ogref)
-            next_mid += 1
 
     model.engineer_approved = False
     _revalidate_preserving_info(model)
@@ -638,6 +638,7 @@ def clear_interior_roof_beams(
     model.members = kept_members
     if removed_ids:
         model.engineer_approved = False
+        _prune_stale_member_refs(project, removed_ids)
     _revalidate_preserving_info(model)
     if project.member_sizing.generated_at is not None or project.member_sizing.sections:
         _ensure_all_members_sized(project)
@@ -839,6 +840,9 @@ def update_node_support(project_id: str, node_id: int, payload: SupportUpdateReq
 
 @router.post("/approve", response_model=StructuralModelState)
 def approve_geometry(project_id: str):
+    from ..auth import require_roles
+
+    require_roles("engineer", "admin")
     project = _load_or_404(project_id)
     model = project.structural_model
     _revalidate_preserving_info(model)

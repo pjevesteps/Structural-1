@@ -171,6 +171,8 @@ def approve_design(project_id: str, body: DesignApproveRequest | None = None):
         sum(1 for b in ad.beam_designs if b.status == "FAIL")
         + sum(1 for c in ad.column_designs if c.status == "FAIL")
         + sum(1 for f in ad.footing_designs if f.status == "FAIL")
+        + sum(1 for cf in ad.combined_footing_designs if cf.status == "FAIL")
+        + (1 if (ad.mat_foundation_design is not None and ad.mat_foundation_design.status == "FAIL") else 0)
         + sum(1 for d in ad.story_drifts if d.status == "FAIL")
         + len(fail_slabs)
         + len(fail_rws)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 from datetime import datetime, timezone
 import io
+from xml.sax.saxutils import escape as _xml_escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
@@ -84,8 +85,8 @@ FAIL_FG = colors.HexColor("#B91C1C")
 INK = colors.HexColor("#0F172A")
 
 
-def _safe_pdf_text(text: str) -> str:
-    """Keep text strictly Latin-1 safe (preserving Ñ/ñ) for built-in ReportLab Helvetica fonts."""
+def _safe_pdf_text(text: str, escape_xml: bool = True) -> str:
+    """Keep text strictly Latin-1 safe (preserving Ñ/ñ) and optionally XML-escaped for ReportLab Paragraph."""
     cleaned = (
         str(text)
         .replace("\u20b1", "PHP ")
@@ -100,7 +101,8 @@ def _safe_pdf_text(text: str) -> str:
         .replace("\u00d8", "D")
         .replace("\u00f8", "d")
     )
-    return cleaned.encode("latin-1", "replace").decode("latin-1")
+    latin1 = cleaned.encode("latin-1", "replace").decode("latin-1")
+    return _xml_escape(latin1) if escape_xml else latin1
 
 
 DCR_LOW_BG = colors.HexColor("#ECFDF5")
@@ -203,7 +205,7 @@ def _make_numbered_canvas_class(
                         pass
                 self.setFont("Helvetica", 7.5)
                 self.setFillColor(MUTED)
-                self.drawString(text_x, h - 12 * mm, _safe_pdf_text(header_left))
+                self.drawString(text_x, h - 12 * mm, _safe_pdf_text(header_left, escape_xml=False))
                 self.drawRightString(w - 16 * mm, h - 12 * mm, "Structural Analysis & Design Report")
                 self.setStrokeColor(BORDER)
                 self.setLineWidth(0.5)
@@ -214,7 +216,7 @@ def _make_numbered_canvas_class(
             self.line(16 * mm, 13 * mm, w - 16 * mm, 13 * mm)
             self.setFont("Helvetica", 7.5)
             self.setFillColor(MUTED)
-            self.drawString(16 * mm, 9 * mm, _safe_pdf_text(footer_left))
+            self.drawString(16 * mm, 9 * mm, _safe_pdf_text(footer_left, escape_xml=False))
             # Running signature / initials stamp (centered-right before page number)
             if sig_reader is not None:
                 try:
@@ -232,7 +234,7 @@ def _make_numbered_canvas_class(
             elif initials:
                 self.setFont("Helvetica-BoldOblique", 7.5)
                 self.setFillColor(NAVY)
-                self.drawRightString(w - 40 * mm, 9 * mm, _safe_pdf_text(f"[{initials}]"))
+                self.drawRightString(w - 40 * mm, 9 * mm, _safe_pdf_text(f"[{initials}]", escape_xml=False))
                 self.setFont("Helvetica", 7.5)
                 self.setFillColor(MUTED)
             self.drawRightString(w - 16 * mm, 9 * mm, f"Page {page_num} of {total_pages}")
@@ -271,7 +273,7 @@ def build_calculation_report_pdf(
         topMargin=20 * mm,
         bottomMargin=18 * mm,
         title=f"{pi.project_name} - Structural Calculation Report",
-        author=_safe_pdf_text(sig["engineer_name"] or "Structural AI Office"),
+        author=_safe_pdf_text(sig["engineer_name"] or "Structural AI Office", escape_xml=False),
     )
     avail_w = A4[0] - 32 * mm
 
@@ -691,7 +693,7 @@ def build_calculation_report_pdf(
             if opts.include_engineering_charts and sm.nodes:
                 story.append(PageBreak())
                 add_sub("2D Key Framing Plans & Foundation Key Plan")
-                beam_floors = sorted({m.floor_level for m in sm.members if m.member_type == "beam" and m.floor_level})
+                beam_floors = sorted({m.floor_level for m in sm.members if m.member_type != "column" and m.floor_level})
                 max_plans = len(beam_floors) if opts.appendix_depth == "full_obo" else min(2, len(beam_floors))
                 for fl_lvl in beam_floors[:max_plans]:
                     try:
@@ -1100,7 +1102,7 @@ def build_calculation_report_pdf(
         try:
             png_bytes = fig_fn(project)
             if png_bytes:
-                story.append(Paragraph(_safe_pdf_text(f"<b>{fig_title}</b>"), st_body))
+                story.append(Paragraph(f"<b>{_safe_pdf_text(fig_title)}</b>", st_body))
                 img = RLImage(io.BytesIO(png_bytes))
                 max_w = avail_w * 0.94
                 max_h = 102 * mm
@@ -1120,7 +1122,7 @@ def build_calculation_report_pdf(
             title_txt = snap.get("title") or "Pinned Design View"
             caption_txt = snap.get("caption") or ""
             data_url = snap.get("image_data_url") or ""
-            story.append(Paragraph(_safe_pdf_text(f"<b>{title_txt}</b>"), st_body))
+            story.append(Paragraph(f"<b>{_safe_pdf_text(title_txt)}</b>", st_body))
             if "," in data_url:
                 try:
                     raw_img = base64.b64decode(data_url.split(",", 1)[1])
@@ -1613,7 +1615,7 @@ def build_calculation_report_pdf(
         add_section("Appendix A - STAAD.Pro Input Excerpt")
         std_lines = build_staad_text(project).splitlines()
         snippet = "\n".join(std_lines[:60])
-        story.append(Preformatted(_safe_pdf_text(snippet), st_code))
+        story.append(Preformatted(_safe_pdf_text(snippet, escape_xml=False), st_code))
 
     # =========================================================================
     # SECTION 7: PROFESSIONAL CERTIFICATION & DRY SEAL BLOCK

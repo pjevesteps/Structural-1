@@ -573,7 +573,7 @@ def build_calculation_report_docx(
             if opts.include_engineering_charts and sm.nodes:
                 doc.add_page_break()
                 _add_subheading(doc, "2D Key Framing Plans & Foundation Key Plan")
-                beam_floors = sorted({m.floor_level for m in sm.members if m.member_type == "beam" and m.floor_level})
+                beam_floors = sorted({m.floor_level for m in sm.members if m.member_type != "column" and m.floor_level})
                 max_plans = len(beam_floors) if opts.appendix_depth == "full_obo" else min(2, len(beam_floors))
                 for fl_lvl in beam_floors[:max_plans]:
                     try:

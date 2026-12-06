@@ -144,18 +144,20 @@ def build_obo_design_summary_rows(project: ProjectState) -> list[list[str]]:
                 f"{gov.b_m:.2f}m x {gov.l_m:.2f}m x {gov.thickness_mm / 1000.0:.2f}m",
                 f"X: {gov.bottom_bars_x} | Z: {gov.bottom_bars_z} (Bottom Mat)",
             ])
+        rw_in_by_id = {x.wall_id: x for x in ad.retaining_wall_inputs}
         for cf in ad.combined_footing_designs:
             rows.append([
                 f"{cf.combined_id} (Combined)",
                 f"{cf.length_l_m:.2f}m x {cf.width_b_m:.2f}m x {cf.thickness_mm / 1000.0:.2f}m",
-                f"Top Long: {cf.top_long_bars} | Bot Long: {cf.bot_long_bars} | Trans: {cf.transverse_bars}",
+                f"Top Long: {cf.top_long_bars} | Bot Long: {cf.bot_long_bars} | Trans: {cf.bot_trans_bars}",
             ])
         if ad.retaining_wall_designs:
             rw_groups: dict[tuple, list] = {}
             for rw in ad.retaining_wall_designs:
-                stem_t = getattr(rw, "stem_thickness_mm", None) or max(250.0, round(rw.retained_height_m * 100.0 / 50.0) * 50.0)
-                base_b = getattr(rw, "base_width_m", None) or max(1.2, round(rw.retained_height_m * 0.65, 2))
-                base_tb = getattr(rw, "base_thickness_mm", None) or max(300.0, stem_t + 50.0)
+                rwi = rw_in_by_id.get(rw.wall_id)
+                stem_t = (rwi.stem_thickness_mm if rwi is not None else getattr(rw, "stem_thickness_mm", None)) or max(250.0, round(rw.retained_height_m * 100.0 / 50.0) * 50.0)
+                base_b = (rwi.base_width_m if rwi is not None else getattr(rw, "base_width_m", None)) or max(1.2, round(rw.retained_height_m * 0.65, 2))
+                base_tb = (rwi.base_thickness_mm if rwi is not None else getattr(rw, "base_thickness_mm", None)) or max(300.0, stem_t + 50.0)
                 gkey = (round(rw.retained_height_m, 2), round(stem_t, 0), round(base_b, 2), rw.stem_vertical_bars, rw.base_heel_toe_bars)
                 rw_groups.setdefault(gkey, []).append((rw, stem_t, base_b, base_tb))
             for gidx, (_, grp_items) in enumerate(sorted(rw_groups.items()), start=1):

@@ -155,6 +155,8 @@ def run_auto_resolve(
         fail_beams = [b for b in ad_state.beam_designs if b.status == "FAIL"]
         fail_cols = [c for c in ad_state.column_designs if c.status == "FAIL"]
         fail_ftgs = [f for f in ad_state.footing_designs if f.status == "FAIL"]
+        fail_comb_ftgs = [cf for cf in ad_state.combined_footing_designs if cf.status == "FAIL"]
+        fail_mat_cnt = 1 if (ad_state.mat_foundation_design is not None and ad_state.mat_foundation_design.status == "FAIL") else 0
         fail_drifts = [d for d in ad_state.story_drifts if d.status == "FAIL"]
         fail_rws = (
             [rw_d for rw_d in ad_state.retaining_wall_designs if rw_d.status != "PASS"]
@@ -182,6 +184,8 @@ def run_auto_resolve(
             len(fail_beams)
             + len(fail_cols)
             + len(fail_ftgs)
+            + len(fail_comb_ftgs)
+            + fail_mat_cnt
             + len(fail_drifts)
             + len(fail_rws)
             + len(fail_slabs)

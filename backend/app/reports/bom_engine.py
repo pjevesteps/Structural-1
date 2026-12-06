@@ -332,6 +332,38 @@ def compute_bom_summary(
             )
         )
 
+    if ad.combined_footing_designs:
+        cf_vol = 0.0
+        cf_fw = 0.0
+        for cf in ad.combined_footing_designs:
+            t_m = cf.thickness_mm / 1000.0
+            cf_vol += cf.length_l_m * cf.width_b_m * t_m
+            cf_fw += 2.0 * (cf.length_l_m + cf.width_b_m) * t_m
+        concrete_rows.append(
+            ConcreteQuantityRow(
+                element_group="Combined Footings",
+                member_count=len(ad.combined_footing_designs),
+                net_volume_m3=round(cf_vol, 3),
+                gross_volume_m3=round(cf_vol * waste_conc_mult, 3),
+                formwork_area_m2=round(cf_fw, 2),
+            )
+        )
+
+    if ad.mat_foundation_design is not None:
+        mat = ad.mat_foundation_design
+        t_m = mat.thickness_mm / 1000.0
+        mat_vol = mat.width_bx_m * mat.length_lz_m * t_m
+        mat_fw = 2.0 * (mat.width_bx_m + mat.length_lz_m) * t_m
+        concrete_rows.append(
+            ConcreteQuantityRow(
+                element_group="Mat / Raft Foundation",
+                member_count=1,
+                net_volume_m3=round(mat_vol, 3),
+                gross_volume_m3=round(mat_vol * waste_conc_mult, 3),
+                formwork_area_m2=round(mat_fw, 2),
+            )
+        )
+
     if ad.strap_footing_designs:
         node_by_id = {n.node_id: n for n in sm.nodes}
         sf_vol = 0.0
@@ -436,6 +468,33 @@ def compute_bom_summary(
         _add_bar(dx, nx * cut_x)
         _add_bar(dz, nz * cut_z)
 
+    for cf in ad.combined_footing_designs:
+        nt, dt = parse_bar_callout(cf.top_long_bars, 6, dp.main_bar_dia_beam_mm)
+        nb, db_c = parse_bar_callout(cf.bot_long_bars, 6, dp.main_bar_dia_beam_mm)
+        dtr, str_mm = parse_spacing_callout(cf.bot_trans_bars, dp.main_bar_dia_beam_mm, 175.0)
+        cut_l = max(0.20, cf.length_l_m - 2.0 * cover_ftg_m + 2.0 * hook_len_m)
+        cut_b = max(0.20, cf.width_b_m - 2.0 * cover_ftg_m + 2.0 * hook_len_m)
+        n_trans = max(2, int(math.ceil(max(0.1, cf.length_l_m - 2.0 * cover_ftg_m) / (max(str_mm, 75.0) / 1000.0))) + 1)
+        _add_bar(dt, nt * cut_l)
+        _add_bar(db_c, nb * cut_l)
+        _add_bar(dtr, n_trans * cut_b)
+
+    if ad.mat_foundation_design is not None:
+        mat = ad.mat_foundation_design
+        span_x = max(0.20, mat.width_bx_m - 2.0 * cover_ftg_m)
+        span_z = max(0.20, mat.length_lz_m - 2.0 * cover_ftg_m)
+        cut_x = span_x + 2.0 * hook_len_m
+        cut_z = span_z + 2.0 * hook_len_m
+        for callout, perp_span, cut_len in (
+            (mat.top_bars_x, span_z, cut_x),
+            (mat.bot_bars_x, span_z, cut_x),
+            (mat.top_bars_z, span_x, cut_z),
+            (mat.bot_bars_z, span_x, cut_z),
+        ):
+            d_m, s_m_mm = parse_spacing_callout(callout, dp.main_bar_dia_beam_mm, 175.0)
+            n_m = max(2, int(math.ceil(perp_span / (max(s_m_mm, 75.0) / 1000.0))) + 1)
+            _add_bar(d_m, n_m * cut_len)
+
     # 2d. RC Slabs (2-way bottom mat + top negative strips, min 0.0018*t or 10mm @ 200mm o.c.)
     for area_sqm, t_mm in active_slabs:
         dia_slab = 12 if t_mm >= 175.0 else 10
@@ -467,6 +526,38 @@ def compute_bom_summary(
             dd, sd_s = parse_spacing_callout(st.dist_bars, 10, 250.0)
             _add_bar(dm, (st.width_m / (sm_s / 1000.0)) * (st.flight_span_m * 1.25))
             _add_bar(dd, (st.flight_span_m * 1.15 / (sd_s / 1000.0)) * st.width_m)
+
+    if ad.combined_footing_designs:
+        cf_vol = 0.0
+        cf_fw = 0.0
+        for cf in ad.combined_footing_designs:
+            t_m = cf.thickness_mm / 1000.0
+            cf_vol += cf.length_l_m * cf.width_b_m * t_m
+            cf_fw += 2.0 * (cf.length_l_m + cf.width_b_m) * t_m
+        concrete_rows.append(
+            ConcreteQuantityRow(
+                element_group="Combined Footings",
+                member_count=len(ad.combined_footing_designs),
+                net_volume_m3=round(cf_vol, 3),
+                gross_volume_m3=round(cf_vol * waste_conc_mult, 3),
+                formwork_area_m2=round(cf_fw, 2),
+            )
+        )
+
+    if ad.mat_foundation_design is not None:
+        mat = ad.mat_foundation_design
+        t_m = mat.thickness_mm / 1000.0
+        mat_vol = mat.width_bx_m * mat.length_lz_m * t_m
+        mat_fw = 2.0 * (mat.width_bx_m + mat.length_lz_m) * t_m
+        concrete_rows.append(
+            ConcreteQuantityRow(
+                element_group="Mat / Raft Foundation",
+                member_count=1,
+                net_volume_m3=round(mat_vol, 3),
+                gross_volume_m3=round(mat_vol * waste_conc_mult, 3),
+                formwork_area_m2=round(mat_fw, 2),
+            )
+        )
 
     if ad.strap_footing_designs:
         node_by_id = {n.node_id: n for n in sm.nodes}
@@ -908,12 +999,14 @@ def restore_revision_snapshot(project: ProjectState, revision_id: str) -> Projec
     if snap is None:
         raise KeyError(f"Revision '{revision_id}' not found.")
 
+    from ..storage import _migrate_project_dict
+
     restored_dict = {
         "project_info": project.project_info.model_dump(),
         **{k: v for k, v in snap.frozen_state.items() if k not in ("project_info", "revisions")},
         "revisions": [r.model_dump() for r in project.revisions],
     }
-    return ProjectState.model_validate(restored_dict)
+    return ProjectState.model_validate(_migrate_project_dict(restored_dict))
 
 
 def compare_against_revision(project: ProjectState, base_rev: str) -> dict:

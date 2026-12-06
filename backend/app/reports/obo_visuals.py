@@ -303,7 +303,7 @@ def render_3d_bending_moment_png(
         pa = proj(xa, ya, za)
         pb = proj(xb, yb, zb)
 
-        if m.member_type == "beam":
+        if m.member_type != "column":
             bd = beam_by_id.get(m.member_id)
             if bd is None:
                 continue
