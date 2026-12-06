@@ -84,6 +84,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
   const [smrfZone4, setSmrfZone4] = useState(true);
   const [crackedMods, setCrackedMods] = useState(true);
   const [pinSecondary, setPinSecondary] = useState(true);
+  const [scwbAwareCols, setScwbAwareCols] = useState(true);
 
   // 3D Viewer state
   const [storyFilter, setStoryFilter] = useState("ALL");
@@ -146,6 +147,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
       setSmrfZone4(sz.options.seismic_smrf_zone4 ?? true);
       setCrackedMods(sz.options.include_cracked_modifiers ?? true);
       setPinSecondary(sz.options.pin_secondary_beams ?? true);
+      setScwbAwareCols(sz.options.scwb_aware_column_sizing ?? true);
     }
     if (Array.isArray(sz.sections) && sz.sections.length > 0) {
       setBulkSectionId((prev) =>
@@ -185,6 +187,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
       seismic_smrf_zone4: true,
       include_cracked_modifiers: true,
       pin_secondary_beams: true,
+      scwb_aware_column_sizing: true,
       beam_span_depth_ratio: 12,
       round_increment_mm: 50,
     },
@@ -307,6 +310,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
       seismic_smrf_zone4: smrfZone4,
       include_cracked_modifiers: crackedMods,
       pin_secondary_beams: pinSecondary,
+      scwb_aware_column_sizing: scwbAwareCols,
     };
   }
 
@@ -889,6 +893,17 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
               onChange={(e) => setPinSecondary(e.target.checked)}
             />
             <span>Pin Secondary Beams</span>
+          </label>
+          <label
+            className="pdf-check-chip"
+            title="Ensure preliminary Zone 4 column dimensions stay >= 65% of deepest framing girder (or beam width) to minimize SCWB failures"
+          >
+            <input
+              type="checkbox"
+              checked={scwbAwareCols}
+              onChange={(e) => setScwbAwareCols(e.target.checked)}
+            />
+            <span>SCWB-aware column pre-sizing (Zone 4)</span>
           </label>
           <button
             type="button"

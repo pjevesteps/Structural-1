@@ -10,9 +10,15 @@ from ..models import (
     AnalyticalNode,
     GeometryGenerationOptions,
     ManualBeamOverride,
+    OmittedBeamOverride,
     StructuralModelState,
 )
-from .generator import _is_roof_level_id, generate_structural_model, is_perimeter_beam_pair
+from .generator import (
+    _is_roof_level_id,
+    find_outer_chamfer_pairs,
+    generate_structural_model,
+    is_perimeter_beam_pair,
+)
 from .validator import validate_structural_model
 
 
@@ -372,6 +378,15 @@ def add_member(project_id: str, payload: AddMemberRequest):
         )
     )
     _record_manual_beam_override(model, na, nb, payload.member_type, fl, gref)
+    if payload.member_type != "column":
+        s_xyz = [na.x_m, na.y_m, na.z_m]
+        e_xyz = [nb.x_m, nb.y_m, nb.z_m]
+        tol_xz = max(model.options.snap_tolerance_m, 0.25)
+        model.omitted_beams = [
+            ob
+            for ob in model.omitted_beams
+            if not _override_matches_endpoints(ob, s_xyz, e_xyz, xz_tol=tol_xz, y_tol=0.10)
+        ]
     next_mid += 1
 
     # Optionally replicate the same (x, z) beam onto every other framing level with matching nodes
@@ -561,10 +576,10 @@ def delete_member(project_id: str, member_id: int):
     if target is None:
         raise HTTPException(status_code=404, detail=f"Member {member_id} not found.")
 
+    node_by_id = {n.node_id: n for n in model.nodes}
+    na = node_by_id.get(target.start_node)
+    nb = node_by_id.get(target.end_node)
     if target.manual_override:
-        node_by_id = {n.node_id: n for n in model.nodes}
-        na = node_by_id.get(target.start_node)
-        nb = node_by_id.get(target.end_node)
         if na is not None and nb is not None:
             s_xyz = [na.x_m, na.y_m, na.z_m]
             e_xyz = [nb.x_m, nb.y_m, nb.z_m]
@@ -574,6 +589,21 @@ def delete_member(project_id: str, member_id: int):
                 for ov in model.manual_beams
                 if not _override_matches_endpoints(ov, s_xyz, e_xyz, xz_tol=tol_xz, y_tol=0.10)
             ]
+    elif target.member_type != "column" and na is not None and nb is not None:
+        s_xyz = [na.x_m, na.y_m, na.z_m]
+        e_xyz = [nb.x_m, nb.y_m, nb.z_m]
+        tol_xz = max(model.options.snap_tolerance_m, 0.25)
+        if not any(
+            _override_matches_endpoints(ob, s_xyz, e_xyz, xz_tol=tol_xz, y_tol=0.10)
+            for ob in model.omitted_beams
+        ):
+            model.omitted_beams.append(
+                OmittedBeamOverride(
+                    floor_level=target.floor_level,
+                    start_xyz_m=s_xyz,
+                    end_xyz_m=e_xyz,
+                )
+            )
 
     model.members = [m for m in model.members if m.member_id != member_id]
     removed_ids = {member_id}
@@ -857,3 +887,76 @@ def approve_geometry(project_id: str):
     model.engineer_approved = True
     storage.save_project(project)
     return model
+
+
+@router.post("/connect-chamfers", response_model=StructuralModelState)
+def connect_chamfer_beams(
+    project_id: str,
+    floor_level: str | None = Query(None),
+):
+    """Connect outer diagonal chamfered corner pairs (e.g. E-2 -> F-1) as persistent edge_beams."""
+    project = _load_or_404(project_id)
+    model = project.structural_model
+    if not model.nodes:
+        raise HTTPException(status_code=400, detail="Generate the 3D frame first.")
+
+    sorted_levels = sorted(project.levels, key=lambda lv: lv.elevation_m)
+    base_id = sorted_levels[0].id if sorted_levels else ""
+    target_floors = (
+        [floor_level]
+        if floor_level
+        else [lv.id for lv in sorted_levels if lv.id != base_id]
+    )
+    tol = max(model.options.snap_tolerance_m, 0.15)
+    next_mid = max((m.member_id for m in model.members), default=0) + 1
+    added = 0
+
+    for fl in target_floors:
+        chamfer_pairs = find_outer_chamfer_pairs(
+            model.nodes,
+            model.members,
+            fl,
+            max_span_m=model.options.max_beam_span_m,
+            tol=tol,
+        )
+        for na, nb in chamfer_pairs:
+            dist = _dist_3d(na, nb)
+            model.members.append(
+                AnalyticalMember(
+                    member_id=next_mid,
+                    start_node=na.node_id,
+                    end_node=nb.node_id,
+                    member_type="edge_beam",
+                    floor_level=fl,
+                    grid_ref="CHAMFER",
+                    length_m=dist,
+                    manual_override=True,
+                )
+            )
+            _record_manual_beam_override(model, na, nb, "edge_beam", fl, "CHAMFER")
+            next_mid += 1
+            added += 1
+
+    if added > 0:
+        model.engineer_approved = False
+        _revalidate_preserving_info(model)
+        if project.member_sizing.generated_at is not None or project.member_sizing.sections:
+            _ensure_all_members_sized(project)
+        storage.save_project(project)
+    return model
+
+
+@router.post("/restore-omitted-beams", response_model=StructuralModelState)
+def restore_omitted_beams(project_id: str):
+    """Clear omitted-beam deletions and regenerate the 3D analytical frame cleanly."""
+    project = _load_or_404(project_id)
+    model = project.structural_model
+    if not model.omitted_beams:
+        return model
+    model.omitted_beams = []
+    regenerated = generate_structural_model(project, model.options)
+    project.structural_model = regenerated
+    if project.member_sizing.generated_at is not None or project.member_sizing.sections:
+        _ensure_all_members_sized(project)
+    storage.save_project(project)
+    return regenerated

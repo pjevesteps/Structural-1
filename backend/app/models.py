@@ -160,6 +160,13 @@ class ManualBeamOverride(BaseModel):
     grid_ref: str = "MANUAL"
 
 
+class OmittedBeamOverride(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    floor_level: str
+    start_xyz_m: list[float] = Field(min_length=3, max_length=3)
+    end_xyz_m: list[float] = Field(min_length=3, max_length=3)
+
+
 class StructuralModelState(BaseModel):
     model_config = ConfigDict(extra="forbid")
     generated_at: str | None = None
@@ -167,6 +174,7 @@ class StructuralModelState(BaseModel):
     nodes: list[AnalyticalNode] = Field(default_factory=list)
     members: list[AnalyticalMember] = Field(default_factory=list)
     manual_beams: list[ManualBeamOverride] = Field(default_factory=list)
+    omitted_beams: list[OmittedBeamOverride] = Field(default_factory=list)
     slab_panels: list[SlabPanel] = Field(default_factory=list)
     validation_issues: list[GeometryCheckIssue] = Field(default_factory=list)
     engineer_approved: bool = False
@@ -238,6 +246,7 @@ class SizingOptions(BaseModel):
     seismic_smrf_zone4: bool = True
     include_cracked_modifiers: bool = True
     pin_secondary_beams: bool = True
+    scwb_aware_column_sizing: bool = True
     beam_span_depth_ratio: float = Field(default=12.0, gt=2.0, le=30.0)
     round_increment_mm: int = Field(default=50, ge=10, le=200)
 

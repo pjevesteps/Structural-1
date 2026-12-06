@@ -9,6 +9,7 @@ from ..models import (
     GeometryCheckIssue,
     GeometryGenerationOptions,
     Level,
+    OmittedBeamOverride,
     ProjectState,
     SlabPanel,
     StructuralModelState,
@@ -352,7 +353,37 @@ def generate_structural_model(
     tol = opts.snap_tolerance_m
     levels = sorted(project.levels, key=lambda lv: lv.elevation_m)
     saved_manual_beams = [mb.model_copy(deep=True) for mb in project.structural_model.manual_beams]
+    saved_omitted_beams = [ob.model_copy(deep=True) for ob in project.structural_model.omitted_beams]
     saved_slab_panels = [sp.model_copy(deep=True) for sp in project.structural_model.slab_panels]
+
+    def _is_omitted_beam(a: AnalyticalNode, b: AnalyticalNode, floor_id: str) -> bool:
+        if not saved_omitted_beams:
+            return False
+        ax, ay, az = a.x_m, a.y_m, a.z_m
+        bx, by, bz = b.x_m, b.y_m, b.z_m
+        xz_tol = max(tol, 0.25)
+        y_tol = 0.10
+        f_up = floor_id.strip().upper()
+        for ob in saved_omitted_beams:
+            if ob.floor_level.strip().upper() != f_up:
+                continue
+            sx, sy, sz = ob.start_xyz_m
+            ex, ey, ez = ob.end_xyz_m
+            fwd = (
+                hypot(ax - sx, az - sz) <= xz_tol
+                and abs(ay - sy) <= y_tol
+                and hypot(bx - ex, bz - ez) <= xz_tol
+                and abs(by - ey) <= y_tol
+            )
+            rev = (
+                hypot(ax - ex, az - ez) <= xz_tol
+                and abs(ay - ey) <= y_tol
+                and hypot(bx - sx, bz - sz) <= xz_tol
+                and abs(by - sy) <= y_tol
+            )
+            if fwd or rev:
+                return True
+        return False
 
     info_issues: list[GeometryCheckIssue] = []
     if len(levels) < 2 or not project.columns:
@@ -362,6 +393,7 @@ def generate_structural_model(
             nodes=[],
             members=[],
             manual_beams=saved_manual_beams,
+            omitted_beams=saved_omitted_beams,
             slab_panels=[],
             validation_issues=[],
             engineer_approved=False,
@@ -525,6 +557,8 @@ def generate_structural_model(
                 continue
             dist = round(hypot(b.x_m - a.x_m, b.z_m - a.z_m), 4)
             if dist < 0.05 or dist > opts.max_beam_span_m:
+                continue
+            if _is_omitted_beam(a, b, lv.id):
                 continue
 
             # Opening check: omit horizontal beam if its midpoint falls strictly inside an opening polygon
@@ -1235,6 +1269,8 @@ def generate_structural_model(
                             continue
                         if _is_opening_crossed(a.x_m, a.z_m, b.x_m, b.z_m, lv_openings):
                             continue
+                        if _is_omitted_beam(a, b, lv.id):
+                            continue
                         seen_member_pairs.add(pair)
                         level_beam_edges.setdefault(lv.id, set()).add(pair)
                         members.append(
@@ -1328,6 +1364,8 @@ def generate_structural_model(
                         dist_sb = round(hypot(nb.x_m - na.x_m, nb.z_m - na.z_m), 4)
                         if dist_sb < 0.05 or dist_sb > opts.max_beam_span_m:
                             continue
+                        if _is_omitted_beam(na, nb, lv.id):
+                            continue
                         seen_member_pairs.add(pair)
                         level_beam_edges.setdefault(lv.id, set()).add(pair)
                         members.append(
@@ -1389,9 +1427,103 @@ def generate_structural_model(
         nodes=nodes,
         members=members,
         manual_beams=saved_manual_beams,
+        omitted_beams=saved_omitted_beams,
         slab_panels=slab_panels,
         validation_issues=[],
         engineer_approved=False,
     )
     model.validation_issues = validate_structural_model(model) + info_issues
     return model
+
+
+def find_outer_chamfer_pairs(
+    nodes: list[AnalyticalNode],
+    members: list[AnalyticalMember],
+    floor_level: str,
+    max_span_m: float = 12.0,
+    tol: float = 0.15,
+) -> list[tuple[AnalyticalNode, AnalyticalNode]]:
+    """
+    Detect true outer chamfered corner pairs (c1, c2) in adjacent 2x2 grid cells where
+    3 of 4 corners are present and both (c1, c2) terminate at the missing corner
+    without extending orthogonally past the cell (distinguishes chamfered corners like
+    E-2 -> F-1 from re-entrant L-courtyards).
+    """
+    col_nids = {
+        nid
+        for m in members
+        if m.member_type == "column"
+        for nid in (m.start_node, m.end_node)
+    }
+    lv_nodes = [
+        n
+        for n in nodes
+        if n.floor_level == floor_level and (n.node_id in col_nids or not n.is_support)
+    ]
+    if len(lv_nodes) < 3:
+        return []
+
+    xs = _cluster_coords([n.x_m for n in lv_nodes], tol)
+    zs = _cluster_coords([n.z_m for n in lv_nodes], tol)
+    if len(xs) < 2 or len(zs) < 2:
+        return []
+
+    grid_map: dict[tuple[int, int], AnalyticalNode] = {}
+    for n in lv_nodes:
+        ix = min(range(len(xs)), key=lambda i: abs(n.x_m - xs[i]))
+        iz = min(range(len(zs)), key=lambda j: abs(n.z_m - zs[j]))
+        if abs(n.x_m - xs[ix]) <= tol and abs(n.z_m - zs[iz]) <= tol:
+            grid_map.setdefault((ix, iz), n)
+
+    existing_edges = {
+        (min(m.start_node, m.end_node), max(m.start_node, m.end_node))
+        for m in members
+        if m.member_type != "column"
+    }
+
+    pairs: list[tuple[AnalyticalNode, AnalyticalNode]] = []
+    seen_pair_ids: set[tuple[int, int]] = set()
+    for ix in range(len(xs) - 1):
+        for iz in range(len(zs) - 1):
+            slots = [(ix, iz), (ix + 1, iz), (ix, iz + 1), (ix + 1, iz + 1)]
+            present = [s for s in slots if s in grid_map]
+            missing = [s for s in slots if s not in grid_map]
+            if len(present) != 3 or len(missing) != 1:
+                continue
+            mx, mz = missing[0]
+            ox = (ix + 1) if mx == ix else ix
+            oz = (iz + 1) if mz == iz else iz
+            if (ox, oz) not in grid_map:
+                continue
+            c1 = grid_map[(mx, oz)]
+            c2 = grid_map[(ox, mz)]
+            # True convex chamfer check: no node on c1/c2's exterior side past the missing corner
+            dx_dir = 1 if mx > ox else -1
+            dz_dir = 1 if mz > oz else -1
+            c1_extends_x = any(
+                (n.x_m - c1.x_m) * dx_dir > tol and abs(n.z_m - c1.z_m) <= tol
+                for n in lv_nodes
+            )
+            c1_extends_z = any(
+                abs(n.x_m - c1.x_m) <= tol and (n.z_m - c1.z_m) * dz_dir > tol
+                for n in lv_nodes
+            )
+            c2_extends_x = any(
+                (n.x_m - c2.x_m) * dx_dir > tol and abs(n.z_m - c2.z_m) <= tol
+                for n in lv_nodes
+            )
+            c2_extends_z = any(
+                abs(n.x_m - c2.x_m) <= tol and (n.z_m - c2.z_m) * dz_dir > tol
+                for n in lv_nodes
+            )
+            if c1_extends_z or c2_extends_x or (c1_extends_x and c2_extends_z):
+                continue
+
+            pair_key = (min(c1.node_id, c2.node_id), max(c1.node_id, c2.node_id))
+            if pair_key in existing_edges or pair_key in seen_pair_ids:
+                continue
+            dist = hypot(c1.x_m - c2.x_m, c1.z_m - c2.z_m)
+            if 0.05 <= dist <= max_span_m:
+                seen_pair_ids.add(pair_key)
+                pairs.append((c1, c2))
+    return pairs

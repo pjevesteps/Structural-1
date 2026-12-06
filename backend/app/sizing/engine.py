@@ -6,6 +6,7 @@ from ..models import (
     MemberPropertyAssignment,
     MemberSizingState,
     ProjectState,
+    PropertyCheckIssue,
     SectionDefinition,
     SizingOptions,
     SlabPropertyAssignment,
@@ -135,13 +136,33 @@ def auto_size_members(
     sections: list[SectionDefinition] = []
     section_ids_seen: set[str] = set()
     member_assignments: list[MemberPropertyAssignment] = []
+    extra_issues: list[PropertyCheckIssue] = []
 
     def add_section(sec: SectionDefinition) -> None:
         if sec.section_id not in section_ids_seen:
             sections.append(sec)
             section_ids_seen.add(sec.section_id)
 
-    # --- 1. Column Preliminary Sizing (tiered by story elevation) ---
+    def calc_beam_dims(length_m: float, min_h: float, min_b: float) -> tuple[float, float]:
+        h = _round_up(max(min_h, (length_m * 1000.0) / opts.beam_span_depth_ratio), inc)
+        req_b = max(min_b, 0.5 * h)
+        if opts.seismic_smrf_zone4:
+            req_b = max(req_b, 0.30 * h)
+        b = _round_up(req_b, inc)
+        return b, h
+
+    primary_beams = [
+        m for m in model.members if m.member_type in ("primary_beam", "cantilever_beam", "edge_beam")
+    ]
+    min_b_primary = 250.0 if opts.seismic_smrf_zone4 else 200.0
+    beam_dim_map = {m.member_id: calc_beam_dims(m.length_m, 350.0, min_b_primary) for m in primary_beams}
+    framing_beams_by_node: dict[int, list[tuple[float, float]]] = {}
+    for m in primary_beams:
+        dims_bh = beam_dim_map[m.member_id]
+        framing_beams_by_node.setdefault(m.start_node, []).append(dims_bh)
+        framing_beams_by_node.setdefault(m.end_node, []).append(dims_bh)
+
+    # --- 1. Column Preliminary Sizing (tiered by story elevation + optional SCWB pre-sizing) ---
     col_members = [m for m in model.members if m.member_type == "column"]
     if col_members:
         num_tiers = 3 if num_stories >= 4 else (2 if num_stories >= 2 else 1)
@@ -170,11 +191,47 @@ def auto_size_members(
         # Compute practical square column sizes per tier (monotonically non-increasing going upward)
         min_col = 300.0 if opts.seismic_smrf_zone4 else 250.0
         tier_dims: dict[int, float] = {}
+        base_tier_dims: dict[int, float] = {}
         for t_idx in sorted(tier_members.keys()):
             max_above = max(max(1, num_stories - col_story_index(m)) for m in tier_members[t_idx])
             raw_dim = 250.0 + 35.0 * max_above
             dim = max(min_col, _round_up(raw_dim, inc))
+            base_tier_dims[t_idx] = dim
             tier_dims[t_idx] = dim
+
+        if opts.seismic_smrf_zone4 and opts.scwb_aware_column_sizing and primary_beams:
+            max_h_seen = 0.0
+            for t_idx in sorted(tier_members.keys()):
+                framing_dims = [
+                    dims_bh
+                    for cm in tier_members[t_idx]
+                    for nid in (cm.start_node, cm.end_node)
+                    for dims_bh in framing_beams_by_node.get(nid, ())
+                ]
+                if framing_dims:
+                    max_b = max(b for b, _ in framing_dims)
+                    max_h = max(h for _, h in framing_dims)
+                    max_h_seen = max(max_h_seen, max_h)
+                    scwb_req = min(800.0, max(max_b, _round_up(0.65 * max_h, inc)))
+                    tier_dims[t_idx] = max(tier_dims[t_idx], scwb_req)
+            # Propagate upward girder requirements downward so lower columns are never smaller than upper columns
+            sorted_tiers = sorted(tier_dims.keys())
+            for i in range(len(sorted_tiers) - 2, -1, -1):
+                lo_t, hi_t = sorted_tiers[i], sorted_tiers[i + 1]
+                tier_dims[lo_t] = max(tier_dims[lo_t], tier_dims[hi_t])
+            bumped_tiers = [t for t in sorted_tiers if tier_dims[t] > base_tier_dims[t]]
+            if bumped_tiers:
+                extra_issues.append(
+                    PropertyCheckIssue(
+                        severity="info",
+                        code="SCWB_COLUMN_PRE_SIZED",
+                        message=(
+                            f"SCWB-aware Zone 4 sizing increased column tier(s) "
+                            f"up to {int(max(tier_dims.values()))} mm to balance deep framing beams "
+                            f"(max depth {int(max_h_seen)} mm)."
+                        ),
+                    )
+                )
 
         # Group identical tier dimensions cleanly into C1, C2, C3... (or keep distinct tiers C1/C2/C3 when sizes differ)
         tier_sec_id: dict[int, str] = {}
@@ -224,22 +281,8 @@ def auto_size_members(
                         )
                     )
 
-    # --- 2. Beam Preliminary Sizing (grouped by category & span bucket) ---
-    def calc_beam_dims(length_m: float, min_h: float, min_b: float) -> tuple[float, float]:
-        h = _round_up(max(min_h, (length_m * 1000.0) / opts.beam_span_depth_ratio), inc)
-        req_b = max(min_b, 0.5 * h)
-        if opts.seismic_smrf_zone4:
-            req_b = max(req_b, 0.30 * h)
-        b = _round_up(req_b, inc)
-        return b, h
-
     # 2a. Primary, cantilever & edge beams -> B1, B2, ... (sorted descending by depth, then width)
-    primary_beams = [
-        m for m in model.members if m.member_type in ("primary_beam", "cantilever_beam", "edge_beam")
-    ]
     if primary_beams:
-        min_b_primary = 250.0 if opts.seismic_smrf_zone4 else 200.0
-        beam_dim_map = {m.member_id: calc_beam_dims(m.length_m, 350.0, min_b_primary) for m in primary_beams}
         unique_dims = sorted(set(beam_dim_map.values()), key=lambda pair: (-pair[1], -pair[0]))
         dim_to_bid: dict[tuple[float, float], str] = {}
         for idx, (b, h) in enumerate(unique_dims, start=1):
@@ -421,7 +464,7 @@ def auto_size_members(
     )
 
     temp_project = project.model_copy(update={"member_sizing": sizing_state})
-    sizing_state.validation_issues = validate_member_sizing(temp_project)
+    sizing_state.validation_issues = validate_member_sizing(temp_project) + extra_issues
 
     # --- 4. Preliminary Retaining Wall Sizing (synchronized with Module 06/08) ---
     rw_inputs = project.analysis_design.retaining_wall_inputs

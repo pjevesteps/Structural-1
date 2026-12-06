@@ -1543,7 +1543,130 @@ def _detect_grid_bubbles_and_project(
                 label_words.append((txt, cx, cy))
 
         if not label_words:
-            return []
+            # SHX stroked-vector PDF fallback: detect aligned perimeter circular/polygonal grid bubbles
+            dpi_scale = max(float(page_info.dpi or 150.0) / 150.0, 0.5)
+            min_b = 12.0 * dpi_scale
+            max_b = 68.0 * dpi_scale
+            margin_x = bw * 0.28
+            margin_y = bh * 0.24
+            raw_bubs: list[tuple[float, float]] = []
+            for drawing in page.get_drawings():
+                drect = drawing.get("rect")
+                if drect is None:
+                    continue
+                rx0, ry0 = float(drect.x0) * sx, float(drect.y0) * sy
+                rx1, ry1 = float(drect.x1) * sx, float(drect.y1) * sy
+                rw, rh = rx1 - rx0, ry1 - ry0
+                if not (min_b <= rw <= max_b and min_b <= rh <= max_b):
+                    continue
+                if not (0.80 <= (rw / max(rh, 1e-3)) <= 1.25):
+                    continue
+                items = drawing.get("items", [])
+                if not (any(it[0] == "c" for it in items) or len(items) >= 6):
+                    continue
+                cx, cy = 0.5 * (rx0 + rx1), 0.5 * (ry0 + ry1)
+                if not (bx0 <= cx <= bx1 and by0 <= cy <= by1) or _point_in_any_box(cx, cy, excl_boxes):
+                    continue
+                if not any(abs(cx - ux) <= 10.0 * dpi_scale and abs(cy - uy) <= 10.0 * dpi_scale for ux, uy in raw_bubs):
+                    raw_bubs.append((cx, cy))
+
+            if not raw_bubs:
+                return []
+
+            align_tol = 12.0 * dpi_scale
+            dedup_tol = max(16.0, 14.0 * dpi_scale)
+            used_x_labels = {g.label.upper() for g in existing_grids if g.axis == "x"}
+            used_y_labels = {g.label.upper() for g in existing_grids if g.axis == "y"}
+
+            row_groups: list[tuple[float, list[tuple[float, float]]]] = []
+            for cx, cy in sorted(raw_bubs, key=lambda t: t[1]):
+                near_tb = (cy - by0) <= margin_y or (by1 - cy) <= margin_y
+                if not near_tb or cy > by0 + bh * 0.88:
+                    continue
+                matched = next((rg for rg in row_groups if abs(rg[0] - cy) <= align_tol), None)
+                if matched is None:
+                    row_groups.append((cy, [(cx, cy)]))
+                else:
+                    matched[1].append((cx, cy))
+
+            col_groups: list[tuple[float, list[tuple[float, float]]]] = []
+            for cx, cy in sorted(raw_bubs, key=lambda t: t[0]):
+                near_lr = (cx - bx0) <= margin_x or (bx1 - cx) <= margin_x
+                if not near_lr or cy > by0 + bh * 0.88:
+                    continue
+                matched = next((cg for cg in col_groups if abs(cg[0] - cx) <= align_tol), None)
+                if matched is None:
+                    col_groups.append((cx, [(cx, cy)]))
+                else:
+                    matched[1].append((cx, cy))
+
+            projected_shx: list[GridCandidate] = []
+            x_bubs = sorted({cx for _, pts in row_groups if len(pts) >= 3 for cx, _ in pts})
+            x_idx = 0
+            for cx in x_bubs:
+                if any(abs(cx - ex) <= dedup_tol for ex in existing_x):
+                    continue
+                existing_x.append(cx)
+                lbl = _index_to_letters(x_idx)
+                x_idx += 1
+                while lbl in used_x_labels:
+                    lbl = _index_to_letters(x_idx)
+                    x_idx += 1
+                used_x_labels.add(lbl)
+                coord_m = px_to_plan_m(cx, by0, calibration)[0] if calibration is not None else None
+                projected_shx.append(
+                    GridCandidate(
+                        id=_new_id("grid"),
+                        page_number=page_info.page_number,
+                        region_id=region_id,
+                        axis="x",
+                        label=lbl,
+                        coord_px=round(cx, 2),
+                        x1_px=round(cx, 2),
+                        y1_px=round(by0 + bh * 0.08, 2),
+                        x2_px=round(cx, 2),
+                        y2_px=round(by1 - bh * 0.12, 2),
+                        coord_m=coord_m,
+                        confidence=0.76,
+                        source="vector",
+                        status=ReviewStatus.PENDING,
+                        notes="Projected from SHX vector grid bubble (verify label)",
+                    )
+                )
+
+            y_bubs = sorted({cy for _, pts in col_groups if len(pts) >= 3 for _, cy in pts}, reverse=True)
+            y_idx = 0
+            for cy in y_bubs:
+                if any(abs(cy - ey) <= dedup_tol for ey in existing_y):
+                    continue
+                existing_y.append(cy)
+                y_idx += 1
+                lbl = str(y_idx)
+                while lbl in used_y_labels:
+                    y_idx += 1
+                    lbl = str(y_idx)
+                used_y_labels.add(lbl)
+                coord_m = px_to_plan_m(bx0, cy, calibration)[1] if calibration is not None else None
+                projected_shx.append(
+                    GridCandidate(
+                        id=_new_id("grid"),
+                        page_number=page_info.page_number,
+                        region_id=region_id,
+                        axis="y",
+                        label=lbl,
+                        coord_px=round(cy, 2),
+                        x1_px=round(bx0 + bw * 0.08, 2),
+                        y1_px=round(cy, 2),
+                        x2_px=round(bx1 - bw * 0.08, 2),
+                        y2_px=round(cy, 2),
+                        coord_m=coord_m,
+                        confidence=0.76,
+                        source="vector",
+                        status=ReviewStatus.PENDING,
+                        notes="Projected from SHX vector grid bubble (verify label)",
+                    )
+                )
+            return projected_shx
 
         dpi_scale = max(float(page_info.dpi or 150.0) / 150.0, 0.5)
         min_b = 11.0 * dpi_scale
@@ -2191,12 +2314,51 @@ def detect_vector_elements(
 
             vert_clusters = _cluster_1d(vert_segs, tol=opts.cluster_tolerance_px)
             horiz_clusters = _cluster_1d(horiz_segs, tol=opts.cluster_tolerance_px)
+            shx_no_text = len(words) == 0
+
+            def _is_shx_dashed_grid_cluster(cl: dict, min_axis_span_px: float, axis_total_px: float) -> bool:
+                span_val = cl["span"]
+                if span_val < max(min_axis_span_px, axis_total_px * 0.42):
+                    return False
+                if cl["count"] < 8:
+                    return False
+                if cl["max_single"] >= span_val * 0.55:
+                    return False
+                cov_ratio = cl["covered"] / max(span_val, 1.0)
+                return 0.12 <= cov_ratio <= 0.94
+
+            shx_dedup_tol = max(18.0, opts.cluster_tolerance_px * 2.0)
+
+            def _dedup_shx_clusters(cands: list[dict]) -> list[dict]:
+                # Keep cluster with longest span when two dashed lines lie within shx_dedup_tol
+                out_c: list[dict] = []
+                for cand in sorted(cands, key=lambda c: -c["span"]):
+                    if any(abs(cand["coord"] - ex["coord"]) <= shx_dedup_tol for ex in out_c):
+                        continue
+                    out_c.append(cand)
+                return out_c
 
             raw_grids: list[tuple[float, float, GridCandidate]] = []
             used_word_indices: set[int] = set()
             used_x_labels: set[str] = set()
             x_idx = 0
-            for cl in sorted(vert_clusters, key=lambda c: c["coord"]):
+            x_iter = sorted(vert_clusters, key=lambda c: c["coord"])
+            if shx_no_text and opts.require_grid_label:
+                x_iter = sorted(
+                    _dedup_shx_clusters(
+                        [
+                            c
+                            for c in vert_clusters
+                            if _is_shx_dashed_grid_cluster(c, min_v_span, bh)
+                            and not _in_outer_border_margin(
+                                "x", c["coord"], c["min_span"], c["max_span"], bounds, opts.border_margin_ratio
+                            )
+                        ]
+                    ),
+                    key=lambda c: c["coord"],
+                )
+
+            for cl in x_iter:
                 if not _cluster_qualifies_as_grid(cl, min_v_span, opts.merge_dashed_segments):
                     continue
                 if _in_outer_border_margin("x", cl["coord"], cl["min_span"], cl["max_span"], bounds, opts.border_margin_ratio):
@@ -2204,17 +2366,26 @@ def detect_vector_elements(
 
                 label = (
                     _find_grid_label("x", cl["coord"], cl["min_span"], cl["max_span"], words, used_word_indices)
-                    if (opts.detect_grid_labels or opts.require_grid_label)
+                    if (not shx_no_text and (opts.detect_grid_labels or opts.require_grid_label))
                     else None
                 )
+                is_shx_fallback = False
                 if not label:
-                    if opts.require_grid_label:
+                    if opts.require_grid_label and not shx_no_text:
                         continue
-                    x_idx += 1
-                    label = str(x_idx)
-                    while label in used_x_labels:
+                    is_shx_fallback = shx_no_text and opts.require_grid_label
+                    if is_shx_fallback:
+                        label = _index_to_letters(x_idx)
+                        x_idx += 1
+                        while label in used_x_labels:
+                            label = _index_to_letters(x_idx)
+                            x_idx += 1
+                    else:
                         x_idx += 1
                         label = str(x_idx)
+                        while label in used_x_labels:
+                            x_idx += 1
+                            label = str(x_idx)
                 used_x_labels.add(label)
 
                 coord_m = None
@@ -2222,7 +2393,7 @@ def detect_vector_elements(
                     coord_m, _ = px_to_plan_m(cl["coord"], cl["min_span"], calibration)
 
                 is_solid = cl["max_single"] >= min_v_span * 0.75
-                conf = 0.92 if is_solid else 0.85
+                conf = 0.78 if is_shx_fallback else (0.92 if is_solid else 0.85)
                 raw_grids.append(
                     (
                         conf,
@@ -2242,13 +2413,31 @@ def detect_vector_elements(
                             source="vector",
                             confidence=conf,
                             status=ReviewStatus.PENDING,
+                            notes="SHX vector dashed-grid auto-detected (verify labels)" if is_shx_fallback else "",
                         ),
                     )
                 )
 
             used_y_labels: set[str] = set()
             y_idx = 0
-            for cl in sorted(horiz_clusters, key=lambda c: -c["coord"]):
+            y_iter = sorted(horiz_clusters, key=lambda c: -c["coord"])
+            if shx_no_text and opts.require_grid_label:
+                y_iter = sorted(
+                    _dedup_shx_clusters(
+                        [
+                            c
+                            for c in horiz_clusters
+                            if c["coord"] <= by0 + bh * 0.88
+                            and _is_shx_dashed_grid_cluster(c, min_h_span, bw)
+                            and not _in_outer_border_margin(
+                                "y", c["coord"], c["min_span"], c["max_span"], bounds, opts.border_margin_ratio
+                            )
+                        ]
+                    ),
+                    key=lambda c: -c["coord"],
+                )
+
+            for cl in y_iter:
                 if not _cluster_qualifies_as_grid(cl, min_h_span, opts.merge_dashed_segments):
                     continue
                 if _in_outer_border_margin("y", cl["coord"], cl["min_span"], cl["max_span"], bounds, opts.border_margin_ratio):
@@ -2256,17 +2445,26 @@ def detect_vector_elements(
 
                 label = (
                     _find_grid_label("y", cl["coord"], cl["min_span"], cl["max_span"], words, used_word_indices)
-                    if (opts.detect_grid_labels or opts.require_grid_label)
+                    if (not shx_no_text and (opts.detect_grid_labels or opts.require_grid_label))
                     else None
                 )
+                is_shx_fallback = False
                 if not label:
-                    if opts.require_grid_label:
+                    if opts.require_grid_label and not shx_no_text:
                         continue
-                    label = _index_to_letters(y_idx)
-                    y_idx += 1
-                    while label in used_y_labels:
+                    is_shx_fallback = shx_no_text and opts.require_grid_label
+                    if is_shx_fallback:
+                        y_idx += 1
+                        label = str(y_idx)
+                        while label in used_y_labels:
+                            y_idx += 1
+                            label = str(y_idx)
+                    else:
                         label = _index_to_letters(y_idx)
                         y_idx += 1
+                        while label in used_y_labels:
+                            label = _index_to_letters(y_idx)
+                            y_idx += 1
                 used_y_labels.add(label)
 
                 coord_m = None
@@ -2274,7 +2472,7 @@ def detect_vector_elements(
                     _, coord_m = px_to_plan_m(cl["min_span"], cl["coord"], calibration)
 
                 is_solid = cl["max_single"] >= min_h_span * 0.75
-                conf = 0.92 if is_solid else 0.85
+                conf = 0.78 if is_shx_fallback else (0.92 if is_solid else 0.85)
                 raw_grids.append(
                     (
                         conf,
@@ -2294,6 +2492,7 @@ def detect_vector_elements(
                             source="vector",
                             confidence=conf,
                             status=ReviewStatus.PENDING,
+                            notes="SHX vector dashed-grid auto-detected (verify labels)" if is_shx_fallback else "",
                         ),
                     )
                 )

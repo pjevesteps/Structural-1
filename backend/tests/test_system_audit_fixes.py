@@ -597,3 +597,150 @@ def test_batch4_engineering_and_perf_fixes():
     dup_issues = [iss for iss in issues if iss.code == "DUPLICATE_NODE"]
     assert len(dup_issues) == 1
     assert dup_issues[0].node_ids == [10, 20]
+
+
+def test_shx_vector_grids_chamfer_omitted_beams_and_scwb_presizing(tmp_path, monkeypatch):
+    import pymupdf
+    from backend.app.pdf_importer.detector import detect_vector_elements
+    from backend.app.pdf_importer.schemas import ExtractionOptions, PageInfo
+    from backend.app.models import (
+        Column,
+        GridLine,
+        Grids,
+        Level,
+        ProjectInfo,
+        ProjectMaterialProperties,
+        ProjectState,
+        SizingOptions,
+    )
+    from backend.app.sizing.engine import auto_size_members
+
+    # --- 1. Feature 1: SHX vector dashed-grid + bubble fallback (0 selectable text) ---
+    pdf_path = tmp_path / "shx_mock.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=1000, height=700)
+    x_positions = [200, 350, 500, 650]
+    y_positions = [150, 300, 450]
+    # Draw dashed grid segments (no text anywhere on page!) and circular perimeter bubbles
+    for xp in x_positions:
+        for seg_y in range(130, 510, 24):
+            page.draw_line((xp, seg_y), (xp, seg_y + 12))
+        page.draw_circle((xp, 90), 14)
+    for yp in y_positions:
+        for seg_x in range(180, 700, 24):
+            page.draw_line((seg_x, yp), (seg_x + 12, yp))
+        page.draw_circle((140, yp), 14)
+    doc.save(str(pdf_path))
+    doc.close()
+
+    pi_page = PageInfo(
+        page_number=1,
+        width_pt=1000.0,
+        height_pt=700.0,
+        width_px=1000,
+        height_px=700,
+        dpi=72,
+        classification="vector",
+        drawing_count=100,
+        image_count=0,
+        text_word_count=0,
+        image_coverage=0.0,
+        image_filename="page_001.png",
+    )
+    det = detect_vector_elements(pdf_path, pi_page, options=ExtractionOptions(require_grid_label=True, detect_columns=False))
+    det_x = sorted(g.label for g in det.grids if g.axis == "x")
+    det_y = sorted(g.label for g in det.grids if g.axis == "y")
+    assert det_x == ["A", "B", "C", "D"]
+    assert det_y == ["1", "2", "3"]
+    assert all(g.confidence == pytest.approx(0.78, abs=0.05) for g in det.grids)
+
+    # --- 2 & 3. Features 2 & 3: Omitted beams, outer chamfers, and SCWB pre-sizing ---
+    vol = tmp_path / "f23_vol"
+    monkeypatch.setenv("DATA_DIR", str(vol))
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+
+    # Stepped chamfer corner (E-2 missing E-1 while F-2 and F-1 exist) + 12m long-span girder (B->E)
+    p = ProjectState(
+        project_info=ProjectInfo(
+            project_id="FEAT-23",
+            project_name="Features 2 & 3",
+            location="Manila",
+            materials=ProjectMaterialProperties(fc_mpa=28.0, fy_mpa=415.0, concrete_density_kn_m3=23.54),
+        ),
+        levels=[
+            Level(id="1F", elevation_m=0.0),
+            Level(id="2F", elevation_m=4.0),
+            Level(id="3F", elevation_m=7.2),
+        ],
+        grids=Grids(
+            x_grids=[
+                GridLine(label="A", coord_m=0.0),
+                GridLine(label="E", coord_m=12.0),
+                GridLine(label="F", coord_m=16.5),
+            ],
+            y_grids=[
+                GridLine(label="1", coord_m=0.0),
+                GridLine(label="2", coord_m=3.0),
+                GridLine(label="3", coord_m=7.5),
+            ],
+        ),
+        columns=[
+            Column(id="C-A2", grid="A-2", floor_level="1F", x_m=0.0, y_m=3.0, width_mm=350, depth_mm=350),
+            Column(id="C-A3", grid="A-3", floor_level="1F", x_m=0.0, y_m=7.5, width_mm=350, depth_mm=350),
+            Column(id="C-E2", grid="E-2", floor_level="1F", x_m=12.0, y_m=3.0, width_mm=350, depth_mm=350),
+            Column(id="C-E3", grid="E-3", floor_level="1F", x_m=12.0, y_m=7.5, width_mm=350, depth_mm=350),
+            Column(id="C-F1", grid="F-1", floor_level="1F", x_m=16.5, y_m=0.0, width_mm=350, depth_mm=350),
+            Column(id="C-F2", grid="F-2", floor_level="1F", x_m=16.5, y_m=3.0, width_mm=350, depth_mm=350),
+            Column(id="C-F3", grid="F-3", floor_level="1F", x_m=16.5, y_m=7.5, width_mm=350, depth_mm=350),
+            # Upper story continues identically
+            Column(id="C2-A2", grid="A-2", floor_level="2F", x_m=0.0, y_m=3.0, width_mm=350, depth_mm=350),
+            Column(id="C2-A3", grid="A-3", floor_level="2F", x_m=0.0, y_m=7.5, width_mm=350, depth_mm=350),
+            Column(id="C2-E2", grid="E-2", floor_level="2F", x_m=12.0, y_m=3.0, width_mm=350, depth_mm=350),
+            Column(id="C2-E3", grid="E-3", floor_level="2F", x_m=12.0, y_m=7.5, width_mm=350, depth_mm=350),
+            Column(id="C2-F1", grid="F-1", floor_level="2F", x_m=16.5, y_m=0.0, width_mm=350, depth_mm=350),
+            Column(id="C2-F2", grid="F-2", floor_level="2F", x_m=16.5, y_m=3.0, width_mm=350, depth_mm=350),
+            Column(id="C2-F3", grid="F-3", floor_level="2F", x_m=16.5, y_m=7.5, width_mm=350, depth_mm=350),
+        ],
+    )
+    storage.save_project(p)
+    client = TestClient(app)
+
+    r_gen = client.post("/api/projects/FEAT-23/geometry/generate", json={"max_beam_span_m": 15.0})
+    assert r_gen.status_code == 200, r_gen.text
+    sm = r_gen.json()
+    beams_2f = [m for m in sm["members"] if m["member_type"] != "column" and m["floor_level"] == "2F"]
+    assert len(beams_2f) >= 6
+
+    # Connect chamfer on 2F -> must add diagonal edge_beam E-2 (12,3) -> F-1 (16.5,0)
+    r_ch = client.post("/api/projects/FEAT-23/geometry/connect-chamfers?floor_level=2F")
+    assert r_ch.status_code == 200, r_ch.text
+    chamfers = [m for m in r_ch.json()["members"] if m["grid_ref"] == "CHAMFER"]
+    assert len(chamfers) == 1
+    assert chamfers[0]["length_m"] == pytest.approx(5.4083, abs=0.02)
+
+    # Delete an auto-generated beam on 2F -> persists across regenerate, then restores cleanly
+    auto_bm = next(m for m in r_ch.json()["members"] if m["member_type"] == "primary_beam" and m["floor_level"] == "2F")
+    r_del = client.delete(f"/api/projects/FEAT-23/geometry/members/{auto_bm['member_id']}")
+    assert r_del.status_code == 200
+    assert len(r_del.json()["omitted_beams"]) == 1
+
+    r_regen = client.post("/api/projects/FEAT-23/geometry/generate", json={"max_beam_span_m": 15.0})
+    assert r_regen.status_code == 200
+    assert len(r_regen.json()["omitted_beams"]) == 1
+    assert any(m["grid_ref"] == "CHAMFER" for m in r_regen.json()["members"])
+    assert len([m for m in r_regen.json()["members"] if m["member_type"] == "primary_beam" and m["floor_level"] == "2F"]) == len(beams_2f) - 1
+
+    r_rest = client.post("/api/projects/FEAT-23/geometry/restore-omitted-beams")
+    assert r_rest.status_code == 200
+    assert len(r_rest.json()["omitted_beams"]) == 0
+    assert len([m for m in r_rest.json()["members"] if m["member_type"] == "primary_beam" and m["floor_level"] == "2F"]) == len(beams_2f)
+
+    # Feature 3: SCWB-aware column pre-sizing on 12m long-span girder frame
+    p_sz = storage.load_project("FEAT-23")
+    sz_on = auto_size_members(p_sz, options=SizingOptions(seismic_smrf_zone4=True, scwb_aware_column_sizing=True))
+    sz_off = auto_size_members(p_sz, options=SizingOptions(seismic_smrf_zone4=True, scwb_aware_column_sizing=False))
+    max_col_on = max(s.width_mm for s in sz_on.sections if s.category == "column")
+    max_col_off = max(s.width_mm for s in sz_off.sections if s.category == "column")
+    assert max_col_on >= 650.0
+    assert max_col_off < max_col_on
+    assert any(i.code == "SCWB_COLUMN_PRE_SIZED" for i in sz_on.validation_issues)

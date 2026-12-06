@@ -674,6 +674,53 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
     }
   }
 
+  async function handleConnectChamfers() {
+    if (!activeFloor || busy) return;
+    setBusy(true);
+    setError("");
+    const prevBeams = (model.members || []).filter((m) => m.member_type !== "column").length;
+    try {
+      const updated = await apiJson(
+        `/api/projects/${pid}/geometry/connect-chamfers?floor_level=${encodeURIComponent(activeFloor)}`,
+        { method: "POST" }
+      );
+      const afterBeams = (updated.members || []).filter((m) => m.member_type !== "column").length;
+      const added = Math.max(0, afterBeams - prevBeams);
+      await applyModelUpdate(
+        updated,
+        added > 0
+          ? `Connected ${added} outer chamfer edge beam(s) on ${activeFloor}.`
+          : `No open outer chamfer corner pairs detected on ${activeFloor}.`
+      );
+      setStdPreview(null);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRestoreOmittedBeams() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await apiJson(`/api/projects/${pid}/geometry/restore-omitted-beams`, {
+        method: "POST",
+      });
+      await applyModelUpdate(
+        updated,
+        `Restored omitted beams and regenerated frame (${updated.members.length} members).`
+      );
+      setSelectedEntity(null);
+      setStdPreview(null);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleDeleteMembersBatch(memberIds) {
     const ids = Array.from(new Set(memberIds || [])).filter((id) => id != null);
     if (ids.length === 0 || busy) return;
@@ -1773,6 +1820,26 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                   >
                     Add Retaining Wall
                   </button>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    disabled={busy || !activeFloor || (model.nodes || []).length === 0}
+                    onClick={handleConnectChamfers}
+                    title="Auto-connect outer stepped/chamfered corner pairs (e.g. E-2 to F-1) with persistent edge beams"
+                  >
+                    Connect Chamfers
+                  </button>
+                  {(model.omitted_beams?.length || 0) > 0 && (
+                    <button
+                      type="button"
+                      className="mini-btn"
+                      disabled={busy}
+                      onClick={handleRestoreOmittedBeams}
+                      title="Clear deleted-beam omissions and restore full auto-generated frame"
+                    >
+                      Restore Omitted ({model.omitted_beams.length})
+                    </button>
+                  )}
                   {sortedLevels.length > 0 &&
                     (/ROOF|^RB$|^RD$|^RF$/i.test(activeFloor || "") ||
                       activeFloor === sortedLevels[sortedLevels.length - 1]?.id) && (
