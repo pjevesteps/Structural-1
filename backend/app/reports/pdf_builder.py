@@ -247,10 +247,17 @@ def build_calculation_report_pdf(
     project: ProjectState,
     profile: EngineerProfile | None = None,
     include_bom: bool | None = None,
+    figure_cache: dict[str, object] | None = None,
 ) -> bytes:
     """Build permit-ready Structural Calculation Report & BOM as A4 PDF bytes."""
     rep = project.reporting
     opts = rep.options
+    fig_cache = figure_cache if figure_cache is not None else {}
+
+    def _cached(key: str, fn):
+        if key not in fig_cache:
+            fig_cache[key] = fn()
+        return fig_cache[key]
     should_include_bom = opts.include_bom_cost_estimate if include_bom is None else bool(include_bom)
     bom = None
     if should_include_bom:
@@ -441,7 +448,7 @@ def build_calculation_report_pdf(
         # Centered 3D Rendered Structural Model on Cover Page
         if sm.nodes:
             try:
-                cover_3d = render_3d_solid_rendered_png(project, cover_mode=True)
+                cover_3d = _cached("cover_3d", lambda: render_3d_solid_rendered_png(project, cover_mode=True))
                 story.append(RLImage(io.BytesIO(cover_3d), width=avail_w * 0.94, height=avail_w * 0.56))
                 story.append(Spacer(1, 6))
             except Exception:
@@ -603,7 +610,7 @@ def build_calculation_report_pdf(
         if opts.include_detailing_plates:
             story.append(PageBreak())
             add_section("B. STANDARD RC DETAILING BEST-PRACTICE PLATES (INCORRECT vs. CORRECT)")
-            for plate_caption, plate_png in render_detailing_plates_pngs():
+            for plate_caption, plate_png in _cached("detailing_plates", render_detailing_plates_pngs):
                 story.append(RLImage(io.BytesIO(plate_png), width=avail_w, height=avail_w * 0.71))
                 story.append(Paragraph(_safe_pdf_text(plate_caption), st_note))
                 story.append(Spacer(1, 6))
@@ -633,8 +640,8 @@ def build_calculation_report_pdf(
             story.append(PageBreak())
             add_section("D. 3D ANALYTICAL MODEL, BENDING DIAGRAMS & SECTION LOCATION MAPS")
             try:
-                line_png = render_3d_line_model_png(project)
-                solid_png = render_3d_solid_rendered_png(project, cover_mode=False)
+                line_png = _cached("3d_line", lambda: render_3d_line_model_png(project))
+                solid_png = _cached("3d_solid", lambda: render_3d_solid_rendered_png(project, cover_mode=False))
                 story.append(RLImage(io.BytesIO(line_png), width=avail_w, height=avail_w * 0.56))
                 story.append(Paragraph("Figure D.1 — 3D Line Model of the Building", st_note))
                 story.append(Spacer(1, 4))
@@ -654,7 +661,7 @@ def build_calculation_report_pdf(
                     start=3,
                 ):
                     try:
-                        bmd_png = render_3d_bending_moment_png(project, combo_lbl, mode=bmd_mode)
+                        bmd_png = _cached(f"bmd:{bmd_mode}:{combo_lbl}", lambda lbl=combo_lbl, md=bmd_mode: render_3d_bending_moment_png(project, lbl, mode=md))
                         story.append(RLImage(io.BytesIO(bmd_png), width=avail_w, height=avail_w * 0.54))
                         story.append(Paragraph(_safe_pdf_text(f"Figure D.{bmd_idx} — 3D Bending Moment Diagram: {combo_lbl}"), st_note))
                         story.append(Spacer(1, 4))
@@ -662,7 +669,7 @@ def build_calculation_report_pdf(
                         pass
 
                 max_hi = 16 if opts.appendix_depth == "full_obo" else 8
-                hi_figs = build_section_highlight_figures(project, max_groups=max_hi)
+                hi_figs = _cached(f"section_highlights:{max_hi}", lambda mh=max_hi: build_section_highlight_figures(project, max_groups=mh))
                 if hi_figs:
                     story.append(PageBreak())
                     add_sub("Per-Section Highlighted 3D Member Location Maps (2-Up Compact Grid)")
@@ -697,7 +704,7 @@ def build_calculation_report_pdf(
                 max_plans = len(beam_floors) if opts.appendix_depth == "full_obo" else min(2, len(beam_floors))
                 for fl_lvl in beam_floors[:max_plans]:
                     try:
-                        fp_png = render_2d_key_framing_plan_png(project, fl_lvl)
+                        fp_png = _cached(f"2d_framing:{fl_lvl}", lambda fl=fl_lvl: render_2d_key_framing_plan_png(project, fl))
                         story.append(RLImage(io.BytesIO(fp_png), width=avail_w, height=avail_w * 0.54))
                         story.append(Paragraph(_safe_pdf_text(f"2D Key Framing Plan - {fl_lvl}"), st_note))
                         story.append(Spacer(1, 4))
@@ -705,7 +712,7 @@ def build_calculation_report_pdf(
                         pass
                 if ad.footing_designs or ad.combined_footing_designs or ad.retaining_wall_designs or ad.mat_foundation_design:
                     try:
-                        ftg_plan_png = render_2d_foundation_plan_png(project)
+                        ftg_plan_png = _cached("2d_foundation", lambda: render_2d_foundation_plan_png(project))
                         story.append(RLImage(io.BytesIO(ftg_plan_png), width=avail_w, height=avail_w * 0.54))
                         story.append(Paragraph("2D Foundation Key Plan (Isolated, Combined & Retaining Wall Strip Footings)", st_note))
                     except Exception:
@@ -970,7 +977,7 @@ def build_calculation_report_pdf(
 
     if opts.include_engineering_charts and (ad.story_drifts or (lg.seismic_summary and lg.seismic_summary.stories)):
         try:
-            chart_png = render_seismic_drift_and_shear_charts_png(project)
+            chart_png = _cached("seismic_charts", lambda: render_seismic_drift_and_shear_charts_png(project))
             story.append(RLImage(io.BytesIO(chart_png), width=avail_w, height=avail_w * 0.40))
             story.append(Paragraph("Figure 4.1 - Seismic Story Shear Distribution & Inelastic Story Drift vs. NSCP 2015 Limit", st_note))
             story.append(Spacer(1, 4))
@@ -1087,20 +1094,22 @@ def build_calculation_report_pdf(
             )
 
     add_sub("4.3 3D Structural Model, Applied Loads & Displaced Shape")
-    for fig_title, fig_caption, fig_fn in (
+    for fig_key, fig_title, fig_caption, fig_fn in (
         (
+            "3d_model_loads",
             "Figure 4.1 - 3D Structural Model & Applied Loads (Isometric View)",
             "Isometric analytical wireframe showing columns, beams, slab panels, foundations, retaining walls, and representative NSCP 2015 gravity/lateral load vectors.",
             render_3d_model_and_loads_png,
         ),
         (
+            "3d_displaced",
             "Figure 4.2 - 3D Displaced Shape & Story Drift Envelope (Isometric View)",
             "Scaled lateral displaced shape overlaid on dashed undeformed reference geometry using NSCP 2015 Sec. 208.6.4 story drift envelopes.",
             render_3d_displaced_shape_png,
         ),
     ):
         try:
-            png_bytes = fig_fn(project)
+            png_bytes = _cached(fig_key, lambda fn=fig_fn: fn(project))
             if png_bytes:
                 story.append(Paragraph(f"<b>{_safe_pdf_text(fig_title)}</b>", st_body))
                 img = RLImage(io.BytesIO(png_bytes))
@@ -1475,21 +1484,30 @@ def build_calculation_report_pdf(
                 if opts.include_engineering_charts:
                     if kind_key == "column" and sheet_group.get("col_obj") is not None:
                         try:
-                            pm_png = render_column_pm_curve_png(sheet_group["col_obj"], mat.fc_mpa, mat.fy_main_mpa, dp.clear_cover_column_mm)
+                            pm_png = _cached(
+                                f"pm_curve:{sheet_group['title']}",
+                                lambda sg=sheet_group: render_column_pm_curve_png(sg["col_obj"], mat.fc_mpa, mat.fy_main_mpa, dp.clear_cover_column_mm),
+                            )
                             story.append(RLImage(io.BytesIO(pm_png), width=avail_w * 0.88, height=avail_w * 0.44))
                             story.append(Spacer(1, 3))
                         except Exception:
                             pass
                     elif kind_key == "beam" and sheet_group.get("beam_obj") is not None:
                         try:
-                            bs_png = render_beam_section_thumbnail_png(sheet_group["beam_obj"], dp.clear_cover_beam_mm, dp.stirrup_tie_dia_mm)
+                            bs_png = _cached(
+                                f"beam_thumb:{sheet_group['title']}",
+                                lambda sg=sheet_group: render_beam_section_thumbnail_png(sg["beam_obj"], dp.clear_cover_beam_mm, dp.stirrup_tie_dia_mm),
+                            )
                             story.append(RLImage(io.BytesIO(bs_png), width=avail_w * 0.88, height=avail_w * 0.30))
                             story.append(Spacer(1, 3))
                         except Exception:
                             pass
                     elif kind_key == "footing" and sheet_group.get("footing_obj") is not None:
                         try:
-                            ftg_png = render_footing_schematic_png(sheet_group["footing_obj"])
+                            ftg_png = _cached(
+                                f"ftg_schem:{sheet_group['title']}",
+                                lambda sg=sheet_group: render_footing_schematic_png(sg["footing_obj"]),
+                            )
                             story.append(RLImage(io.BytesIO(ftg_png), width=avail_w * 0.92, height=avail_w * 0.34))
                             story.append(Spacer(1, 3))
                         except Exception:

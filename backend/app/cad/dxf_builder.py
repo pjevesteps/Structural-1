@@ -2341,6 +2341,50 @@ def build_sheets_pdf(
     c.setAuthor(resolved_sig["engineer_name"] or "Structural AI Office")
 
     msp_entities = list(doc.modelspace())
+    sheet_buckets: dict[str, list] = {sh.sheet_no: [] for sh in state.sheets}
+    sheet_intervals = [
+        (
+            sheet_bounds[sh.sheet_no][0] - 1.0,
+            sheet_bounds[sh.sheet_no][2] + 1.0,
+            sheet_buckets[sh.sheet_no],
+        )
+        for sh in state.sheets
+    ]
+    for ent in msp_entities:
+        dxftype = ent.dxftype()
+        xmin: float | None = None
+        xmax: float | None = None
+        if dxftype == "LINE":
+            p1x, p2x = ent.dxf.start.x, ent.dxf.end.x
+            xmin, xmax = (p1x, p2x) if p1x <= p2x else (p2x, p1x)
+        elif dxftype == "LWPOLYLINE":
+            pts_xy = list(ent.get_points("xy"))
+            if pts_xy:
+                xs = [px for px, _ in pts_xy]
+                xmin, xmax = min(xs), max(xs)
+        elif dxftype in ("CIRCLE", "ARC"):
+            cx = ent.dxf.center.x
+            xmin = xmax = cx
+        elif dxftype == "HATCH":
+            xs = [
+                v[0]
+                for bpath in ent.paths
+                if hasattr(bpath, "vertices") and bpath.vertices
+                for v in bpath.vertices
+            ]
+            if xs:
+                xmin, xmax = min(xs), max(xs)
+        elif dxftype == "TEXT":
+            align, p1, p2 = ent.get_placement()
+            pt = p2 if (p2 is not None and align != TextEntityAlignment.LEFT) else p1
+            xmin = xmax = pt.x
+        elif dxftype == "MTEXT":
+            xmin = xmax = ent.dxf.insert.x
+        if xmin is None:
+            continue
+        for ox_pad, x1_pad, bucket in sheet_intervals:
+            if xmax >= ox_pad and xmin <= x1_pad:
+                bucket.append(ent)
 
     for sh_meta in state.sheets:
         ox, oy, x1, y1 = sheet_bounds[sh_meta.sheet_no]
@@ -2355,7 +2399,7 @@ def build_sheets_pdf(
         def _py(y: float) -> float:
             return (y - oy) * RL_MM
 
-        for ent in msp_entities:
+        for ent in sheet_buckets[sh_meta.sheet_no]:
             dxftype = ent.dxftype()
             layer = ent.dxf.layer if hasattr(ent.dxf, "layer") else "S-TEXT"
             aci = layer_aci.get(layer, 7)

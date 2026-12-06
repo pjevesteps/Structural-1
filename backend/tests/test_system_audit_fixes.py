@@ -385,3 +385,215 @@ def test_staad_range_cap_legacy_migration_delete_cleanup_and_list_imports(tmp_pa
     storage.delete_project("LEG-01")
     assert not rep_dir.exists()
     assert not bak_dir.exists()
+
+
+def test_image_validation_and_readonly_get_downloads(tmp_path, monkeypatch):
+    import base64
+    from pydantic import ValidationError
+    from backend.app.design.rc_design import run_analysis_and_design
+    from backend.app.geometry.generator import generate_structural_model
+    from backend.app.loads.engine import generate_loads
+    from backend.app.models import (
+        Column,
+        GridLine,
+        Grids,
+        Level,
+        PinDesignSnapshotRequest,
+        ProjectInfo,
+        ProjectMaterialProperties,
+        ProjectState,
+    )
+    from backend.app.profile import EngineerProfile
+    from backend.app.sizing.engine import auto_size_members
+
+    # 1x1 valid PNG bytes
+    tiny_png = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc`\x00\x00"
+        b"\x00\x02\x00\x01\xe2!\xbc3\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    tiny_b64 = base64.b64encode(tiny_png).decode("ascii")
+    valid_url = f"data:image/png;base64,{tiny_b64}"
+
+    ok_req = PinDesignSnapshotRequest(title="Valid Map", caption="ok", image_data_url=valid_url)
+    assert ok_req.image_data_url.startswith("data:image/png;base64,")
+
+    for bad_url in (
+        "https://evil.example/xx.png",
+        "data:image/svg+xml;base64,PHN2Zy8+",
+        f"data:image/jpeg;base64,{tiny_b64}",
+        "data:image/png;base64,not_valid_base64!!!",
+    ):
+        with pytest.raises(ValidationError):
+            PinDesignSnapshotRequest(title="Bad", image_data_url=bad_url)
+
+    ok_prof = EngineerProfile(full_name="Engr. Valid", signature_image_b64=tiny_b64)
+    assert ok_prof.signature_image_b64 == tiny_b64
+    with pytest.raises(ValidationError):
+        EngineerProfile(full_name="Engr. Bad", signature_image_b64="R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+
+    # Read-only GET download endpoints must not mutate project.json or exports/
+    vol = tmp_path / "ro_dl_vol"
+    monkeypatch.setenv("DATA_DIR", str(vol))
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+
+    p = ProjectState(
+        project_info=ProjectInfo(
+            project_id="RO-DL-01",
+            project_name="ReadOnly DL",
+            location="Manila",
+            materials=ProjectMaterialProperties(fc_mpa=28.0, fy_mpa=415.0, concrete_density_kn_m3=23.54),
+        ),
+        levels=[Level(id="BASE", elevation_m=0.0), Level(id="2F", elevation_m=3.5)],
+        grids=Grids(
+            x_grids=[GridLine(label="A", coord_m=0.0), GridLine(label="B", coord_m=4.0)],
+            y_grids=[GridLine(label="1", coord_m=0.0), GridLine(label="2", coord_m=4.0)],
+        ),
+        columns=[
+            Column(id="C-A1", grid="A-1", floor_level="2F", x_m=0.0, y_m=0.0, width_mm=350, depth_mm=350),
+            Column(id="C-B1", grid="B-1", floor_level="2F", x_m=4.0, y_m=0.0, width_mm=350, depth_mm=350),
+            Column(id="C-A2", grid="A-2", floor_level="2F", x_m=0.0, y_m=4.0, width_mm=350, depth_mm=350),
+            Column(id="C-B2", grid="B-2", floor_level="2F", x_m=4.0, y_m=4.0, width_mm=350, depth_mm=350),
+        ],
+    )
+    p.structural_model = generate_structural_model(p)
+    p.member_sizing = auto_size_members(p)
+    p.load_generation = generate_loads(p)
+    p.analysis_design, _ = run_analysis_and_design(p)
+    storage.save_project(p)
+    client = TestClient(app)
+
+    r_std = client.get("/api/projects/RO-DL-01/staad/download")
+    assert r_std.status_code == 200
+    assert not (vol / "exports" / "RO-DL-01.std").exists()
+
+    r_dxf = client.get("/api/projects/RO-DL-01/cad/download/dxf")
+    assert r_dxf.status_code == 200
+    assert storage.load_project("RO-DL-01").cad_drawings.generated_at is None
+
+    r_csv = client.get("/api/projects/RO-DL-01/reports/download/bom-csv")
+    assert r_csv.status_code == 200
+    assert storage.load_project("RO-DL-01").reporting.bom is None
+
+
+def test_batch4_engineering_and_perf_fixes():
+    from unittest.mock import patch
+    from backend.app.design.retaining_wall import design_retaining_wall
+    from backend.app.design.secondary_elements import design_roof_truss
+    from backend.app.geometry.validator import validate_structural_model
+    from backend.app.models import (
+        AnalyticalNode,
+        Level,
+        LoadGenerationState,
+        ProjectInfo,
+        ProjectMaterialProperties,
+        ProjectState,
+        ReportState,
+        RetainingWallInput,
+        RoofTrussInput,
+        SeismicParameters,
+        SeismicSummary,
+        StructuralModelState,
+        WindParameters,
+    )
+    from backend.app.reports.bom_engine import compute_bom_summary
+    from backend.app.reports.docx_builder import build_calculation_report_docx
+    from backend.app.reports.pdf_builder import build_calculation_report_pdf
+    from backend.app.staad import build_staad_text
+
+    # 1. Roof truss bottom-chord wind uplift compression check
+    p_low = ProjectState(
+        project_info=ProjectInfo(
+            project_id="TR-UPLIFT",
+            project_name="Truss Uplift",
+            materials=ProjectMaterialProperties(fc_mpa=28.0, fy_mpa=415.0, concrete_density_kn_m3=23.54),
+        ),
+        levels=[Level(id="BASE", elevation_m=0.0)],
+        columns=[],
+        load_generation=LoadGenerationState(wind=WindParameters(basic_wind_speed_kph=120.0)),
+    )
+    p_hi = p_low.model_copy(deep=True)
+    p_hi.load_generation.wind.basic_wind_speed_kph = 380.0
+    tr_in = RoofTrussInput(truss_id="T1", span_m=12.0, truss_spacing_m=3.5, pitch_deg=12.0, truss_type="Pratt")
+    res_low = design_roof_truss(p_low, tr_in)
+    res_hi = design_roof_truss(p_hi, tr_in)
+    assert res_hi.bottom_chord_section != res_low.bottom_chord_section or res_hi.max_chord_dcr >= res_low.max_chord_dcr
+
+    # 2. Retaining wall groundwater uplift + submerged stem gamma_sub
+    rw_dry = design_retaining_wall(
+        p_low,
+        RetainingWallInput(wall_id="RW1", retained_height_m=3.2, base_width_m=2.6, water_table_height_m=0.0),
+    )
+    rw_wet = design_retaining_wall(
+        p_low,
+        RetainingWallInput(wall_id="RW1", retained_height_m=3.2, base_width_m=2.6, water_table_height_m=2.5),
+    )
+    assert rw_wet.fs_overturning < rw_dry.fs_overturning
+    assert rw_wet.fs_sliding < rw_dry.fs_sliding
+    assert rw_wet.max_toe_bearing_kpa != rw_dry.max_toe_bearing_kpa
+
+    # 3. STAAD Method B distinct PX/PZ and use_pdelta -> REPEAT LOAD
+    p_st = p_low.model_copy(deep=True)
+    p_st.levels = [Level(id="BASE", elevation_m=0.0), Level(id="2F", elevation_m=3.5)]
+    p_st.structural_model = StructuralModelState(
+        nodes=[
+            AnalyticalNode(node_id=1, x_m=0.0, y_m=0.0, z_m=0.0, floor_level="BASE", is_support=True, support_type="FIXED"),
+            AnalyticalNode(node_id=2, x_m=0.0, y_m=3.5, z_m=0.0, floor_level="2F"),
+        ],
+        members=[],
+    )
+    # Give minimal sizing + loads
+    from backend.app.models import LoadCombinationDef, MemberPropertyAssignment, MemberSizingState, SectionDefinition, AnalyticalMember
+    p_st.structural_model.members = [
+        AnalyticalMember(member_id=1, member_type="column", start_node=1, end_node=2, floor_level="2F", length_m=3.5)
+    ]
+    p_st.member_sizing = MemberSizingState(
+        sections=[SectionDefinition(section_id="C1", label="C1", category="column", width_mm=400.0, depth_mm=400.0)],
+        member_assignments=[MemberPropertyAssignment(member_id=1, section_id="C1")],
+    )
+    p_st.load_generation = LoadGenerationState(
+        generated_at="2026-12-06T00:00:00Z",
+        seismic=SeismicParameters(
+            staad_seismic_method="ubc_auto",
+            use_method_b_period=True,
+            computed_rayleigh_tx_sec=0.31,
+            computed_rayleigh_tz_sec=0.47,
+            use_pdelta=True,
+        ),
+        seismic_summary=SeismicSummary(z_factor=0.4, na=1.0, nv=1.0, ca=0.44, cv=0.64, building_height_m=3.5, period_t_sec=0.47),
+        combinations=[LoadCombinationDef(combo_id=101, name="1.4DL", design_basis="LRFD", factors={"DL": 1.4})],
+    )
+    std_txt = build_staad_text(p_st)
+    assert "PX 0.310 PZ 0.470" in std_txt
+    assert "REPEAT LOAD" in std_txt
+    assert "PDELTA " in std_txt
+
+    # 4. Shared figure_cache across DOCX + PDF builders
+    p_st.analysis_design.generated_at = "2026-12-06T00:00:00Z"
+    p_st.reporting = ReportState(bom=compute_bom_summary(p_st, p_st.reporting.bom_params))
+    cache: dict[str, object] = {}
+    from backend.app.reports import obo_visuals
+    with patch.object(obo_visuals, "render_3d_solid_rendered_png", wraps=obo_visuals.render_3d_solid_rendered_png) as spy_solid:
+        import backend.app.reports.docx_builder as db_mod
+        import backend.app.reports.pdf_builder as pb_mod
+        with patch.object(db_mod, "render_3d_solid_rendered_png", side_effect=spy_solid), patch.object(
+            pb_mod, "render_3d_solid_rendered_png", side_effect=spy_solid
+        ):
+            build_calculation_report_docx(p_st, figure_cache=cache)
+            calls_after_docx = spy_solid.call_count
+            build_calculation_report_pdf(p_st, figure_cache=cache)
+            assert spy_solid.call_count == calls_after_docx
+    assert "cover_3d" in cache
+
+    # 5. Spatial hash duplicate node check across cell boundaries (x=0.009 vs x=0.011 at tol=0.01)
+    m_dup = StructuralModelState(
+        nodes=[
+            AnalyticalNode(node_id=10, x_m=0.009, y_m=0.0, z_m=0.0, floor_level="BASE", is_support=True, support_type="FIXED"),
+            AnalyticalNode(node_id=20, x_m=0.011, y_m=0.0, z_m=0.0, floor_level="BASE", is_support=True, support_type="FIXED"),
+        ],
+        members=[],
+    )
+    issues = validate_structural_model(m_dup)
+    dup_issues = [iss for iss in issues if iss.code == "DUPLICATE_NODE"]
+    assert len(dup_issues) == 1
+    assert dup_issues[0].node_ids == [10, 20]

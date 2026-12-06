@@ -93,8 +93,9 @@ def _build_and_store_structural_report(project, profile) -> dict:
     from .pdf_builder import build_calculation_report_pdf
 
     include_bom = bool(project.reporting.options.include_bom_cost_estimate and project.reporting.bom is not None)
-    docx_bytes = build_calculation_report_docx(project, profile=profile, include_bom=include_bom)
-    pdf_bytes = build_calculation_report_pdf(project, profile=profile, include_bom=include_bom)
+    fig_cache: dict[str, object] = {}
+    docx_bytes = build_calculation_report_docx(project, profile=profile, include_bom=include_bom, figure_cache=fig_cache)
+    pdf_bytes = build_calculation_report_pdf(project, profile=profile, include_bom=include_bom, figure_cache=fig_cache)
     return persist_structural_report_artifacts(project, docx_bytes, pdf_bytes, profile=profile)
 
 

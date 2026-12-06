@@ -1,4 +1,4 @@
-from math import sqrt
+from math import floor, sqrt
 from ..models import GeometryCheckIssue, StructuralModelState
 
 
@@ -29,30 +29,46 @@ def validate_structural_model(model: StructuralModelState) -> list[GeometryCheck
     node_by_id = {n.node_id: n for n in model.nodes}
     tol = max(min(model.options.snap_tolerance_m, 0.05), 1e-4)
 
-    # 1. Duplicate coincident nodes (error)
+    # 1. Duplicate coincident nodes (error) — O(N) 3D spatial hash across 27 neighbor cells
     nodes_list = model.nodes
-    for i in range(len(nodes_list)):
-        na = nodes_list[i]
-        for j in range(i + 1, len(nodes_list)):
-            nb = nodes_list[j]
-            if _dist_3d(na, nb) < tol:
-                prim_id = min(na.node_id, nb.node_id)
-                dup_id = max(na.node_id, nb.node_id)
-                issues.append(
-                    GeometryCheckIssue(
-                        severity="error",
-                        code="DUPLICATE_NODE",
-                        message=(
-                            f"Coincident nodes N{prim_id} and N{dup_id} at "
-                            f"({na.x_m:.2f}, {na.y_m:.2f}, {na.z_m:.2f}) m."
-                        ),
-                        floor_level=na.floor_level,
-                        entity_ids=[f"N{prim_id}", f"N{dup_id}"],
-                        primary_node_id=prim_id,
-                        duplicate_node_id=dup_id,
-                        node_ids=[prim_id, dup_id],
-                    )
-                )
+    grid_buckets: dict[tuple[int, int, int], list] = {}
+    dup_pairs: set[tuple[int, int]] = set()
+    dup_records: list[tuple[int, int, object]] = []
+    inv_tol = 1.0 / tol
+    for nb in nodes_list:
+        cx = floor(nb.x_m * inv_tol)
+        cy = floor(nb.y_m * inv_tol)
+        cz = floor(nb.z_m * inv_tol)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    for na in grid_buckets.get((cx + dx, cy + dy, cz + dz), ()):
+                        if _dist_3d(na, nb) < tol:
+                            prim_id = min(na.node_id, nb.node_id)
+                            dup_id = max(na.node_id, nb.node_id)
+                            pair = (prim_id, dup_id)
+                            if pair not in dup_pairs:
+                                dup_pairs.add(pair)
+                                ref_node = na if na.node_id == prim_id else nb
+                                dup_records.append((prim_id, dup_id, ref_node))
+        grid_buckets.setdefault((cx, cy, cz), []).append(nb)
+
+    for prim_id, dup_id, na in sorted(dup_records, key=lambda r: (r[0], r[1])):
+        issues.append(
+            GeometryCheckIssue(
+                severity="error",
+                code="DUPLICATE_NODE",
+                message=(
+                    f"Coincident nodes N{prim_id} and N{dup_id} at "
+                    f"({na.x_m:.2f}, {na.y_m:.2f}, {na.z_m:.2f}) m."
+                ),
+                floor_level=na.floor_level,
+                entity_ids=[f"N{prim_id}", f"N{dup_id}"],
+                primary_node_id=prim_id,
+                duplicate_node_id=dup_id,
+                node_ids=[prim_id, dup_id],
+            )
+        )
 
     # 2. Zero-length / invalid / duplicate members (error) & long beams (warning)
     seen_pairs: dict[tuple[int, int], int] = {}

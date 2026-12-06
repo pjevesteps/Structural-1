@@ -1261,7 +1261,7 @@ def generate_structural_model(
                         pair = (min(bm.start_node, bm.end_node), max(bm.start_node, bm.end_node))
                         level_beam_edges.setdefault(lv.id, set()).add(pair)
                         for ep_nid in (bm.start_node, bm.end_node):
-                            ep_node = _refresh_node_map().get(ep_nid)
+                            ep_node = n_map.get(ep_nid)
                             if ep_node is None:
                                 continue
                             for host in list(_same_floor_beams(lv)):
@@ -1269,8 +1269,8 @@ def generate_structural_model(
                                     continue
                                 if ep_nid in (host.start_node, host.end_node):
                                     continue
-                                hu = _refresh_node_map().get(host.start_node)
-                                hv = _refresh_node_map().get(host.end_node)
+                                hu = n_map.get(host.start_node)
+                                hv = n_map.get(host.end_node)
                                 if hu is None or hv is None:
                                     continue
                                 dx = hv.x_m - hu.x_m

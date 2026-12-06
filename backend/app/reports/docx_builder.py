@@ -260,10 +260,17 @@ def build_calculation_report_docx(
     project: ProjectState,
     profile: EngineerProfile | None = None,
     include_bom: bool | None = None,
+    figure_cache: dict[str, object] | None = None,
 ) -> bytes:
     """Build permit-ready Structural Calculation Report & BOM as DOCX bytes."""
     rep = project.reporting
     opts = rep.options
+    fig_cache = figure_cache if figure_cache is not None else {}
+
+    def _cached(key: str, fn):
+        if key not in fig_cache:
+            fig_cache[key] = fn()
+        return fig_cache[key]
     should_include_bom = opts.include_bom_cost_estimate if include_bom is None else bool(include_bom)
     bom = None
     if should_include_bom:
@@ -355,7 +362,7 @@ def build_calculation_report_docx(
 
         if sm.nodes:
             try:
-                cover_3d = render_3d_solid_rendered_png(project, cover_mode=True)
+                cover_3d = _cached("cover_3d", lambda: render_3d_solid_rendered_png(project, cover_mode=True))
                 p_img = doc.add_paragraph()
                 p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p_img.add_run().add_picture(io.BytesIO(cover_3d), width=Inches(6.2))
@@ -490,7 +497,7 @@ def build_calculation_report_docx(
         if opts.include_detailing_plates:
             doc.add_page_break()
             _add_section_heading(doc, "B. STANDARD RC DETAILING BEST-PRACTICE PLATES (INCORRECT vs. CORRECT)")
-            for plate_caption, plate_png in render_detailing_plates_pngs():
+            for plate_caption, plate_png in _cached("detailing_plates", render_detailing_plates_pngs):
                 p_pl = doc.add_paragraph()
                 p_pl.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p_pl.add_run().add_picture(io.BytesIO(plate_png), width=Inches(6.6))
@@ -517,8 +524,8 @@ def build_calculation_report_docx(
             _add_section_heading(doc, "D. 3D ANALYTICAL MODEL, BENDING DIAGRAMS & SECTION LOCATION MAPS")
             try:
                 for fig_cap, fig_png in [
-                    ("Figure D.1 — 3D Line Model of the Building", render_3d_line_model_png(project)),
-                    ("Figure D.2 — 3D Rendered Solid Model of the Building", render_3d_solid_rendered_png(project, cover_mode=False)),
+                    ("Figure D.1 — 3D Line Model of the Building", _cached("3d_line", lambda: render_3d_line_model_png(project))),
+                    ("Figure D.2 — 3D Rendered Solid Model of the Building", _cached("3d_solid", lambda: render_3d_solid_rendered_png(project, cover_mode=False))),
                 ]:
                     p_f = doc.add_paragraph()
                     p_f.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -538,7 +545,7 @@ def build_calculation_report_docx(
                     start=3,
                 ):
                     try:
-                        bmd_png = render_3d_bending_moment_png(project, combo_lbl, mode=bmd_mode)
+                        bmd_png = _cached(f"bmd:{bmd_mode}:{combo_lbl}", lambda lbl=combo_lbl, md=bmd_mode: render_3d_bending_moment_png(project, lbl, mode=md))
                         p_b = doc.add_paragraph()
                         p_b.alignment = WD_ALIGN_PARAGRAPH.CENTER
                         p_b.add_run().add_picture(io.BytesIO(bmd_png), width=Inches(6.4))
@@ -547,7 +554,7 @@ def build_calculation_report_docx(
                         pass
 
                 max_hi = 16 if opts.appendix_depth == "full_obo" else 8
-                hi_figs = build_section_highlight_figures(project, max_groups=max_hi)
+                hi_figs = _cached(f"section_highlights:{max_hi}", lambda mh=max_hi: build_section_highlight_figures(project, max_groups=mh))
                 if hi_figs:
                     doc.add_page_break()
                     _add_subheading(doc, "Per-Section Highlighted 3D Member Location Maps (2-Up Compact Grid)")
@@ -577,7 +584,7 @@ def build_calculation_report_docx(
                 max_plans = len(beam_floors) if opts.appendix_depth == "full_obo" else min(2, len(beam_floors))
                 for fl_lvl in beam_floors[:max_plans]:
                     try:
-                        fp_png = render_2d_key_framing_plan_png(project, fl_lvl)
+                        fp_png = _cached(f"2d_framing:{fl_lvl}", lambda fl=fl_lvl: render_2d_key_framing_plan_png(project, fl))
                         p_fp = doc.add_paragraph()
                         p_fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
                         p_fp.add_run().add_picture(io.BytesIO(fp_png), width=Inches(6.4))
@@ -586,7 +593,7 @@ def build_calculation_report_docx(
                         pass
                 if ad.footing_designs or ad.combined_footing_designs or ad.retaining_wall_designs or ad.mat_foundation_design:
                     try:
-                        ftg_plan_png = render_2d_foundation_plan_png(project)
+                        ftg_plan_png = _cached("2d_foundation", lambda: render_2d_foundation_plan_png(project))
                         p_ft = doc.add_paragraph()
                         p_ft.alignment = WD_ALIGN_PARAGRAPH.CENTER
                         p_ft.add_run().add_picture(io.BytesIO(ftg_plan_png), width=Inches(6.4))
@@ -848,7 +855,7 @@ def build_calculation_report_docx(
 
     if opts.include_engineering_charts and (ad.story_drifts or (lg.seismic_summary and lg.seismic_summary.stories)):
         try:
-            chart_png = render_seismic_drift_and_shear_charts_png(project)
+            chart_png = _cached("seismic_charts", lambda: render_seismic_drift_and_shear_charts_png(project))
             p_ch = doc.add_paragraph()
             p_ch.alignment = WD_ALIGN_PARAGRAPH.CENTER
             p_ch.add_run().add_picture(io.BytesIO(chart_png), width=Inches(6.5))
@@ -964,20 +971,22 @@ def build_calculation_report_docx(
             )
 
     _add_subheading(doc, "4.3 3D Structural Model, Applied Loads & Displaced Shape")
-    for fig_title, fig_caption, fig_fn in (
+    for fig_key, fig_title, fig_caption, fig_fn in (
         (
+            "3d_model_loads",
             "Figure 4.1 · 3D Structural Model & Applied Loads (Isometric View)",
             "Isometric analytical wireframe showing columns, beams, slab panels, foundations, retaining walls, and representative NSCP 2015 gravity/lateral load vectors.",
             render_3d_model_and_loads_png,
         ),
         (
+            "3d_displaced",
             "Figure 4.2 · 3D Displaced Shape & Story Drift Envelope (Isometric View)",
             "Scaled lateral displaced shape overlaid on dashed undeformed reference geometry using NSCP 2015 Sec. 208.6.4 story drift envelopes.",
             render_3d_displaced_shape_png,
         ),
     ):
         try:
-            png_bytes = fig_fn(project)
+            png_bytes = _cached(fig_key, lambda fn=fig_fn: fn(project))
             if png_bytes:
                 p_ft = doc.add_paragraph()
                 p_ft.paragraph_format.space_before = Pt(4)
@@ -1368,7 +1377,10 @@ def build_calculation_report_docx(
                 if opts.include_engineering_charts:
                     if kind_key == "column" and sheet_group.get("col_obj") is not None:
                         try:
-                            pm_png = render_column_pm_curve_png(sheet_group["col_obj"], mat.fc_mpa, mat.fy_main_mpa, dp.clear_cover_column_mm)
+                            pm_png = _cached(
+                                f"pm_curve:{sheet_group['title']}",
+                                lambda sg=sheet_group: render_column_pm_curve_png(sg["col_obj"], mat.fc_mpa, mat.fy_main_mpa, dp.clear_cover_column_mm),
+                            )
                             p_pm = doc.add_paragraph()
                             p_pm.alignment = WD_ALIGN_PARAGRAPH.CENTER
                             p_pm.add_run().add_picture(io.BytesIO(pm_png), width=Inches(5.8))
@@ -1376,7 +1388,10 @@ def build_calculation_report_docx(
                             pass
                     elif kind_key == "beam" and sheet_group.get("beam_obj") is not None:
                         try:
-                            bs_png = render_beam_section_thumbnail_png(sheet_group["beam_obj"], dp.clear_cover_beam_mm, dp.stirrup_tie_dia_mm)
+                            bs_png = _cached(
+                                f"beam_thumb:{sheet_group['title']}",
+                                lambda sg=sheet_group: render_beam_section_thumbnail_png(sg["beam_obj"], dp.clear_cover_beam_mm, dp.stirrup_tie_dia_mm),
+                            )
                             p_bs = doc.add_paragraph()
                             p_bs.alignment = WD_ALIGN_PARAGRAPH.CENTER
                             p_bs.add_run().add_picture(io.BytesIO(bs_png), width=Inches(5.8))
@@ -1384,7 +1399,10 @@ def build_calculation_report_docx(
                             pass
                     elif kind_key == "footing" and sheet_group.get("footing_obj") is not None:
                         try:
-                            ftg_png = render_footing_schematic_png(sheet_group["footing_obj"])
+                            ftg_png = _cached(
+                                f"ftg_schem:{sheet_group['title']}",
+                                lambda sg=sheet_group: render_footing_schematic_png(sg["footing_obj"]),
+                            )
                             p_fs = doc.add_paragraph()
                             p_fs.alignment = WD_ALIGN_PARAGRAPH.CENTER
                             p_fs.add_run().add_picture(io.BytesIO(ftg_png), width=Inches(6.0))
