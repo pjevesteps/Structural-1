@@ -718,7 +718,34 @@ class PinDesignSnapshotRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(min_length=1, max_length=200)
     caption: str = ""
-    image_data_url: str = Field(min_length=10)
+    image_data_url: str = Field(min_length=10, max_length=2_500_000)
+
+    @field_validator("image_data_url")
+    @classmethod
+    def _validate_image_data_url(cls, value: str) -> str:
+        import base64
+
+        raw = str(value or "").strip()
+        lower = raw.lower()
+        if not (
+            lower.startswith("data:image/png;base64,")
+            or lower.startswith("data:image/jpeg;base64,")
+            or lower.startswith("data:image/jpg;base64,")
+        ):
+            raise ValueError("image_data_url must be a base64 PNG or JPEG data URL.")
+        b64_part = raw.split(",", 1)[1].strip()
+        try:
+            decoded = base64.b64decode(b64_part, validate=True)
+        except Exception as exc:
+            raise ValueError("image_data_url contains invalid base64 data.") from exc
+        if len(decoded) < 16:
+            raise ValueError("image_data_url decoded payload is too small.")
+        if lower.startswith("data:image/png;base64,"):
+            if not decoded.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise ValueError("image_data_url header claims PNG but magic bytes do not match.")
+        elif not decoded.startswith(b"\xff\xd8\xff"):
+            raise ValueError("image_data_url header claims JPEG but magic bytes do not match.")
+        return raw
 
 
 class SoilInvestigationParams(BaseModel):

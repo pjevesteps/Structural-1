@@ -67,14 +67,15 @@ def download_cad_dwg(project_id: str):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
-    if project.cad_drawings.generated_at is None:
-        project.cad_drawings = state
-        storage.save_project(project)
-
+    dwg_version = (
+        project.cad_drawings.options.dwg_version
+        if project.cad_drawings.generated_at is not None
+        else state.options.dwg_version
+    )
     try:
         dwg_bytes = convert_dxf_to_dwg(
             dxf_bytes,
-            dwg_version=project.cad_drawings.options.dwg_version,
+            dwg_version=dwg_version,
         )
     except DwgConverterUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
@@ -97,13 +98,9 @@ def download_cad_dxf(project_id: str):
     project = _load_or_404(project_id)
     profile = load_engineer_profile()
     try:
-        dxf_bytes, state = build_dxf_bytes(project, profile=profile)
+        dxf_bytes, _ = build_dxf_bytes(project, profile=profile)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-
-    if project.cad_drawings.generated_at is None:
-        project.cad_drawings = state
-        storage.save_project(project)
 
     return Response(
         content=dxf_bytes,

@@ -80,10 +80,10 @@ def _apply_signatory(project, signatory: EngineerSignatory | None) -> EngineerSi
 
 
 def _ensure_report_ready(project):
+    """Populate in-memory report state for read-only GET downloads without mutating project JSON."""
     if project.reporting.bom is None:
         try:
             project.reporting = generate_report_state(project)
-            storage.save_project(project)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 

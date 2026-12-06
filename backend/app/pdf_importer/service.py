@@ -147,8 +147,7 @@ def _append_audit(project_id: str, doc_id: str, event: str, details: dict | None
 def _save_state(state: ImportDocumentState) -> None:
     state.updated_at = _utc_now()
     path = _state_path(state.project_id, state.doc_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(state.model_dump_json(indent=2), encoding="utf-8")
+    storage.atomic_write_text(path, state.model_dump_json(indent=2), prefix=f".{state.doc_id}_")
 
 
 def _load_state(project_id: str, doc_id: str) -> ImportDocumentState:

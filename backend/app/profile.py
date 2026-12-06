@@ -12,7 +12,7 @@ from typing import Any, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .models import EngineerSignatory
-from .storage import get_active_data_dir
+from .storage import atomic_write_text, get_active_data_dir
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +81,15 @@ class EngineerProfile(BaseModel):
             return ""
         return value
 
+    @field_validator("signature_image_b64", "firm_logo_b64", "prc_id_image_b64", "ptr_receipt_image_b64")
+    @classmethod
+    def _validate_image_payload(cls, value: str) -> str:
+        if not value:
+            return ""
+        if decode_signature_image_bytes(value) is None:
+            raise ValueError("Uploaded image must be valid base64-encoded PNG or JPEG bytes.")
+        return value
+
 
 def _profile_path() -> Path:
     return get_active_data_dir() / PROFILE_FILENAME
@@ -103,30 +112,8 @@ def save_engineer_profile(profile: EngineerProfile) -> EngineerProfile:
     """Atomically save the active user's EngineerProfile as UTF-8 JSON."""
     validated = EngineerProfile.model_validate(profile.model_dump())
     target_path = _profile_path()
-    target_path.parent.mkdir(parents=True, exist_ok=True)
-
-    tmp_path: Optional[Path] = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=str(target_path.parent),
-            prefix=".engineer_profile_",
-            suffix=".tmp",
-            delete=False,
-        ) as fh:
-            tmp_path = Path(fh.name)
-            fh.write(validated.model_dump_json(indent=2))
-            fh.flush()
-        os.replace(str(tmp_path), str(target_path))
-        tmp_path = None
-        return validated
-    finally:
-        if tmp_path is not None and tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
+    atomic_write_text(target_path, validated.model_dump_json(indent=2), prefix=".engineer_profile_")
+    return validated
 
 
 def _flatten_line(value: str) -> str:

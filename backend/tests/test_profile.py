@@ -98,6 +98,7 @@ def test_profile_isolated_per_user_when_auth_enabled(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTH_ENABLED", "true")
     monkeypatch.setenv("AUTH_SECRET", "profile-test-secret-0123456789")
     monkeypatch.setenv("BETA_USERS", "alice:apass,bob:bpass")
+    monkeypatch.setenv("AUTH_ROLES", "alice:engineer,bob:engineer")
 
     alice = TestClient(app)
     bob = TestClient(app)

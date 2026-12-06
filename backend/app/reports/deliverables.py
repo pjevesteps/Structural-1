@@ -48,8 +48,7 @@ def load_deliverables_metadata(project_id: str) -> dict[str, Any]:
 
 def save_deliverables_metadata(project_id: str, meta: dict[str, Any]) -> None:
     path = _metadata_path(project_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(meta, indent=2, sort_keys=True), encoding="utf-8")
+    storage.atomic_write_text(path, json.dumps(meta, indent=2, sort_keys=True), prefix=".meta_")
 
 
 def compute_report_fingerprint(
@@ -216,22 +215,23 @@ def persist_structural_report_artifacts(
     """Write DOCX & PDF artifacts and update ONLY structural_report metadata (never touches BOM)."""
     pid = project.project_info.project_id
     docx_path, pdf_path = report_artifact_paths(pid)
-    docx_path.write_bytes(docx_bytes)
-    pdf_path.write_bytes(pdf_bytes)
+    with storage._STORAGE_WRITE_LOCK:
+        storage.atomic_write_bytes(docx_path, docx_bytes, prefix=".docx_")
+        storage.atomic_write_bytes(pdf_path, pdf_bytes, prefix=".pdf_")
 
-    meta = load_deliverables_metadata(pid)
-    now = _utc_now()
-    fp = compute_report_fingerprint(project, profile)
-    meta["structural_report"] = {
-        "generated_at": now,
-        "fingerprint": fp,
-        "docx_filename": docx_path.name,
-        "pdf_filename": pdf_path.name,
-        "docx_size_bytes": len(docx_bytes),
-        "pdf_size_bytes": len(pdf_bytes),
-    }
-    save_deliverables_metadata(pid, meta)
-    return meta["structural_report"]
+        meta = load_deliverables_metadata(pid)
+        now = _utc_now()
+        fp = compute_report_fingerprint(project, profile)
+        meta["structural_report"] = {
+            "generated_at": now,
+            "fingerprint": fp,
+            "docx_filename": docx_path.name,
+            "pdf_filename": pdf_path.name,
+            "docx_size_bytes": len(docx_bytes),
+            "pdf_size_bytes": len(pdf_bytes),
+        }
+        save_deliverables_metadata(pid, meta)
+        return meta["structural_report"]
 
 
 def persist_bom_artifact(
@@ -243,19 +243,20 @@ def persist_bom_artifact(
     pid = project.project_info.project_id
     csv_path = bom_artifact_path(pid)
     csv_bytes = csv_text.encode("utf-8")
-    csv_path.write_bytes(csv_bytes)
+    with storage._STORAGE_WRITE_LOCK:
+        storage.atomic_write_bytes(csv_path, csv_bytes, prefix=".bom_")
 
-    meta = load_deliverables_metadata(pid)
-    now = _utc_now()
-    fp = compute_bom_fingerprint(project, profile)
-    meta["bom"] = {
-        "generated_at": now,
-        "fingerprint": fp,
-        "csv_filename": csv_path.name,
-        "csv_size_bytes": len(csv_bytes),
-    }
-    save_deliverables_metadata(pid, meta)
-    return meta["bom"]
+        meta = load_deliverables_metadata(pid)
+        now = _utc_now()
+        fp = compute_bom_fingerprint(project, profile)
+        meta["bom"] = {
+            "generated_at": now,
+            "fingerprint": fp,
+            "csv_filename": csv_path.name,
+            "csv_size_bytes": len(csv_bytes),
+        }
+        save_deliverables_metadata(pid, meta)
+        return meta["bom"]
 
 
 def get_deliverables_status(

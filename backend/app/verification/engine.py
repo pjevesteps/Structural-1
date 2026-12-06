@@ -829,11 +829,11 @@ def load_verification_history() -> list[dict[str, Any]]:
 
 
 def _save_verification_history(entries: list[dict[str, Any]]) -> None:
+    from .. import storage
+
     path = _history_path()
     trimmed = entries[:HISTORY_MAX_ENTRIES]
-    tmp_path = path.with_suffix(".json.tmp")
-    tmp_path.write_text(json.dumps(trimmed, indent=2), encoding="utf-8")
-    os.replace(tmp_path, path)
+    storage.atomic_write_text(path, json.dumps(trimmed, indent=2), prefix=".vv_hist_")
 
 
 def evaluate_release_gate(

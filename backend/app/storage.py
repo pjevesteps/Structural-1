@@ -212,31 +212,25 @@ def _rotate_backup(target: Path, project_id: str, keep: int = 3) -> None:
         logger.debug("Backup rotation skipped for %s: %s", project_id, exc)
 
 
-def save_project(project: ProjectState):
+def atomic_write_bytes(target: Path, data: bytes, prefix: str | None = None) -> None:
     """
-    Atomically persist ProjectState JSON (temp file + fsync + os.replace) with rolling
-    backup rotation and structured JSONL audit logging.
+    Atomically write raw bytes to `target` using _STORAGE_WRITE_LOCK, temp file,
+    flush + fsync, and os.replace() to prevent torn writes or partial reads.
     """
-    pid = project.project_info.project_id
-    target = project_path(pid)
     target.parent.mkdir(parents=True, exist_ok=True)
-    payload_str = project.model_dump_json(indent=2)
-
+    file_prefix = prefix or f".{target.stem}_"
     with _STORAGE_WRITE_LOCK:
-        _rotate_backup(target, pid, keep=3)
-
         tmp_path: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
+                mode="wb",
                 dir=str(target.parent),
-                prefix=f".{pid}_",
+                prefix=file_prefix,
                 suffix=".tmp",
                 delete=False,
             ) as fh:
                 tmp_path = Path(fh.name)
-                fh.write(payload_str)
+                fh.write(data)
                 fh.flush()
                 try:
                     os.fsync(fh.fileno())
@@ -250,6 +244,31 @@ def save_project(project: ProjectState):
                     tmp_path.unlink()
                 except OSError:
                     pass
+
+
+def atomic_write_text(
+    target: Path,
+    content: str,
+    encoding: str = "utf-8",
+    prefix: str | None = None,
+) -> None:
+    """Atomically write UTF-8 (or specified encoding) text to `target`."""
+    atomic_write_bytes(target, content.encode(encoding), prefix=prefix)
+
+
+def save_project(project: ProjectState):
+    """
+    Atomically persist ProjectState JSON (temp file + fsync + os.replace) with rolling
+    backup rotation and structured JSONL audit logging.
+    """
+    pid = project.project_info.project_id
+    target = project_path(pid)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload_bytes = project.model_dump_json(indent=2).encode("utf-8")
+
+    with _STORAGE_WRITE_LOCK:
+        _rotate_backup(target, pid, keep=3)
+        atomic_write_bytes(target, payload_bytes, prefix=f".{pid}_")
 
     _append_audit_event(
         "save_project",

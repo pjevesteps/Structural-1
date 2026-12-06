@@ -11,7 +11,7 @@ from ..models import (
     SeismicParameters,
     WindParameters,
 )
-from ..staad import write_staad_preview
+from ..staad import build_staad_text
 from .engine import generate_loads
 from .validator import validate_loads
 
@@ -114,14 +114,13 @@ def approve_loads(project_id: str):
 @router.get("/staad/download")
 def download_staad_file(project_id: str):
     project = _load_or_404(project_id)
-    dest = storage.get_exports_dir() / f"{project_id}.std"
     try:
-        result = write_staad_preview(project, dest)
+        std_text = build_staad_text(project)
     except KeyError as exc:
         raise HTTPException(status_code=422, detail=f"Invalid geometry reference: {exc}")
 
     return PlainTextResponse(
-        content=result["std_preview"],
+        content=std_text,
         media_type="text/plain; charset=utf-8",
         headers={
             "Content-Disposition": f'attachment; filename="{project_id}.std"',
