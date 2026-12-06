@@ -681,10 +681,15 @@ def design_columns(
         if chosen_dcr > 1.0:
             notes.append("Biaxial P-M demand exceeds capacity at max reinforcement; increase column section")
 
-        # Shear & SMRF tie confinement
-        d_mm = max(50.0, max(b_mm, h_mm) - params.clear_cover_column_mm - ds - 0.5 * chosen_db)
-        nu_n = max(0.0, env.pu_min_kn * 1000.0)
-        vc_kn = 0.17 * (1.0 + nu_n / (14.0 * ag)) * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
+        # Shear & SMRF tie confinement (NSCP 422.5.6.1 / 422.5.7.1 axial tension reduction)
+        d_mm = max(50.0, min(b_mm, h_mm) - params.clear_cover_column_mm - ds - 0.5 * chosen_db)
+        nu_n = env.pu_min_kn * 1000.0
+        axial_mod = (
+            (1.0 + nu_n / (14.0 * ag))
+            if nu_n >= 0.0
+            else max(0.0, 1.0 + nu_n / (3.5 * ag))
+        )
+        vc_kn = 0.17 * axial_mod * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
         s_conf = max(50, int(math.floor(min(min(b_mm, h_mm) / 4.0, 6.0 * chosen_db, 100.0) / 25.0) * 25))
         s_mid = max(75, int(math.floor(min(6.0 * chosen_db, 150.0) / 25.0) * 25))
         vs_prov_kn = (av * fyt * d_mm / s_conf) / 1000.0

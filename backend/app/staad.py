@@ -222,6 +222,12 @@ def _append_phase5_loads(lines: list[str], project: ProjectState) -> None:
     if seis.staad_seismic_method == "ubc_auto" and seis_sum is not None:
         styp = _SOIL_STYP.get(seis.soil_profile, 4)
         period_t = max(seis_sum.period_t_sec, 0.05)
+        if seis.use_method_b_period:
+            px_t = max(seis.computed_rayleigh_tx_sec or period_t, 0.05)
+            pz_t = max(seis.computed_rayleigh_tz_sec or period_t, 0.05)
+        else:
+            px_t = period_t
+            pz_t = period_t
         lines.append("DEFINE UBC LOAD")
         lines.append(
             f"ZONE {seis_sum.z_factor:.2f} I {seis.importance_factor_i:.2f} "
@@ -229,7 +235,7 @@ def _append_phase5_loads(lines: list[str], project: ProjectState) -> None:
         )
         lines.append(
             f"NA {seis_sum.na:.3f} NV {seis_sum.nv:.3f} CT {seis.ct_coeff:.4f} "
-            f"PX {period_t:.3f} PZ {period_t:.3f}"
+            f"PX {px_t:.3f} PZ {pz_t:.3f}"
         )
 
     # 4. Primary Load Cases — SEISMIC FIRST (STAAD-safe ordering)
@@ -349,7 +355,7 @@ def _append_phase5_loads(lines: list[str], project: ProjectState) -> None:
                 pair_tokens.append(f"{ref_id} {factor:.3f}")
         if not pair_tokens:
             continue
-        if opts.use_repeat_load_combos:
+        if opts.use_repeat_load_combos or seis.use_pdelta:
             lines.append(f"LOAD {combo.combo_id} LOADTYPE None TITLE {combo.name}")
             lines.append("REPEAT LOAD")
             lines.extend(_wrap_staad_tokens(pair_tokens))

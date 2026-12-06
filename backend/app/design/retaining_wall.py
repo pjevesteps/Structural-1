@@ -125,6 +125,18 @@ def design_retaining_wall(
     v_with_surch = v_total + w_surch
     m_res = w_stem * x_stem + w_base * x_base + w_soil * x_soil
 
+    if hw > 1e-4:
+        # Triangular hydrostatic base uplift (gamma_w * hw at heel tapering to 0 at toe)
+        u_base = 0.5 * gamma_w * hw * b_base
+        x_uplift = (2.0 / 3.0) * b_base
+        v_eff = max(1.0, v_total - u_base)
+        v_with_surch_eff = max(1.0, v_with_surch - u_base)
+        m_res_eff = max(0.0, m_res - u_base * x_uplift)
+    else:
+        v_eff = v_total
+        v_with_surch_eff = v_with_surch
+        m_res_eff = m_res
+
     m_ot_static = (
         p_soil_kn * y_soil
         + p_water_kn * (hw / 3.0 if hw > 0 else 0.0)
@@ -132,8 +144,8 @@ def design_retaining_wall(
     )
     m_ot_seismic = m_ot_static + p_seis_inc_kn * (0.6 * h_total)
 
-    fs_ot_static = m_res / max(m_ot_static, 1e-6)
-    fs_ot_seis = m_res / max(m_ot_seismic, 1e-6)
+    fs_ot_static = m_res_eff / max(m_ot_static, 1e-6)
+    fs_ot_seis = m_res_eff / max(m_ot_seismic, 1e-6)
 
     mu_base = math.tan(math.radians(2.0 * inp.friction_angle_deg / 3.0))
     kp = (1.0 + math.sin(phi_rad)) / max(1.0 - math.sin(phi_rad), 1e-6)
@@ -142,36 +154,54 @@ def design_retaining_wall(
     p_passive_kn = 0.5 * (0.5 * kp * gamma_s * (h_toe_embed ** 2))
     # Restrained basement slab at top carries ~35% of lateral thrust as a propped cantilever
     base_thrust_ratio = 0.65 if inp.is_restrained_top else 1.0
-    v_res_slide = mu_base * v_total + p_passive_kn
+    v_res_slide = mu_base * v_eff + p_passive_kn
     fs_sl_static = v_res_slide / max(base_thrust_ratio * p_static_kn, 1e-6)
     fs_sl_seis = v_res_slide / max(base_thrust_ratio * (p_static_kn + p_seis_inc_kn), 1e-6)
 
-    # Toe bearing pressure (service static)
-    x_net = (m_res + w_surch * x_surch - m_ot_static) / max(v_with_surch, 1e-6)
+    # Toe bearing pressure (service static, net of hydrostatic base uplift)
+    x_net = (m_res_eff + w_surch * x_surch - m_ot_static) / max(v_with_surch_eff, 1e-6)
     ecc = abs(0.5 * b_base - x_net)
     if ecc <= b_base / 6.0:
-        q_toe = (v_with_surch / b_base) * (1.0 + 6.0 * ecc / b_base)
+        q_toe = (v_with_surch_eff / b_base) * (1.0 + 6.0 * ecc / b_base)
     else:
-        q_toe = (2.0 * v_with_surch) / max(3.0 * x_net, 0.15 * b_base)
+        q_toe = (2.0 * v_with_surch_eff) / max(3.0 * x_net, 0.15 * b_base)
 
-    # Stem structural design (LRFD 1.6*H)
-    p_stem_soil = 0.5 * k_lat * gamma_s * (h_stem ** 2)
+    # Stem structural design (LRFD 1.6*H) — use gamma_sub below water table so soil+water aren't double-counted
+    hw_stem = max(0.0, hw - t_base)
+    if hw_stem <= 1e-4:
+        p_stem_soil = 0.5 * k_lat * gamma_s * (h_stem ** 2)
+        m_stem_soil_cant = p_stem_soil * (h_stem / 3.0)
+    else:
+        h_stem_dry = max(0.0, h_stem - hw_stem)
+        p1_s = k_lat * gamma_s * h_stem_dry
+        p2_s = p1_s + k_lat * gamma_sub * hw_stem
+        p_stem_soil = 0.5 * p1_s * h_stem_dry + 0.5 * (p1_s + p2_s) * hw_stem
+        m_stem_soil_cant = (
+            0.5 * p1_s * h_stem_dry * (hw_stem + h_stem_dry / 3.0)
+            + p1_s * hw_stem * (0.5 * hw_stem)
+            + 0.5 * max(0.0, p2_s - p1_s) * hw_stem * (hw_stem / 3.0)
+        )
     p_stem_surch = k_lat * inp.surcharge_kpa * h_stem
-    p_stem_water = 0.5 * gamma_w * (max(0.0, hw - t_base) ** 2)
+    p_stem_water = 0.5 * gamma_w * (hw_stem ** 2)
     if inp.is_restrained_top:
-        # Propped cantilever (fixed base, pinned at ground floor slab): M_base = w*L^2/15 + q*L^2/8
-        mu_stem_stat = 1.6 * (
+        # Propped cantilever (fixed base, pinned at ground floor slab): M_base = 0.4 * M_cant for triangular/trapezoidal
+        m_soil_propped = (
             (k_lat * gamma_s * (h_stem ** 3)) / 15.0
+            if hw_stem <= 1e-4
+            else 0.4 * m_stem_soil_cant
+        )
+        mu_stem_stat = 1.6 * (
+            m_soil_propped
             + (k_lat * inp.surcharge_kpa * (h_stem ** 2)) / 8.0
-            + (gamma_w * (max(0.0, hw - t_base) ** 3)) / 15.0
+            + (gamma_w * (hw_stem ** 3)) / 15.0
         )
         vu_stem = 1.6 * (0.65 * p_stem_soil + 0.625 * p_stem_surch + 0.65 * p_stem_water)
     else:
         # Free cantilever stem
         mu_stem_stat = 1.6 * (
-            p_stem_soil * (h_stem / 3.0)
+            m_stem_soil_cant
             + p_stem_surch * (0.5 * h_stem)
-            + p_stem_water * (max(0.0, hw - t_base) / 3.0)
+            + p_stem_water * (hw_stem / 3.0)
         )
         vu_stem = 1.6 * (p_stem_soil + p_stem_surch + p_stem_water)
 

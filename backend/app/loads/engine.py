@@ -1061,7 +1061,7 @@ def generate_loads(
             continue
 
         lvl_primary = [
-            m for m in lvl_beams_all if m.member_type == "primary_beam"
+            m for m in lvl_beams_all if m.member_type in ("primary_beam", "edge_beam")
         ]
         if not lvl_primary:
             continue
@@ -1135,8 +1135,41 @@ def generate_loads(
         ]
         if not lvl_support_beams:
             continue
+        # Transfer roof truss gravity/uplift line loads ONLY to the 2 opposite bearing eave lines
+        # perpendicular to the shorter truss span direction (avoids 4-side double-counting).
+        pts_eave = [
+            (node_by_id[nid].x_m, node_by_id[nid].z_m)
+            for m in lvl_support_beams
+            for nid in (m.start_node, m.end_node)
+            if nid in node_by_id
+        ]
+        eave_beams: list[AnalyticalMember] = []
+        if pts_eave:
+            min_x = min(p[0] for p in pts_eave)
+            max_x = max(p[0] for p in pts_eave)
+            min_z = min(p[1] for p in pts_eave)
+            max_z = max(p[1] for p in pts_eave)
+            tol_eave = 0.25
+            if (max_x - min_x) >= (max_z - min_z):
+                for m in lvl_support_beams:
+                    na = node_by_id.get(m.start_node)
+                    nb = node_by_id.get(m.end_node)
+                    if na and nb and (
+                        (abs(na.z_m - min_z) <= tol_eave and abs(nb.z_m - min_z) <= tol_eave)
+                        or (abs(na.z_m - max_z) <= tol_eave and abs(nb.z_m - max_z) <= tol_eave)
+                    ):
+                        eave_beams.append(m)
+            else:
+                for m in lvl_support_beams:
+                    na = node_by_id.get(m.start_node)
+                    nb = node_by_id.get(m.end_node)
+                    if na and nb and (
+                        (abs(na.x_m - min_x) <= tol_eave and abs(nb.x_m - min_x) <= tol_eave)
+                        or (abs(na.x_m - max_x) <= tol_eave and abs(nb.x_m - max_x) <= tol_eave)
+                    ):
+                        eave_beams.append(m)
         perim_ids = _identify_perimeter_beams(lvl_support_beams, node_by_id)
-        target_beams = [m for m in lvl_support_beams if m.member_id in perim_ids] or lvl_support_beams
+        target_beams = eave_beams or [m for m in lvl_support_beams if m.member_id in perim_ids] or lvl_support_beams
 
         w_dl = max(0.0, float(tr.w_dl_kn_m or 0.0))
         w_lr = max(0.0, float(tr.w_lr_kn_m or 0.0))

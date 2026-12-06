@@ -161,7 +161,16 @@ def evaluate_smrf_joints(
         if n.is_support or n.floor_level.startswith("FTG_"):
             continue
         inc_cols = [m for m in cols_at_node.get(n.node_id, []) if m.member_id in col_by_mid]
-        inc_beams = [m for m in beams_at_node.get(n.node_id, []) if m.member_id in beam_by_mid]
+        inc_beams = [
+            m
+            for m in beams_at_node.get(n.node_id, [])
+            if m.member_id in beam_by_mid
+            and m.member_type not in ("secondary_beam", "tie_beam")
+            and not (
+                (m.start_node == n.node_id and getattr(m, "release_start_moment", False))
+                or (m.end_node == n.node_id and getattr(m, "release_end_moment", False))
+            )
+        ]
         if not inc_cols or not inc_beams:
             continue
 
@@ -361,12 +370,30 @@ def smrf_scwb_auto_resolve_hook(
 ) -> dict:
     """
     Modular Auto-Resolve check hook for NSCP Sec. 418 SMRF SCWB & Joint Shear.
-    Flags column section IDs framing into any joint failing SCWB < 1.20 or Joint Shear DCR > 1.0.
+    Flags column section IDs framing into any joint failing SCWB < 1.20 or Joint Shear DCR > 1.0,
+    exempting roof-level (top-story) joints from SCWB-only failure per NSCP Sec. 418.7.3.2.
     """
+    node_y = {n.node_id: n.y_m for n in project.structural_model.nodes}
+    nodes_with_col_above: set[int] = set()
+    for m in project.structural_model.members:
+        if m.member_type != "column":
+            continue
+        ya = node_y.get(m.start_node)
+        yb = node_y.get(m.end_node)
+        if ya is None or yb is None:
+            continue
+        if yb > ya + 1e-4:
+            nodes_with_col_above.add(m.start_node)
+        elif ya > yb + 1e-4:
+            nodes_with_col_above.add(m.end_node)
+
     failing = [
         j
         for j in ad_state.smrf_joint_checks
-        if j.scwb_status == "FAIL" or j.joint_shear_status == "FAIL"
+        if (
+            j.joint_shear_status == "FAIL"
+            or (j.scwb_status == "FAIL" and j.joint_node_id in nodes_with_col_above)
+        )
     ]
     if not failing:
         return {}

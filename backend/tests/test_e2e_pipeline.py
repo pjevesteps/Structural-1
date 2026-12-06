@@ -61,7 +61,7 @@ def lint_staad_text(
         "SUPPORTS",
         "LOAD 1",
         "LOAD 9",
-        "LOAD COMB",
+        "LOAD_COMB_CMD",
         "ANALYSIS_CMD",
         "START CONCRETE DESIGN",
         "FINISH",
@@ -69,6 +69,13 @@ def lint_staad_text(
     analysis_matches = list(re.finditer(r"(?:PERFORM|PDELTA\s+\d+)\s+ANALYSIS", std_text))
     positions: dict[str, int] = {}
     for marker in ordered_markers:
+        if marker == "LOAD_COMB_CMD":
+            m_lc = re.search(r"\b(?:LOAD COMB|REPEAT LOAD)\b", std_text)
+            if not m_lc:
+                errors.append("Missing required STAAD block/keyword: 'LOAD COMB' or 'REPEAT LOAD'.")
+            else:
+                positions[marker] = m_lc.start()
+            continue
         if marker == "ANALYSIS_CMD":
             if not analysis_matches:
                 errors.append("Missing required STAAD analysis command: 'PERFORM ANALYSIS' or 'PDELTA <n> ANALYSIS'.")
@@ -84,7 +91,7 @@ def lint_staad_text(
     final_pa = analysis_matches[-1].start() if analysis_matches else -1
     for prev_m, next_m in zip(ordered_markers, ordered_markers[1:]):
         if prev_m in positions and next_m in positions:
-            if prev_m == "LOAD COMB" and next_m == "ANALYSIS_CMD":
+            if prev_m == "LOAD_COMB_CMD" and next_m == "ANALYSIS_CMD":
                 if positions[prev_m] > final_pa:
                     errors.append(
                         f"Block ordering violation: '{prev_m}' must precede final analysis command."

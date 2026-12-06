@@ -329,10 +329,12 @@ def design_roof_truss(project: ProjectState, inp: RoofTrussInput) -> RoofTrussDe
     mu_max = (wu_line * (span ** 2)) / 8.0
     vu_max = 0.5 * wu_line * span
 
-    # Chord axial forces at midspan & support
+    # Chord axial forces at midspan & support (gravity tension + wind uplift reversal compression)
     h_eff = max(rise, 0.35)
     pu_bot_tens = mu_max / h_eff
     pu_top_comp = pu_bot_tens / max(math.cos(pitch_rad), 0.5)
+    w_uplift_net_kpa = max(0.0, 0.9 * qz_kpa - 0.9 * dl_kpa)
+    pu_bot_comp = (((w_uplift_net_kpa * spacing * (span ** 2)) / 8.0) / h_eff) if w_uplift_net_kpa > 0.0 else 0.0
 
     # Panel count & web geometry by truss type
     n_panels = max(4, int(round(span / 1.5) // 2 * 2))
@@ -346,7 +348,12 @@ def design_roof_truss(project: ProjectState, inp: RoofTrussInput) -> RoofTrussDe
     if inp.truss_type == "Fink":
         pu_web *= 0.85
 
-    def _select_section(pu_kn: float, unbraced_mm: float, is_comp: bool) -> tuple[str, float, float]:
+    def _select_section(
+        pu_kn: float,
+        unbraced_mm: float,
+        is_comp: bool,
+        pu_rev_comp_kn: float = 0.0,
+    ) -> tuple[str, float, float]:
         best = _DOUBLE_ANGLE_CATALOG[-1]
         best_dcr = 999.0
         for label, area, r_min, wt in _DOUBLE_ANGLE_CATALOG:
@@ -356,6 +363,9 @@ def design_roof_truss(project: ProjectState, inp: RoofTrussInput) -> RoofTrussDe
                 else _aisc_tension_phi_pn_kn(area, inp.steel_fy_mpa)
             )
             dcr = pu_kn / max(cap, 1e-6)
+            if not is_comp and pu_rev_comp_kn > 1e-6:
+                rev_cap = _aisc_compression_phi_pn_kn(area, r_min, unbraced_mm, inp.steel_fy_mpa)
+                dcr = max(dcr, pu_rev_comp_kn / max(rev_cap, 1e-6))
             best = (label, area, r_min, wt)
             best_dcr = dcr
             if dcr <= 0.90:
@@ -363,7 +373,12 @@ def design_roof_truss(project: ProjectState, inp: RoofTrussInput) -> RoofTrussDe
         return best[0], round(best_dcr, 3), best[3]
 
     top_sec, top_dcr, top_wt = _select_section(pu_top_comp, chord_unbraced_mm, is_comp=True)
-    bot_sec, bot_dcr, bot_wt = _select_section(pu_bot_tens, panel_len_m * 1000.0, is_comp=False)
+    bot_sec, bot_dcr, bot_wt = _select_section(
+        pu_bot_tens,
+        panel_len_m * 1000.0,
+        is_comp=False,
+        pu_rev_comp_kn=pu_bot_comp,
+    )
     web_sec, web_dcr, web_wt = _select_section(pu_web, web_len_mm, is_comp=True)
 
     # Total steel mass for one truss (+10% gusset plates & bolts)
