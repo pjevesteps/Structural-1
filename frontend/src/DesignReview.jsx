@@ -3427,14 +3427,18 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
       {overrideModalOpen && (
         <div
           className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="override-modal-title"
           onClick={(e) => {
             if (e.target === e.currentTarget && !busy) setOverrideModalOpen(false);
           }}
         >
-          <div className="modal" ref={overrideModalRef}>
+          <div
+            className="modal"
+            ref={overrideModalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="override-modal-title"
+            tabIndex={-1}
+          >
             <div className="modal-head">
               <h2 id="override-modal-title">Release Gate is UNVERIFIED_BUILD</h2>
               <button

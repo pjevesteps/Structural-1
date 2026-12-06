@@ -528,12 +528,20 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
   useEffect(() => {
     function onKeyDown(e) {
       const tag = e.target?.tagName?.toLowerCase();
+      const isInteractive =
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        tag === "button" ||
+        tag === "a" ||
+        e.target?.getAttribute?.("role") === "button" ||
+        Boolean(e.target?.isContentEditable);
       const inInput =
         tag === "input" ||
         tag === "textarea" ||
         tag === "select" ||
         Boolean(e.target?.isContentEditable);
-      if (e.code === "Space" && !inInput) {
+      if (e.code === "Space" && !isInteractive) {
         e.preventDefault();
         setSpacePressed(true);
       }
@@ -581,11 +589,17 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
       if (e.code === "Space") setSpacePressed(false);
       if (e.key === "Shift") setShiftPressed(false);
     }
+    function onWindowBlur() {
+      setSpacePressed(false);
+      setShiftPressed(false);
+    }
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onWindowBlur);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onWindowBlur);
     };
   }, [
     mode,
@@ -1229,7 +1243,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
     try {
       const fd = new FormData();
       fd.append("file", file);
-      const uploaded = await apiJson(`/api/projects/${pid}/pdf-import/upload-cad`, {
+      const uploaded = await apiJson(`/api/projects/${pid}/pdf-imports/upload-cad`, {
         method: "POST",
         body: fd,
       });
@@ -5063,14 +5077,18 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
       {clearGridsConfirm && (
         <div
           className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="clear-grids-modal-title"
           onClick={(e) => {
             if (e.target === e.currentTarget) setClearGridsConfirm(null);
           }}
         >
-          <div className="modal" ref={clearGridsModalRef}>
+          <div
+            className="modal"
+            ref={clearGridsModalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="clear-grids-modal-title"
+            tabIndex={-1}
+          >
             <div className="modal-head">
               <h2 id="clear-grids-modal-title">Clear Region Grid Lines?</h2>
               <button

@@ -1882,6 +1882,8 @@ export default function PostDesignViewer({
                   <button
                     type="button"
                     className="secondary mini"
+                    aria-label="Close inspector"
+                    title="Close inspector"
                     onClick={() => onSelectEntity(null)}
                   >
                     &times;
@@ -1914,7 +1916,7 @@ export default function PostDesignViewer({
                     height={225}
                     saving={saving}
                     onExpandModal={() => setModal3dOpen(true)}
-                    onPinSnapshot={handlePinCustomSnapshot}
+                    onPinSnapshot={isReadOnly ? undefined : handlePinCustomSnapshot}
                   />
                 ) : (
                   <CrossSectionBlueprint entity={selectedEntity} data={selectedData} />
@@ -2168,7 +2170,7 @@ export default function PostDesignViewer({
                 height={480}
                 isModal
                 saving={saving}
-                onPinSnapshot={handlePinCustomSnapshot}
+                onPinSnapshot={isReadOnly ? undefined : handlePinCustomSnapshot}
               />
             </div>
           </div>

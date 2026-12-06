@@ -827,7 +827,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
               type="button"
               role="tab"
               aria-selected={activeTab === "setup"}
-              className={activeTab === "setup" ? "pdf-chip active" : "pdf-chip"}
+              className={activeTab === "setup" ? "" : "secondary"}
               onClick={() => setActiveTab("setup")}
             >
               1. Report Setup &amp; Signatory
@@ -836,7 +836,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
               type="button"
               role="tab"
               aria-selected={activeTab === "bom"}
-              className={activeTab === "bom" ? "pdf-chip active" : "pdf-chip"}
+              className={activeTab === "bom" ? "" : "secondary"}
               onClick={() => setActiveTab("bom")}
             >
               2. Bill of Materials &amp; Cost Estimate (PHP)
@@ -845,7 +845,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
               type="button"
               role="tab"
               aria-selected={activeTab === "preview"}
-              className={activeTab === "preview" ? "pdf-chip active" : "pdf-chip"}
+              className={activeTab === "preview" ? "" : "secondary"}
               onClick={() => setActiveTab("preview")}
             >
               3. Report Preview
@@ -1200,10 +1200,11 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                   marginBottom: 10,
                 }}
               >
-                <label className="design-param-field">
+                <label className="design-param-field" style={{ flex: "1 1 240px" }}>
                   <span>Report Template Format</span>
                   <select
                     aria-label="Report Template Format"
+                    style={{ width: "100%", minWidth: "240px" }}
                     value={options.template_preset || "obo_executive"}
                     onChange={(e) =>
                       setOptions({ ...options, template_preset: e.target.value })
@@ -1217,10 +1218,11 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                     </option>
                   </select>
                 </label>
-                <label className="design-param-field">
+                <label className="design-param-field" style={{ flex: "1 1 240px" }}>
                   <span>Calculation Appendix Depth</span>
                   <select
                     aria-label="Calculation Appendix Depth"
+                    style={{ width: "100%", minWidth: "240px" }}
                     value={options.appendix_depth || "compact"}
                     onChange={(e) =>
                       setOptions({ ...options, appendix_depth: e.target.value })
@@ -1925,7 +1927,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                   <div className="report-paper-kicker">
                     STRUCTURAL DESIGN CALCULATIONS &amp; BILL OF MATERIALS
                   </div>
-                  <h1>{project.project_name}</h1>
+                  <h2 className="report-paper-title">{project.project_name}</h2>
                   <p className="report-paper-sub">
                     {project.project_id} · {signatory.project_address || project.location} ·{" "}
                     {options.report_revision}
@@ -2045,19 +2047,31 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                         "Beams & Tie Beams",
                         `${designStats.beamPass} / ${designStats.beamTotal}`,
                         designStats.maxBeamDcr,
-                        designStats.beamPass === designStats.beamTotal ? "PASS" : "FAIL",
+                        designStats.beamTotal === 0
+                          ? "—"
+                          : designStats.beamPass === designStats.beamTotal
+                          ? "PASS"
+                          : "FAIL",
                       ],
                       [
                         "Columns & Pedestals",
                         `${designStats.colPass} / ${designStats.colTotal}`,
                         designStats.maxColDcr,
-                        designStats.colPass === designStats.colTotal ? "PASS" : "FAIL",
+                        designStats.colTotal === 0
+                          ? "—"
+                          : designStats.colPass === designStats.colTotal
+                          ? "PASS"
+                          : "FAIL",
                       ],
                       [
                         "Isolated Footings",
                         `${designStats.ftgPass} / ${designStats.ftgTotal}`,
                         designStats.maxFtgDcr,
-                        designStats.ftgPass === designStats.ftgTotal ? "PASS" : "FAIL",
+                        designStats.ftgTotal === 0
+                          ? "—"
+                          : designStats.ftgPass === designStats.ftgTotal
+                          ? "PASS"
+                          : "FAIL",
                       ],
                     ].map(([grp, cnt, dcr, st]) => (
                       <tr key={grp}>
@@ -2065,9 +2079,13 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                         <td>{cnt}</td>
                         <td>{fmtNum(dcr, 3)}</td>
                         <td>
-                          <span className={`report-paper-badge ${st === "PASS" ? "pass" : "fail"}`}>
-                            {st}
-                          </span>
+                          {st === "—" ? (
+                            "—"
+                          ) : (
+                            <span className={`report-paper-badge ${st === "PASS" ? "pass" : "fail"}`}>
+                              {st}
+                            </span>
+                          )}
                         </td>
                       </tr>
                     ))}

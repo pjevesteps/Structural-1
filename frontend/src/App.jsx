@@ -132,7 +132,7 @@ export default function App() {
     setBusy(true);
     setMessage("");
     try {
-      const pid = encodeURIComponent(revProject.project_id);
+      const pid = encodeURIComponent(revProject?.project_info?.project_id || revProject?.project_id || "");
       const r = await fetch(`/api/projects/${pid}/revisions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -164,7 +164,7 @@ export default function App() {
     setMessage("");
     setConfirmRestoreId("");
     try {
-      const pid = encodeURIComponent(revProject.project_id);
+      const pid = encodeURIComponent(revProject?.project_info?.project_id || revProject?.project_id || "");
       const r = await fetch(`/api/projects/${pid}/revisions/${encodeURIComponent(revId)}/restore`, {
         method: "POST",
       });
@@ -222,6 +222,8 @@ export default function App() {
     setProjects([]);
     setShowModule01(false);
     setShowProfileModal(false);
+    setShowVerificationModal(false);
+    setConfirmRestoreId("");
     setImportProject(null);
     setGeometryProject(null);
     setSizingProject(null);
@@ -373,6 +375,18 @@ export default function App() {
       }
       setAuthenticated(true);
       setAuthUsername(body.username || loginUser.trim().toLowerCase());
+      try {
+        const meRes = await fetch("/api/auth/me", { credentials: "include" });
+        const me = await meRes.json().catch(() => null);
+        if (meRes.ok && me) {
+          setAuthRole(me.role || "viewer");
+          if (me.username) setAuthUsername(me.username);
+        } else {
+          setAuthRole("viewer");
+        }
+      } catch {
+        setAuthRole("viewer");
+      }
       setLoginPass("");
       setLoginError("");
       await refresh();
@@ -393,6 +407,7 @@ export default function App() {
       clearWorkspaceState();
       setAuthenticated(false);
       setAuthUsername("");
+      setAuthRole("");
       setLoginError("");
       setBusy(false);
     }
@@ -830,7 +845,7 @@ export default function App() {
           project={importProject}
           onClose={() => setImportProject(null)}
           onTransferred={async (res) => {
-            setMessage(res.notice);
+            showNotice(res.notice);
             await refresh();
           }}
         />

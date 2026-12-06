@@ -163,7 +163,7 @@ h2{font-size:18px;margin:4px 0 10px;color:#f8fafc}
 footer{color:#94a3b8;font-size:10.5px;margin-top:22px;padding-top:12px;border-top:1px solid var(--border)}
 @media(max-width:1024px){.grid{grid-template-columns:repeat(2,1fr)}.projects article{align-items:flex-start;flex-direction:column}.projects nav{justify-content:flex-start}}
 @media(max-width:600px){.grid{grid-template-columns:1fr}}
-@media(max-width:520px){.shell{padding:0 12px 24px}.grid{gap:8px}.proj-meta-col{min-width:0;width:100%}.projects nav button{flex:1}}
+@media(max-width:520px){.shell{padding:0 12px 24px}.grid{gap:8px}.proj-meta-col{min-width:0;width:100%}.projects nav button{flex:1}.loads-form-grid .loads-check-field{grid-column:span 1}}
 
 
 /* Phase 2: PDF Plan Importer */
@@ -239,7 +239,8 @@ footer{color:#94a3b8;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .pdf-settings-toggle small{color:#8999ae;font-weight:500;font-size:10px}
 .pdf-settings-fields{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-top:1px solid #223147;background:#0e1828}
 .pdf-field-chip{display:inline-flex;align-items:center;gap:6px;font-size:10px;color:#9baabe;font-weight:600;letter-spacing:.3px;text-transform:none}
-.pdf-field-chip input{width:64px;background:#111d2e;color:#eaf0f6;border:1px solid #304560;border-radius:6px;padding:5px 7px;font-size:11px}
+.pdf-field-chip input{width:100%;background:#111d2e;color:#eaf0f6;border:1px solid #304560;border-radius:6px;padding:5px 7px;font-size:11px}
+.pdf-settings-fields .pdf-field-chip input{width:64px}
 .pdf-compact-select{padding:5px 7px;font-size:11px}
 .pdf-settings-divider{width:100%;height:1px;background:#223147;margin:2px 0}
 .pdf-check-chip{display:inline-flex;align-items:center;gap:5px;font-size:10px;color:#c7d5e5;font-weight:600;letter-spacing:.2px;cursor:pointer}
@@ -386,7 +387,8 @@ footer{color:#94a3b8;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .loads-form-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:10px;padding:12px;border-bottom:1px solid #223147;background:#0e1828}
 .loads-form-grid label{display:flex;flex-direction:column;gap:4px;font-size:10px;color:#9baabe;text-transform:uppercase;letter-spacing:.4px}
 .loads-form-grid input[type="number"],.loads-form-grid select{background:#0b1320;color:#eaf0f6;border:1px solid #2b3c55;border-radius:6px;padding:5px 7px;font-size:12px}
-.loads-check-field{flex-direction:row!important;align-items:center;gap:7px!important;text-transform:none!important;font-size:11px!important;color:#cbd5e1!important;grid-column:span 2}
+.loads-check-field{display:flex;flex-direction:row!important;align-items:center;gap:7px!important;text-transform:none!important;font-size:11px!important;color:#cbd5e1!important}
+.loads-form-grid .loads-check-field{grid-column:span 2}
 .loads-bar-cell{min-width:140px}
 .loads-bar-track{width:100%;height:10px;background:#0b1320;border:1px solid #1e2d42;border-radius:6px;overflow:hidden}
 .loads-bar-fill{height:100%;border-radius:5px}
@@ -441,7 +443,7 @@ footer{color:#94a3b8;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .report-paper{max-width:780px;margin:0 auto;background:#ffffff;color:#0f172a;border-radius:6px;padding:28px 32px;box-shadow:0 12px 32px rgba(0,0,0,.45)}
 .report-paper-cover{border-bottom:2px solid #1b365d;padding-bottom:14px;margin-bottom:16px}
 .report-paper-kicker{font-size:10px;font-weight:800;letter-spacing:.9px;color:#475569}
-.report-paper h1{margin:6px 0 4px;font-size:22px;color:#1b365d}
+.report-paper h1,.report-paper-cover h2{margin:6px 0 4px;font-size:22px;color:#1b365d}
 .report-paper-sub{margin:0 0 12px;font-size:12px;color:#334155}
 .report-paper-meta{display:grid;grid-template-columns:repeat(2,1fr);gap:8px 16px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:10px 12px;font-size:11px}
 .report-paper-meta span{display:block;font-size:9px;text-transform:uppercase;color:#475569;letter-spacing:.4px}
@@ -577,7 +579,7 @@ footer{color:#94a3b8;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 /* ============================================================================
    Global Technical CAD-BIM Studio Overrides (Shared Primitives — Modules 01-08)
    ============================================================================ */
-.pdf-importer,.geom-builder,.design-builder,.cad-builder,.report-builder{padding:6px 0 12px}
+.pdf-importer,.geom-builder,.sizing-builder,.loads-builder,.design-builder,.cad-builder,.report-builder{padding:6px 0 12px}
 .geom-header,.pdf-topbar{
   display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;
   background:var(--bg-panel);border:1px solid var(--border);border-radius:8px;
@@ -727,7 +729,7 @@ footer{color:#94a3b8;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .pipe-pill.status-approved{background:rgba(16,185,129,.14);color:#6ee7b7;border-color:rgba(16,185,129,.45)}
 .pipe-pill.status-review,.pipe-pill.status-stale{background:rgba(245,158,11,.14);color:#fcd34d;border-color:rgba(245,158,11,.45)}
 .pipe-pill.status-ready{background:rgba(56,189,248,.12);color:#7dd3fc;border-color:rgba(56,189,248,.4)}
-.pipe-pill.status-locked{background:#0b1120;color:#64748b;border-color:var(--border)}
+.pipe-pill.status-locked{background:#0b1120;color:#94a3b8;border-color:var(--border)}
 .pipe-pill.next{box-shadow:0 0 0 1px var(--accent-cyan)}
 
 .std-drawer{margin-bottom:16px}
@@ -769,7 +771,7 @@ footer{color:#94a3b8;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .status-pill.warn,.status-pill.status-review,.status-pill.status-stale{background:rgba(245,158,11,.15);color:#fcd34d;border-color:rgba(245,158,11,.45)}
 .status-pill.fail{background:rgba(239,68,68,.15);color:#fca5a5;border-color:rgba(239,68,68,.45)}
 .status-pill.status-ready{background:rgba(56,189,248,.12);color:#7dd3fc;border-color:rgba(56,189,248,.4)}
-.status-pill.status-locked{background:#0b1120;color:#64748b;border-color:var(--border)}
+.status-pill.status-locked{background:#0b1120;color:#94a3b8;border-color:var(--border)}
 
 .table-wrap{overflow:auto;max-height:480px}
 .data-table{width:100%;border-collapse:collapse;font-size:11.5px;font-variant-numeric:tabular-nums}
@@ -789,6 +791,16 @@ footer{color:#94a3b8;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 }
 .pdf-chip:hover:not(:disabled){background:#1e293b;border-color:#475569;color:#f8fafc}
 .pdf-chip.active{background:rgba(56,189,248,.16);color:#7dd3fc;border-color:var(--accent-cyan)}
+.pdf-chip.danger{background:rgba(239,68,68,.16);border-color:rgba(239,68,68,.55);color:#fca5a5}
+button.danger{background:#dc2626;border-color:#ef4444;color:#ffffff}
+button.danger:hover:not(:disabled){background:#b91c1c;border-color:#dc2626}
+.modal-backdrop{position:fixed;inset:0;background:rgba(2,6,23,.78);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;z-index:1200;padding:16px}
+.modal{width:min(520px,95vw);max-height:92vh;overflow-y:auto;background:var(--bg-panel);border:1px solid var(--border-hover);border-radius:10px;padding:16px 18px;box-shadow:0 24px 64px rgba(0,0,0,.65)}
+.modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.modal-head h2{margin:0;font-size:15px;color:#f8fafc}
+.cmd-title-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.cmd-conn{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-family:var(--font-mono);color:var(--text-muted)}
+.pulse{display:inline-block;width:7px;height:7px;border-radius:999px;background:var(--accent-emerald)}
 
 .geom-sidebar{
   background:var(--bg-panel);border:1px solid var(--border);border-radius:8px;
