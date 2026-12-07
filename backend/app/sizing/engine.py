@@ -155,7 +155,8 @@ def auto_size_members(
         m for m in model.members if m.member_type in ("primary_beam", "cantilever_beam", "edge_beam")
     ]
     min_b_primary = 250.0 if opts.seismic_smrf_zone4 else 200.0
-    beam_dim_map = {m.member_id: calc_beam_dims(m.length_m, 350.0, min_b_primary) for m in primary_beams}
+    min_h_primary = 400.0 if (opts.seismic_smrf_zone4 and num_stories >= 2) else 350.0
+    beam_dim_map = {m.member_id: calc_beam_dims(m.length_m, min_h_primary, min_b_primary) for m in primary_beams}
     framing_beams_by_node: dict[int, list[tuple[float, float]]] = {}
     for m in primary_beams:
         dims_bh = beam_dim_map[m.member_id]
@@ -188,24 +189,25 @@ def auto_size_members(
             t_idx = story_to_tier(col_story_index(m))
             tier_members.setdefault(t_idx, []).append(m)
 
-        # Compute practical square column sizes per tier (monotonically non-increasing going upward)
+        # Compute practical square column sizes per tier (monotonically non-increasing going upward),
+        # then apply local SCWB-aware bumping per framing column + vertical stack propagation.
         min_col = 300.0 if opts.seismic_smrf_zone4 else 250.0
-        tier_dims: dict[int, float] = {}
-        base_tier_dims: dict[int, float] = {}
+        col_dim: dict[int, float] = {}
+        base_col_dim: dict[int, float] = {}
         for t_idx in sorted(tier_members.keys()):
             max_above = max(max(1, num_stories - col_story_index(m)) for m in tier_members[t_idx])
             raw_dim = 250.0 + 35.0 * max_above
             dim = max(min_col, _round_up(raw_dim, inc))
-            base_tier_dims[t_idx] = dim
-            tier_dims[t_idx] = dim
+            for m in tier_members[t_idx]:
+                base_col_dim[m.member_id] = dim
+                col_dim[m.member_id] = dim
 
         if opts.seismic_smrf_zone4 and opts.scwb_aware_column_sizing and primary_beams:
             max_h_seen = 0.0
-            for t_idx in sorted(tier_members.keys()):
+            for m in col_members:
                 framing_dims = [
                     dims_bh
-                    for cm in tier_members[t_idx]
-                    for nid in (cm.start_node, cm.end_node)
+                    for nid in (m.start_node, m.end_node)
                     for dims_bh in framing_beams_by_node.get(nid, ())
                 ]
                 if framing_dims:
@@ -213,38 +215,45 @@ def auto_size_members(
                     max_h = max(h for _, h in framing_dims)
                     max_h_seen = max(max_h_seen, max_h)
                     scwb_req = min(800.0, max(max_b, _round_up(0.65 * max_h, inc)))
-                    tier_dims[t_idx] = max(tier_dims[t_idx], scwb_req)
-            # Propagate upward girder requirements downward so lower columns are never smaller than upper columns
-            sorted_tiers = sorted(tier_dims.keys())
-            for i in range(len(sorted_tiers) - 2, -1, -1):
-                lo_t, hi_t = sorted_tiers[i], sorted_tiers[i + 1]
-                tier_dims[lo_t] = max(tier_dims[lo_t], tier_dims[hi_t])
-            bumped_tiers = [t for t in sorted_tiers if tier_dims[t] > base_tier_dims[t]]
-            if bumped_tiers:
+                    col_dim[m.member_id] = max(col_dim[m.member_id], scwb_req)
+
+            # Group columns into vertical (x, z) stacks and propagate upper requirements downward
+            stacks: dict[tuple[int, int], list[tuple[float, int]]] = {}
+            for m in col_members:
+                na = node_by_id.get(m.start_node)
+                nb = node_by_id.get(m.end_node)
+                cx = 0.5 * ((na.x_m if na else 0.0) + (nb.x_m if nb else 0.0))
+                cz = 0.5 * ((na.z_m if na else 0.0) + (nb.z_m if nb else 0.0))
+                top_y = max(na.y_m if na else 0.0, nb.y_m if nb else 0.0)
+                stack_key = (int(round(cx / 0.15)), int(round(cz / 0.15)))
+                stacks.setdefault(stack_key, []).append((top_y, m.member_id))
+
+            for stack_items in stacks.values():
+                stack_items.sort(key=lambda item: -item[0])  # top-to-bottom
+                running_max = 0.0
+                for _, mid in stack_items:
+                    running_max = max(running_max, col_dim[mid])
+                    col_dim[mid] = running_max
+
+            bumped_cols = [m.member_id for m in col_members if col_dim[m.member_id] > base_col_dim[m.member_id]]
+            if bumped_cols:
                 extra_issues.append(
                     PropertyCheckIssue(
                         severity="info",
                         code="SCWB_COLUMN_PRE_SIZED",
                         message=(
-                            f"SCWB-aware Zone 4 sizing increased column tier(s) "
-                            f"up to {int(max(tier_dims.values()))} mm to balance deep framing beams "
-                            f"(max depth {int(max_h_seen)} mm)."
+                            f"SCWB-aware Zone 4 sizing increased {len(bumped_cols)} framing column(s) "
+                            f"up to {int(max(col_dim[mid] for mid in bumped_cols))} mm to balance deep "
+                            f"framing girders (max depth {int(max_h_seen)} mm)."
                         ),
                     )
                 )
 
-        # Group identical tier dimensions cleanly into C1, C2, C3... (or keep distinct tiers C1/C2/C3 when sizes differ)
-        tier_sec_id: dict[int, str] = {}
+        # Group unique column dimensions descending into C1, C2, C3...
         dim_to_sec_id: dict[float, str] = {}
-        c_counter = 1
-        for t_idx in sorted(tier_dims.keys()):
-            dim = tier_dims[t_idx]
-            if dim in dim_to_sec_id:
-                tier_sec_id[t_idx] = dim_to_sec_id[dim]
-                continue
+        for c_counter, dim in enumerate(sorted(set(col_dim.values()), reverse=True), start=1):
             sid = f"C{c_counter}"
             dim_to_sec_id[dim] = sid
-            tier_sec_id[t_idx] = sid
             add_section(
                 SectionDefinition(
                     section_id=sid,
@@ -259,27 +268,25 @@ def auto_size_members(
                     cracked_iz=0.70,
                 )
             )
-            c_counter += 1
 
-        for t_idx, members_in_tier in tier_members.items():
-            sid = tier_sec_id[t_idx]
-            for m in members_in_tier:
-                if m.member_id in prev_manual_members:
-                    kept = prev_manual_members[m.member_id].model_copy(deep=True)
-                    if kept.section_id in prev_sec_by_id:
-                        add_section(prev_sec_by_id[kept.section_id].model_copy(deep=True))
-                    member_assignments.append(kept)
-                else:
-                    member_assignments.append(
-                        MemberPropertyAssignment(
-                            member_id=m.member_id,
-                            section_id=sid,
-                            beta_angle_deg=0.0,
-                            release_start_moment=False,
-                            release_end_moment=False,
-                            manual_override=False,
-                        )
+        for m in col_members:
+            sid = dim_to_sec_id[col_dim[m.member_id]]
+            if m.member_id in prev_manual_members:
+                kept = prev_manual_members[m.member_id].model_copy(deep=True)
+                if kept.section_id in prev_sec_by_id:
+                    add_section(prev_sec_by_id[kept.section_id].model_copy(deep=True))
+                member_assignments.append(kept)
+            else:
+                member_assignments.append(
+                    MemberPropertyAssignment(
+                        member_id=m.member_id,
+                        section_id=sid,
+                        beta_angle_deg=0.0,
+                        release_start_moment=False,
+                        release_end_moment=False,
+                        manual_override=False,
                     )
+                )
 
     # 2a. Primary, cantilever & edge beams -> B1, B2, ... (sorted descending by depth, then width)
     if primary_beams:

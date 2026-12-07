@@ -744,3 +744,137 @@ def test_shx_vector_grids_chamfer_omitted_beams_and_scwb_presizing(tmp_path, mon
     assert max_col_on >= 650.0
     assert max_col_off < max_col_on
     assert any(i.code == "SCWB_COLUMN_PRE_SIZED" for i in sz_on.validation_issues)
+
+
+def test_roof_tributary_nscp_slenderness_and_local_scwb_sizing():
+    from backend.app.design.rc_design import run_analysis_and_design
+    from backend.app.geometry.generator import generate_structural_model
+    from backend.app.loads.engine import beam_load_total_force_kn, generate_loads
+    from backend.app.models import (
+        Column,
+        FloorGravityLoad,
+        GeometryGenerationOptions,
+        GridLine,
+        Grids,
+        Level,
+        ProjectInfo,
+        ProjectMaterialProperties,
+        ProjectState,
+        RoofTrussDesign,
+        RoofTrussInput,
+        SectionDefinition,
+        SizingOptions,
+    )
+    from backend.app.sizing.engine import auto_size_members
+    from backend.app.sizing.validator import validate_member_sizing
+
+    # Asymmetrical 2-bay frame: bay A-B = 4.5 m (short), bay B-C = 12.0 m (long span girder)
+    p = ProjectState(
+        project_info=ProjectInfo(
+            project_id="FIX-3GAPS",
+            project_name="Roof Load / Slenderness / Local SCWB",
+            location="Manila",
+            materials=ProjectMaterialProperties(fc_mpa=28.0, fy_mpa=415.0, concrete_density_kn_m3=23.54),
+        ),
+        levels=[
+            Level(id="1F", elevation_m=0.0),
+            Level(id="2F", elevation_m=4.0),
+            Level(id="ROOF", elevation_m=7.2),
+        ],
+        grids=Grids(
+            x_grids=[
+                GridLine(label="A", coord_m=0.0),
+                GridLine(label="B", coord_m=4.5),
+                GridLine(label="C", coord_m=16.5),
+            ],
+            y_grids=[
+                GridLine(label="1", coord_m=0.0),
+                GridLine(label="2", coord_m=4.5),
+            ],
+        ),
+        columns=[
+            Column(id=f"C-{lv}-{xg}{yg}", grid=f"{xg}-{yg}", floor_level=lv, x_m=xv, y_m=yv, width_mm=400, depth_mm=400)
+            for lv in ("1F", "2F")
+            for xg, xv in [("A", 0.0), ("B", 4.5), ("C", 16.5)]
+            for yg, yv in [("1", 0.0), ("2", 4.5)]
+        ],
+    )
+    p.structural_model = generate_structural_model(
+        p,
+        options=GeometryGenerationOptions(max_beam_span_m=15.0, roof_framing_style="full_grid"),
+    )
+
+    # 1. Fix 1C: Local stack-aware SCWB sizing + Zone 4 multistory primary beam min depth >= 400mm
+    sz = auto_size_members(p, options=SizingOptions(seismic_smrf_zone4=True, scwb_aware_column_sizing=True))
+    p.member_sizing = sz
+    sec_by_id = {s.section_id: s for s in sz.sections}
+    asgn_by_mid = {a.member_id: a for a in sz.member_assignments}
+    node_by_id = {n.node_id: n for n in p.structural_model.nodes}
+
+    for m in p.structural_model.members:
+        if m.member_type in ("primary_beam", "edge_beam", "cantilever_beam"):
+            assert sec_by_id[asgn_by_mid[m.member_id].section_id].depth_mm >= 400.0
+
+    cols_grid_a = []
+    cols_grid_bc = []
+    for m in p.structural_model.members:
+        if m.member_type != "column":
+            continue
+        cx = node_by_id[m.start_node].x_m
+        w = sec_by_id[asgn_by_mid[m.member_id].section_id].width_mm
+        if abs(cx - 0.0) < 0.2:
+            cols_grid_a.append(w)
+        else:
+            cols_grid_bc.append(w)
+    assert min(cols_grid_bc) >= 650.0
+    assert max(cols_grid_a) <= 450.0
+    assert any(i.code == "SCWB_COLUMN_PRE_SIZED" for i in sz.validation_issues)
+
+    # 2. Fix 1A: Roof framing tributary fallback when no ROOF slabs or trusses exist
+    fl_loads = [
+        FloorGravityLoad(floor_level="2F", sdl_finish_kpa=1.2, sdl_ceiling_mep_kpa=0.5, sdl_partitions_kpa=1.0, live_load_kpa=2.4, is_roof=False),
+        FloorGravityLoad(floor_level="ROOF", sdl_finish_kpa=0.5, sdl_ceiling_mep_kpa=0.35, sdl_partitions_kpa=0.0, live_load_kpa=0.60, is_roof=True, exterior_wall_line_kn_m=0.0, apply_exterior_wall_perimeter=False),
+    ]
+    lg = generate_loads(p, floor_loads=fl_loads)
+    member_by_id = {m.member_id: m for m in p.structural_model.members}
+    rf_dl = sum(beam_load_total_force_kn(b, member_by_id[b.member_id].length_m) for b in lg.beam_loads if b.source == "roof_framing_dl")
+    rf_lr = sum(beam_load_total_force_kn(b, member_by_id[b.member_id].length_m) for b in lg.beam_loads if b.source == "roof_framing_lr")
+    roof_area = 16.5 * 4.5
+    assert rf_dl == pytest.approx(0.85 * roof_area, rel=0.02)
+    assert rf_lr == pytest.approx(0.60 * roof_area, rel=0.02)
+
+    # Verify fallback is skipped when a transferred RoofTrussDesign covers ROOF
+    from backend.app.design.secondary_elements import design_roof_truss
+    tr_in = RoofTrussInput(
+        truss_id="TR-1",
+        span_m=4.5,
+        truss_spacing_m=4.5,
+        target_floor_level="ROOF",
+        transfer_to_roof_beams=True,
+    )
+    p.load_generation = lg
+    tr_des = design_roof_truss(p, tr_in)
+    p.analysis_design.roof_truss_inputs = [tr_in]
+    p.analysis_design.roof_truss_designs = [tr_des]
+    lg_tr = generate_loads(p, floor_loads=fl_loads)
+    assert not any(b.source in ("roof_framing_dl", "roof_framing_lr") for b in lg_tr.beam_loads)
+    p.analysis_design.roof_truss_inputs = []
+    p.analysis_design.roof_truss_designs = []
+
+    # 3. Fix 1B: SMRF width check on edge_beam + NSCP Table 409.3.1.1 slenderness failure on 12m 200x300 beam
+    p.load_generation = lg
+    edge_sec = SectionDefinition(section_id="EB-SLENDER", label="EB 200x300", category="primary_beam", width_mm=200.0, depth_mm=300.0)
+    p.member_sizing.sections.append(edge_sec)
+    long_roof_beam = next(m for m in p.structural_model.members if m.floor_level == "ROOF" and m.length_m >= 11.9)
+    long_roof_beam.member_type = "edge_beam"
+    asgn_by_mid[long_roof_beam.member_id].section_id = "EB-SLENDER"
+    val_issues = validate_member_sizing(p)
+    assert any(i.code == "SMRF_BEAM_MIN_WIDTH" and "EB-SLENDER" in i.entity_ids for i in val_issues)
+    assert any(i.code == "BEAM_UNDER_MIN_DEPTH" and f"M{long_roof_beam.member_id}" in i.entity_ids for i in val_issues)
+
+    ad, _ = run_analysis_and_design(p)
+    bd = next(b for b in ad.beam_designs if b.member_id == long_roof_beam.member_id)
+    assert bd.status == "FAIL"
+    assert any("NSCP Table 409.3.1.1" in note for note in bd.notes)
+    assert any(i.code == "BEAM_SLENDERNESS_DEFLECTION" for i in ad.validation_issues)
+

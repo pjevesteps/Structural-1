@@ -1,6 +1,12 @@
 from datetime import datetime, timezone
 import math
 
+from ..geometry.generator import (
+    _clip_polygon_to_rect,
+    _cluster_coords,
+    _openings_for_level,
+    _polygon_area,
+)
 from ..models import (
     AnalyticalMember,
     AnalyticalNode,
@@ -574,6 +580,148 @@ def _build_floor_beam_spatial_index(
     return {"x": x_buckets, "z": z_buckets}
 
 
+def _span_covered_by_segments(
+    segments: list[tuple[float, float]],
+    lo: float,
+    hi: float,
+    tol: float = 0.15,
+) -> bool:
+    """Return True if merged beam intervals along an axis continuously cover [lo, hi]."""
+    overlapping = [
+        (min(a, b), max(a, b))
+        for a, b in segments
+        if max(a, b) >= lo - tol and min(a, b) <= hi + tol
+    ]
+    if not overlapping:
+        return False
+    overlapping.sort()
+    cur_s, cur_e = overlapping[0]
+    for s, e in overlapping[1:]:
+        if s <= cur_e + tol:
+            cur_e = max(cur_e, e)
+        else:
+            if cur_s <= lo + tol and cur_e >= hi - tol:
+                return True
+            cur_s, cur_e = s, e
+    return cur_s <= lo + tol and cur_e >= hi - tol
+
+
+def _detect_roof_framing_bays(
+    level_id: str,
+    lvl_beams: list[AnalyticalMember],
+    node_by_id: dict[int, AnalyticalNode],
+    openings: list,
+    levels: list,
+    tol: float = 0.15,
+) -> list[SlabPanel]:
+    """
+    Detect closed rectangular roof framing bays from ROOF beam geometry when no concrete
+    slab panels or roof trusses exist on that level, so purlin/roofing SDL & LR distribute
+    to all supporting roof beams (perimeter and interior).
+    """
+    if len(lvl_beams) < 4:
+        return []
+
+    pts_x: list[float] = []
+    pts_z: list[float] = []
+    for m in lvl_beams:
+        na = node_by_id.get(m.start_node)
+        nb = node_by_id.get(m.end_node)
+        if na is None or nb is None:
+            continue
+        pts_x.extend((na.x_m, nb.x_m))
+        pts_z.extend((na.z_m, nb.z_m))
+
+    xs = _cluster_coords(pts_x, tol)
+    zs = _cluster_coords(pts_z, tol)
+    if len(xs) < 2 or len(zs) < 2:
+        return []
+
+    h_segs: dict[int, list[tuple[float, float]]] = {}
+    v_segs: dict[int, list[tuple[float, float]]] = {}
+    mid_points: list[tuple[float, float]] = []
+    for m in lvl_beams:
+        na = node_by_id.get(m.start_node)
+        nb = node_by_id.get(m.end_node)
+        if na is None or nb is None or m.length_m <= 1e-4:
+            continue
+        mid_points.append((0.5 * (na.x_m + nb.x_m), 0.5 * (na.z_m + nb.z_m)))
+        if abs(na.z_m - nb.z_m) <= tol:
+            zc = 0.5 * (na.z_m + nb.z_m)
+            iz = min(range(len(zs)), key=lambda i: abs(zs[i] - zc))
+            if abs(zs[iz] - zc) <= tol:
+                h_segs.setdefault(iz, []).append((min(na.x_m, nb.x_m), max(na.x_m, nb.x_m)))
+        if abs(na.x_m - nb.x_m) <= tol:
+            xc = 0.5 * (na.x_m + nb.x_m)
+            ix = min(range(len(xs)), key=lambda i: abs(xs[i] - xc))
+            if abs(xs[ix] - xc) <= tol:
+                v_segs.setdefault(ix, []).append((min(na.z_m, nb.z_m), max(na.z_m, nb.z_m)))
+
+    lv_openings = _openings_for_level(openings, level_id, levels)
+    used_cells: set[tuple[int, int]] = set()
+    bays: list[SlabPanel] = []
+    bay_idx = 0
+
+    for ix1 in range(len(xs) - 1):
+        for iz1 in range(len(zs) - 1):
+            if (ix1, iz1) in used_cells:
+                continue
+            x0, z0 = xs[ix1], zs[iz1]
+            candidates: list[tuple[int, int, int]] = []
+            for ix2 in range(ix1 + 1, len(xs)):
+                for iz2 in range(iz1 + 1, len(zs)):
+                    candidates.append(((ix2 - ix1) * (iz2 - iz1), ix2, iz2))
+            candidates.sort()
+            for _, ix2, iz2 in candidates:
+                if any((cx, cz) in used_cells for cx in range(ix1, ix2) for cz in range(iz1, iz2)):
+                    continue
+                x1, z1 = xs[ix2], zs[iz2]
+                if not (
+                    _span_covered_by_segments(h_segs.get(iz1, ()), x0, x1, tol)
+                    and _span_covered_by_segments(h_segs.get(iz2, ()), x0, x1, tol)
+                    and _span_covered_by_segments(v_segs.get(ix1, ()), z0, z1, tol)
+                    and _span_covered_by_segments(v_segs.get(ix2, ()), z0, z1, tol)
+                ):
+                    continue
+                if any((x0 + tol < mx < x1 - tol) and (z0 + tol < mz < z1 - tol) for mx, mz in mid_points):
+                    continue
+                for cx in range(ix1, ix2):
+                    for cz in range(iz1, iz2):
+                        used_cells.add((cx, cz))
+                lx_m = round(x1 - x0, 4)
+                ly_m = round(z1 - z0, 4)
+                gross = round(lx_m * ly_m, 4)
+                if gross <= 1e-4:
+                    break
+                deduction = 0.0
+                for op in lv_openings:
+                    deduction += _polygon_area(_clip_polygon_to_rect(op.polygon_m, x0, z0, x1, z1))
+                deduction = round(min(deduction, gross), 4)
+                net = round(max(0.0, gross - deduction), 4)
+                if net <= 0.10 * gross:
+                    action = "void"
+                elif max(lx_m, ly_m) / max(min(lx_m, ly_m), 1e-6) >= 2.0:
+                    action = "one_way"
+                else:
+                    action = "two_way"
+                bay_idx += 1
+                bays.append(
+                    SlabPanel(
+                        panel_id=f"RF-{level_id}-{bay_idx}",
+                        floor_level=level_id,
+                        polygon_m=[[x0, z0], [x1, z0], [x1, z1], [x0, z1]],
+                        lx_m=lx_m,
+                        ly_m=ly_m,
+                        gross_area_sqm=gross,
+                        opening_deduction_sqm=deduction,
+                        net_area_sqm=net,
+                        slab_action=action,
+                    )
+                )
+                break
+    return bays
+
+
 def _distribute_slab_panel_loads(
     panel: SlabPanel,
     slab_thickness_mm: float,
@@ -1109,6 +1257,7 @@ def generate_loads(
     # without coupling truss stiffness into the 3D RC frame DSM solver.
     # Skipped if non-void RC slab panels already cover that roof level (avoids double-counting).
     truss_dl_by_level: dict[str, float] = {}
+    truss_covered_levels: set[str] = set()
     slab_covered_levels = {
         p.floor_level for p in model.slab_panels if p.slab_action != "void" and p.net_area_sqm > 1e-4
     }
@@ -1191,6 +1340,7 @@ def generate_loads(
                     )
                 )
                 truss_dl_by_level[target_lvl] = truss_dl_by_level.get(target_lvl, 0.0) + w_dl * m.length_m
+                truss_covered_levels.add(target_lvl)
             if w_lr > 1e-6:
                 beam_loads.append(
                     BeamDistributedLoad(
@@ -1204,6 +1354,7 @@ def generate_loads(
                         source=f"roof_truss_lr:{tr.truss_id}",
                     )
                 )
+                truss_covered_levels.add(target_lvl)
             if w_wl_up > 1e-6:
                 for w_case in ("WX+", "WX-", "WZ+", "WZ-"):
                     beam_loads.append(
@@ -1218,6 +1369,42 @@ def generate_loads(
                             source=f"roof_truss_wl_uplift:{tr.truss_id}",
                         )
                     )
+
+    # --- 1c. Roof Framing Tributary Load Fallback (when no roof slab or roof truss exists) ---
+    for fl_cfg in active_floor_loads:
+        lvl = fl_cfg.floor_level
+        if not fl_cfg.is_roof or lvl in slab_covered_levels or lvl in truss_covered_levels:
+            continue
+        q_sdl_roof = fl_cfg.sdl_finish_kpa + fl_cfg.sdl_ceiling_mep_kpa + fl_cfg.sdl_partitions_kpa
+        if q_sdl_roof <= 1e-6 and fl_cfg.live_load_kpa <= 1e-6:
+            continue
+        lvl_beams = beams_by_level.get(lvl, [])
+        if not lvl_beams:
+            continue
+        roof_bays = _detect_roof_framing_bays(
+            lvl, lvl_beams, node_by_id, project.openings, levels
+        )
+        for bay in roof_bays:
+            if bay.slab_action == "void":
+                continue
+            temp_loads: list[BeamDistributedLoad] = []
+            _, p_sdl_roof, _ = _distribute_slab_panel_loads(
+                panel=bay,
+                slab_thickness_mm=0.0,
+                density_kn_m3=density,
+                floor_cfg=fl_cfg,
+                floor_beams=lvl_beams,
+                node_by_id=node_by_id,
+                out_loads=temp_loads,
+                beam_index=beam_index_by_level.get(lvl),
+            )
+            for bl in temp_loads:
+                if bl.source == "slab_sdl":
+                    bl.source = "roof_framing_dl"
+                elif bl.source == "slab_lr":
+                    bl.source = "roof_framing_lr"
+            beam_loads.extend(temp_loads)
+            truss_dl_by_level[lvl] = truss_dl_by_level.get(lvl, 0.0) + p_sdl_roof
 
     # --- 2. Story Seismic Weights ---
     # Identify elevated framing levels above base_elev

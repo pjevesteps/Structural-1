@@ -392,6 +392,25 @@ def design_beams(
         elif s_str < 50.0:
             notes.append("Required stirrup spacing < 50mm; increase section or stirrup diameter")
 
+        # NSCP 2015 Table 409.3.1.1 minimum depth (slenderness / deflection guard)
+        span_div = (
+            8.0
+            if m.member_type == "cantilever_beam"
+            else (
+                16.0
+                if (asgn is not None and asgn.release_start_moment and asgn.release_end_moment)
+                else 21.0
+            )
+        )
+        min_h_mm = (m.length_m * 1000.0) / span_div
+        under_min_depth = m.length_m > 0.5 and h_mm < min_h_mm - 1e-3
+        severely_slender = m.length_m > 0.5 and h_mm < 0.70 * min_h_mm - 1e-3
+        if under_min_depth:
+            notes.append(
+                f"Deflection (NSCP Table 409.3.1.1): h={h_mm:.0f}mm < min {min_h_mm:.0f}mm "
+                f"(L/{span_div:g}); deepen section or verify long-term deflection"
+            )
+
         gov_dcr = round(max(flex_dcr, shear_dcr), 3)
         out.append(
             BeamDesignResult(
@@ -417,7 +436,7 @@ def design_beams(
                 flexure_dcr=round(flex_dcr, 3),
                 shear_dcr=round(shear_dcr, 3),
                 governing_dcr=gov_dcr,
-                status="PASS" if gov_dcr <= 1.0 else "FAIL",
+                status="FAIL" if (gov_dcr > 1.0 or severely_slender) else "PASS",
                 notes=notes,
             )
         )
@@ -1285,6 +1304,23 @@ def _collect_design_issues(
                     f"(max DCR = {max(b.governing_dcr for b in fail_beams):.2f}). Upsize section in Module 04."
                 ),
                 entity_ids=[f"M{b.member_id}" for b in fail_beams[:12]],
+            )
+        )
+
+    slender_beams = [
+        b for b in beams if any("NSCP Table 409.3.1.1" in n for n in b.notes)
+    ]
+    if slender_beams:
+        issues.append(
+            DesignCheckIssue(
+                severity="warning",
+                code="BEAM_SLENDERNESS_DEFLECTION",
+                message=(
+                    f"{len(slender_beams)} beam(s) are shallower than NSCP Table 409.3.1.1 minimum depth "
+                    f"(e.g. M{slender_beams[0].member_id} {slender_beams[0].section_id} {slender_beams[0].length_m:.1f} m). "
+                    "Deepen beam sections or verify computed long-term deflections."
+                ),
+                entity_ids=[f"M{b.member_id}" for b in slender_beams[:12]],
             )
         )
 
