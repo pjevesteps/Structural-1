@@ -1117,8 +1117,13 @@ def _draw_column_entity(msp, member, node, sec_by_id, asgn_by_mid, to_xy, eff_mm
     # Match solver.py: at beta=0, depth_mm (ey) aligns along global -X, width_mm (ez) aligns along global +Z
     ey_x, ey_z = -math.cos(rad), math.sin(rad)
     ez_x, ez_z = math.sin(rad), math.cos(rad)
-    hy = max(0.5 * d_m * eff_mm_per_m, 1.25 * k)
-    hz = max(0.5 * w_m * eff_mm_per_m, 1.25 * k)
+    raw_hy = 0.5 * d_m * eff_mm_per_m
+    raw_hz = 0.5 * w_m * eff_mm_per_m
+    min_half = min(raw_hy, raw_hz)
+    min_req = 1.25 * k
+    scale_up = (min_req / min_half) if (0.0 < min_half < min_req) else 1.0
+    hy = raw_hy * scale_up
+    hz = raw_hz * scale_up
     pts = [
         (cx + sy * hy * ey_x + sz * hz * ez_x, cy + sy * hy * ey_z + sz * hz * ez_z)
         for sy, sz in ((-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0))
@@ -1389,16 +1394,26 @@ def _draw_schedule_item(msp, project: ProjectState, key: str, box: tuple[float, 
             rows, [10, 22, 26, 26, 16],
         )
     elif key == "schedule_columns":
+        asgn_by_mid = {a.member_id: a for a in project.member_sizing.member_assignments}
         gov_col: dict[str, tuple[float, list[str]]] = {}
         for c in ad.column_designs:
             dcr = float(getattr(c, "governing_dcr", 0.0) or 0.0)
             prev = gov_col.get(c.section_id)
             if prev is None or dcr > prev[0]:
+                if abs(c.width_mm - c.depth_mm) > 1e-3:
+                    asgn = asgn_by_mid.get(c.member_id)
+                    beta = float(asgn.beta_angle_deg) if asgn else 0.0
+                    rot = abs((beta % 180.0) - 90.0) < 45.0
+                    dim_x = c.width_mm if rot else c.depth_mm
+                    dim_z = c.depth_mm if rot else c.width_mm
+                    size_str = f"{dim_x:.0f}x{dim_z:.0f} ({beta % 180.0:.0f}d)"
+                else:
+                    size_str = f"{c.width_mm:.0f}x{c.depth_mm:.0f}"
                 gov_col[c.section_id] = (
                     dcr,
                     [
                         c.section_id,
-                        f"{c.width_mm:.0f}x{c.depth_mm:.0f}",
+                        size_str,
                         c.main_bars,
                         c.ties_confined,
                         c.ties_mid,
@@ -1485,8 +1500,14 @@ def _draw_detail_item(
 
     if key == "detail_column_section":
         rep_col = ad.column_designs[0] if ad.column_designs else None
-        cb_mm = rep_col.width_mm if rep_col else 400.0
-        ch_mm = rep_col.depth_mm if rep_col else 400.0
+        rep_asgn = next(
+            (a for a in project.member_sizing.member_assignments if rep_col and a.member_id == rep_col.member_id),
+            None,
+        )
+        rep_beta = float(rep_asgn.beta_angle_deg) if rep_asgn else 0.0
+        rep_rot = abs((rep_beta % 180.0) - 90.0) < 45.0
+        cb_mm = (rep_col.width_mm if rep_rot else rep_col.depth_mm) if rep_col else 400.0
+        ch_mm = (rep_col.depth_mm if rep_rot else rep_col.width_mm) if rep_col else 400.0
         n_cbars, d_cbar = parse_bar_callout(rep_col.main_bars if rep_col else "8-20mm", 8, dp.main_bar_dia_col_mm)
 
         c_scale = min(mm_per_mm_real, (min(w, h) * 0.44) / max(cb_mm, ch_mm, 200.0))

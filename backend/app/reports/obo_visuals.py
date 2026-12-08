@@ -51,6 +51,28 @@ def _collect_pts(project: ProjectState) -> list[tuple[float, float, float]]:
     ]
 
 
+def _convex_hull_2d(pts: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Andrew's monotone chain convex hull for projected 3D rectangular prism corners."""
+    uniq = sorted(set((round(x, 3), round(y, 3)) for x, y in pts))
+    if len(uniq) <= 2:
+        return uniq
+
+    def _cross(o: tuple[float, float], a: tuple[float, float], b: tuple[float, float]) -> float:
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower: list[tuple[float, float]] = []
+    for p in uniq:
+        while len(lower) >= 2 and _cross(lower[-2], lower[-1], p) <= 0.0:
+            lower.pop()
+        lower.append(p)
+    upper: list[tuple[float, float]] = []
+    for p in reversed(uniq):
+        while len(upper) >= 2 and _cross(upper[-2], upper[-1], p) <= 0.0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
 def _draw_thick_prism(
     draw: ImageDraw.ImageDraw,
     p1: tuple[float, float],
@@ -209,11 +231,19 @@ def render_3d_solid_rendered_png(project: ProjectState, cover_mode: bool = False
             ez_x, ez_z = math.sin(rad), math.cos(rad)
             hy = 0.5 * (sec_obj.depth_mm / 1000.0)
             hz = 0.5 * (sec_obj.width_mm / 1000.0)
-            c_pts = [
-                proj(nax + sy * hy * ey_x + sz * hz * ez_x, nay, naz + sy * hy * ey_z + sz * hz * ez_z)
-                for sy, sz in ((-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0))
-            ]
-            hw = min(9.5, max(3.5, 0.5 * (max(c[0] for c in c_pts) - min(c[0] for c in c_pts))))
+            nbx, nby, nbz = _safe_float(nb.x_m), _safe_float(nb.y_m), _safe_float(nb.z_m)
+            corners_8 = []
+            for cx3, cy3, cz3 in ((nax, nay, naz), (nbx, nby, nbz)):
+                for sy, sz in ((-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)):
+                    p3 = proj(cx3 + sy * hy * ey_x + sz * hz * ez_x, cy3, cz3 + sy * hy * ey_z + sz * hz * ez_z)
+                    corners_8.append((p3[0], p3[1]))
+            hull = _convex_hull_2d(corners_8)
+            span_x = max(p[0] for p in corners_8) - min(p[0] for p in corners_8)
+            if len(hull) >= 3 and span_x >= 4.0:
+                fill = (14, 165, 233)
+                prims.append((depth, "col_hull", (hull, fill, CYAN_DARK)))
+                continue
+            hw = min(9.5, max(3.5, 0.5 * span_x))
         else:
             hw = 4.6 if m.member_type == "column" else 3.4
         fill = (14, 165, 233) if m.member_type == "column" else CYAN_FRAME
@@ -225,6 +255,9 @@ def render_3d_solid_rendered_png(project: ProjectState, cover_mode: bool = False
             draw.polygon(data, fill=(203, 213, 225, 210), outline=SLATE_DARK)
         elif kind == "slab":
             draw.polygon(data, fill=MAGENTA_SLAB, outline=MAGENTA_EDGE)
+        elif kind == "col_hull":
+            hull, fill, outline = data
+            draw.polygon(hull, fill=fill, outline=outline)
         elif kind == "member":
             p1, p2, hw, fill, outline = data
             _draw_thick_prism(draw, p1, p2, hw, fill, outline)
@@ -276,6 +309,7 @@ def render_3d_bending_moment_png(
 
     beam_by_id = {b.member_id: b for b in ad.beam_designs}
     col_by_id = {c.member_id: c for c in ad.column_designs}
+    asgn_by_mid = {a.member_id: a for a in project.member_sizing.member_assignments}
 
     max_m_val = 1.0
     for b in ad.beam_designs:
@@ -339,7 +373,13 @@ def render_3d_bending_moment_png(
             cd = col_by_id.get(m.member_id)
             if cd is None:
                 continue
-            m_col = cd.mux_max_knm if mode == "eqx" else cd.muy_max_knm
+            asgn = asgn_by_mid.get(m.member_id)
+            beta = float(asgn.beta_angle_deg) if asgn else 0.0
+            rotated = abs((beta % 180.0) - 90.0) < 45.0
+            if mode == "eqx":
+                m_col = cd.muy_max_knm if rotated else cd.mux_max_knm
+            else:
+                m_col = cd.mux_max_knm if rotated else cd.muy_max_knm
             amp = (m_col / max_m_val) * max_amp_px * 0.85
             mid_x, mid_y = (pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5
             poly1 = [(pa[0], pa[1]), (pa[0] - amp, pa[1]), (mid_x, mid_y)]
@@ -446,12 +486,29 @@ def build_section_highlight_figures(project: ProjectState, max_groups: int = 10)
     ad = project.analysis_design
     groups: list[tuple[str, str, str, set[int]]] = []
 
-    col_map: dict[str, tuple[str, set[int]]] = {}
+    asgn_by_mid = {a.member_id: a for a in project.member_sizing.member_assignments}
+    col_map: dict[str, tuple[float, float, list[int], set[int]]] = {}
     for c in ad.column_designs:
-        sz = f"{c.width_mm:.0f} x {c.depth_mm:.0f} mm"
-        col_map.setdefault(c.section_id, (sz, set()))[1].add(c.member_id)
+        entry = col_map.setdefault(c.section_id, (c.width_mm, c.depth_mm, [], set()))
+        entry[2].append(c.member_id)
+        entry[3].add(c.member_id)
     for sec_id in sorted(col_map.keys()):
-        sz, mids = col_map[sec_id]
+        w_mm, d_mm, mid_list, mids = col_map[sec_id]
+        sz = f"{w_mm:.0f} x {d_mm:.0f} mm"
+        if abs(w_mm - d_mm) > 1e-3:
+            betas = sorted(
+                {
+                    round(float(asgn_by_mid[mid].beta_angle_deg) % 180.0, 0)
+                    for mid in mid_list
+                    if mid in asgn_by_mid
+                }
+            )
+            if len(betas) == 1:
+                b_val = betas[0]
+                rot = abs(b_val - 90.0) < 45.0
+                dx_mm = w_mm if rot else d_mm
+                dz_mm = d_mm if rot else w_mm
+                sz = f"{w_mm:.0f} x {d_mm:.0f} mm (X:{dx_mm:.0f} x Z:{dz_mm:.0f}, beta={b_val:.0f}°)"
         groups.append((sec_id, "Column", sz, mids))
 
     beam_map: dict[str, tuple[str, set[int]]] = {}

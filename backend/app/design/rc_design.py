@@ -595,6 +595,126 @@ def _column_pm_dcr(
     return round(worst_dcr, 3), worst_combo
 
 
+def is_col_rotated_90(beta_deg: float) -> bool:
+    """Return True when column beta_angle_deg swaps local y/z relative to beta=0."""
+    return abs((float(beta_deg) % 180.0) - 90.0) < 45.0
+
+
+def column_global_dims_mm(
+    width_mm: float,
+    depth_mm: float,
+    beta_deg: float,
+) -> tuple[float, float]:
+    """
+    Return (dim_x_mm, dim_z_mm) in global (X, Z) plan axes matching solver.py/staad.py:
+      - beta=0: depth_mm (YD, local y) along Global X; width_mm (ZD, local z) along Global Z.
+      - beta=90: depth_mm along Global Z; width_mm along Global X.
+    """
+    if is_col_rotated_90(beta_deg):
+        return float(width_mm), float(depth_mm)
+    return float(depth_mm), float(width_mm)
+
+
+def auto_orient_rectangular_columns(
+    project: ProjectState,
+    results: AnalysisResults,
+    respect_locked: bool = True,
+    deadband_ratio: float = 1.05,
+) -> list[str]:
+    """
+    Orient unlocked rectangular columns (width_mm != depth_mm) so their longer
+    section dimension aligns along the stack's dominant global bending moment / lateral
+    demand axis, updating MemberPropertyAssignment.beta_angle_deg cleanly.
+    """
+    model = project.structural_model
+    sizing = project.member_sizing
+    node_by_id = {n.node_id: n for n in model.nodes}
+    sec_by_id = {s.section_id: s for s in sizing.sections}
+    asgn_by_mid = {a.member_id: a for a in sizing.member_assignments}
+
+    stacks: dict[tuple[float, float], list[tuple[int, object, object]]] = {}
+    for m in model.members:
+        if m.member_type != "column":
+            continue
+        asgn = asgn_by_mid.get(m.member_id)
+        sec = sec_by_id.get(asgn.section_id) if asgn else None
+        if asgn is None or sec is None:
+            continue
+        if respect_locked and asgn.manual_override:
+            continue
+        if abs(sec.depth_mm - sec.width_mm) <= 1e-3:
+            continue
+        na = node_by_id.get(m.start_node)
+        nb = node_by_id.get(m.end_node)
+        if na is None or nb is None:
+            continue
+        key = (round(0.5 * (na.x_m + nb.x_m), 2), round(0.5 * (na.z_m + nb.z_m), 2))
+        stacks.setdefault(key, []).append((m.member_id, asgn, sec))
+
+    if not stacks:
+        return []
+
+    # Fallback global lateral demand when column moments are near zero (e.g. pure gravity)
+    lg = project.load_generation
+    seis_sum = lg.seismic_summary
+    wind_sum = lg.wind_summary
+    lat_x = max((abs(s.fx_kn) for s in seis_sum.stories), default=0.0) if (seis_sum and seis_sum.stories) else 0.0
+    lat_z = max((abs(s.fz_kn) for s in seis_sum.stories), default=0.0) if (seis_sum and seis_sum.stories) else 0.0
+    if wind_sum is not None:
+        lat_x += abs(wind_sum.base_shear_x_kn)
+        lat_z += abs(wind_sum.base_shear_z_kn)
+    if max(lat_x, lat_z) < 1e-3:
+        disp_x = max(
+            (abs(v[0]) for v in (results.seismic_displacements_mm or {}).get("EX+", {}).values()),
+            default=0.0,
+        )
+        disp_z = max(
+            (abs(v[2]) for v in (results.seismic_displacements_mm or {}).get("EZ+", {}).values()),
+            default=0.0,
+        )
+        lat_x, lat_z = disp_x, disp_z
+
+    notes: list[str] = []
+    for stack_key, items in sorted(stacks.items()):
+        stack_mx = 0.0
+        stack_mz = 0.0
+        for mid, asgn, _ in items:
+            env = results.column_envelopes.get(mid)
+            if env is None:
+                continue
+            rot = is_col_rotated_90(asgn.beta_angle_deg)
+            mx_glob = env.muy_max_knm if rot else env.mux_max_knm
+            mz_glob = env.mux_max_knm if rot else env.muy_max_knm
+            stack_mx = max(stack_mx, abs(mx_glob))
+            stack_mz = max(stack_mz, abs(mz_glob))
+
+        if max(stack_mx, stack_mz) < 1e-3:
+            stack_mx, stack_mz = lat_x, lat_z
+
+        if stack_mx > stack_mz * deadband_ratio:
+            dominant_axis = "X"
+        elif stack_mz > stack_mx * deadband_ratio:
+            dominant_axis = "Z"
+        else:
+            continue
+
+        for mid, asgn, sec in items:
+            if dominant_axis == "X":
+                target_beta = 0.0 if sec.depth_mm > sec.width_mm else 90.0
+            else:
+                target_beta = 90.0 if sec.depth_mm > sec.width_mm else 0.0
+            cur_beta = float(asgn.beta_angle_deg) % 180.0
+            if abs(cur_beta - target_beta) > 1.0:
+                old_beta = asgn.beta_angle_deg
+                asgn.beta_angle_deg = target_beta
+                notes.append(
+                    f"Oriented rectangular column M{mid} ({sec.section_id} {sec.width_mm:.0f}x{sec.depth_mm:.0f} mm "
+                    f"@ {stack_key[0]:.2f},{stack_key[1]:.2f}): beta {old_beta:.0f}° -> {target_beta:.0f}° "
+                    f"along {dominant_axis}-axis (Mx={stack_mx:.1f}, Mz={stack_mz:.1f} kN·m)"
+                )
+    return notes
+
+
 def design_columns(
     project: ProjectState,
     results: AnalysisResults,
@@ -781,12 +901,8 @@ def design_footings(
         if sec is None:
             continue
         beta = asgn.beta_angle_deg if asgn else 0.0
-        rotated = abs((beta % 180.0) - 90.0) < 1.0
-        dims = (
-            (sec.width_mm / 1000.0, sec.depth_mm / 1000.0)
-            if rotated
-            else (sec.depth_mm / 1000.0, sec.width_mm / 1000.0)
-        )
+        dx_mm, dz_mm = column_global_dims_mm(sec.width_mm, sec.depth_mm, beta)
+        dims = (dx_mm / 1000.0, dz_mm / 1000.0)
         col_dims_by_node.setdefault(m.start_node, dims)
         col_dims_by_node.setdefault(m.end_node, dims)
 
@@ -798,7 +914,7 @@ def design_footings(
         node = node_by_id.get(rxn.node_id)
         base_elev = node.y_m if node else 0.0
         cx_m, cz_m = col_dims_by_node.get(rxn.node_id, (0.40, 0.40))
-        c_min = min(cx_m, cz_m)
+        is_rect_col = abs(cx_m - cz_m) > 0.05
 
         p_serv = max(rxn.max_asd_fy_kn, 1.0)
         pu = max(rxn.max_lrfd_pu_kn, 1.4 * p_serv)
@@ -806,8 +922,15 @@ def design_footings(
         chosen = None
         for t_mm in range(300, 1250, 50):
             q_net, overburden, qa_eff = compute_net_bearing_kpa(project, float(t_mm), params)
-            b_m = max(1.0, math.ceil(math.sqrt(p_serv / max(q_net, 5.0)) * 10.0) / 10.0)
-            l_m = b_m
+            a_req = p_serv / max(q_net, 5.0)
+            if is_rect_col:
+                half_diff = 0.5 * (cx_m - cz_m)
+                s_avg = math.sqrt(a_req + (half_diff ** 2))
+                b_m = max(1.0, math.ceil((s_avg + half_diff) * 10.0) / 10.0)
+                l_m = max(1.0, math.ceil((s_avg - half_diff) * 10.0) / 10.0)
+            else:
+                b_m = max(1.0, math.ceil(math.sqrt(a_req) * 10.0) / 10.0)
+                l_m = b_m
             q_actual = p_serv / (b_m * l_m) + overburden
             bearing_dcr = (p_serv / (b_m * l_m)) / max(q_net, 1e-6)
 
@@ -815,11 +938,18 @@ def design_footings(
             d_m = d_mm / 1000.0
             qu_kpa = pu / (b_m * l_m)
 
-            # One-way beam shear at distance d from column face
-            cant_1w = max(0.0, 0.5 * (b_m - c_min) - d_m)
-            vu_1w = qu_kpa * b_m * cant_1w
-            phi_vc_1w = 0.75 * 0.17 * math.sqrt(fc) * (b_m * 1000.0) * d_mm / 1000.0
-            dcr_1w = vu_1w / max(phi_vc_1w, 1e-6)
+            # One-way beam shear along both global X and Z faces
+            cant_1w_x = max(0.0, 0.5 * (b_m - cx_m) - d_m)
+            vu_1w_x = qu_kpa * l_m * cant_1w_x
+            phi_vc_1w_x = 0.75 * 0.17 * math.sqrt(fc) * (l_m * 1000.0) * d_mm / 1000.0
+            dcr_1w_x = vu_1w_x / max(phi_vc_1w_x, 1e-6)
+
+            cant_1w_z = max(0.0, 0.5 * (l_m - cz_m) - d_m)
+            vu_1w_z = qu_kpa * b_m * cant_1w_z
+            phi_vc_1w_z = 0.75 * 0.17 * math.sqrt(fc) * (b_m * 1000.0) * d_mm / 1000.0
+            dcr_1w_z = vu_1w_z / max(phi_vc_1w_z, 1e-6)
+
+            dcr_1w = max(dcr_1w_x, dcr_1w_z)
 
             # Two-way punching shear at d/2 perimeter around column
             bx = cx_m + d_m
@@ -836,19 +966,22 @@ def design_footings(
         assert chosen is not None
         b_m, l_m, t_mm, d_mm, q_actual, bearing_dcr, dcr_1w, dcr_2w, qu_kpa = chosen
 
-        # Flexural reinforcement at column face
-        cant = max(0.0, 0.5 * (b_m - c_min))
-        mu_knm = qu_kpa * b_m * (cant ** 2) * 0.5
-        b_mm = b_m * 1000.0
-        rn = (mu_knm * 1e6) / max(0.90 * b_mm * (d_mm ** 2), 1.0)
-        disc = max(0.01, 1.0 - (2.0 * rn) / (0.85 * fc))
-        rho_flex = (0.85 * fc / fy) * (1.0 - math.sqrt(disc))
-        as_min = 0.0018 * b_mm * t_mm
-        as_req = max(rho_flex * b_mm * d_mm, as_min)
-        n_bars = max(4, int(math.ceil(as_req / ab)))
-        avail_w = max(100.0, b_mm - 2.0 * params.clear_cover_footing_mm)
-        spacing = max(75, int(math.floor((avail_w / max(n_bars - 1, 1)) / 25.0) * 25))
-        bar_str = f"{n_bars}-{db}mm @ {spacing}mm o.c."
+        # Flexural reinforcement at column face along both global X and Z axes
+        def _footing_axis_bars(cant_m: float, strip_w_m: float) -> str:
+            mu_knm = qu_kpa * strip_w_m * (cant_m ** 2) * 0.5
+            w_mm = strip_w_m * 1000.0
+            rn = (mu_knm * 1e6) / max(0.90 * w_mm * (d_mm ** 2), 1.0)
+            disc = max(0.01, 1.0 - (2.0 * rn) / (0.85 * fc))
+            rho_flex = (0.85 * fc / fy) * (1.0 - math.sqrt(disc))
+            as_min = 0.0018 * w_mm * t_mm
+            as_req = max(rho_flex * w_mm * d_mm, as_min)
+            n_bars = max(4, int(math.ceil(as_req / ab)))
+            avail_w = max(100.0, w_mm - 2.0 * params.clear_cover_footing_mm)
+            spacing = max(75, int(math.floor((avail_w / max(n_bars - 1, 1)) / 25.0) * 25))
+            return f"{n_bars}-{db}mm @ {spacing}mm o.c."
+
+        bars_x = _footing_axis_bars(max(0.0, 0.5 * (b_m - cx_m)), l_m)
+        bars_z = _footing_axis_bars(max(0.0, 0.5 * (l_m - cz_m)), b_m)
 
         gov_dcr = round(max(bearing_dcr, dcr_1w, dcr_2w), 3)
         raw_footings.append(
@@ -868,8 +1001,8 @@ def design_footings(
                 "one_way_shear_dcr": round(dcr_1w, 3),
                 "punching_shear_dcr": round(dcr_2w, 3),
                 "governing_dcr": gov_dcr,
-                "bottom_bars_x": bar_str,
-                "bottom_bars_z": bar_str,
+                "bottom_bars_x": bars_x,
+                "bottom_bars_z": bars_z,
                 "status": "PASS" if gov_dcr <= 1.0 else "FAIL",
             }
         )
@@ -1549,8 +1682,10 @@ def recompute_foundations_in_place(project: ProjectState) -> AnalysisDesignState
 def run_analysis_and_design(
     project: ProjectState,
     params: DesignParameters | None = None,
+    auto_orient_columns: bool = True,
+    respect_locked_beta: bool = True,
 ) -> tuple[AnalysisDesignState, AnalysisResults]:
-    """Run internal 3D DSM solver + NSCP 2015 drift & RC beam/column/footing design."""
+    """Run internal 3D DSM solver + rectangular column auto-orientation + NSCP 2015 RC design."""
     if params is not None:
         active_params = params.model_copy(deep=True)
     else:
@@ -1559,6 +1694,14 @@ def run_analysis_and_design(
         if pedestal_drop > 1e-4 and project.analysis_design.generated_at is None:
             active_params.footing_embedment_m = pedestal_drop
     results = solve_frame_dsm(project)
+    if auto_orient_columns:
+        orient_notes = auto_orient_rectangular_columns(
+            project,
+            results,
+            respect_locked=respect_locked_beta,
+        )
+        if orient_notes:
+            results = solve_frame_dsm(project)
     state = _build_state_from_results(project, results, active_params, source="internal_dsm")
     return state, results
 

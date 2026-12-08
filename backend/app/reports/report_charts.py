@@ -47,6 +47,7 @@ def render_column_pm_curve_png(
     fc_mpa: float,
     fy_mpa: float,
     clear_cover_mm: float = 40.0,
+    beta_deg: float = 0.0,
 ) -> bytes:
     """
     Plot NSCP 2015 / ACI 318 phi*Pn vs phi*Mn interaction curve for a rectangular column
@@ -167,8 +168,15 @@ def render_column_pm_curve_png(
     draw.text((cx0 + 12, cy0 + 12), "INTERACTION SUMMARY", fill=NAVY, font=f_b)
     draw.line([(cx0 + 10, cy0 + 30), (cx1 - 10, cy0 + 30)], fill=SLATE_LIGHT, width=1)
     max_curve_m = max(p[0] for p in raw_pts)
+    if abs(b - h) > 1e-3:
+        rot = abs((beta_deg % 180.0) - 90.0) < 45.0
+        dx_mm = b if rot else h
+        dz_mm = h if rot else b
+        sec_line = f"Section: {col.width_mm:.0f}x{col.depth_mm:.0f} mm (X:{dx_mm:.0f}xZ:{dz_mm:.0f}, b={beta_deg % 180.0:.0f}d)"
+    else:
+        sec_line = f"Section: {col.width_mm:.0f} x {col.depth_mm:.0f} mm"
     lines = [
-        (f"Section: {col.width_mm:.0f} x {col.depth_mm:.0f} mm", SLATE_DARK),
+        (sec_line, SLATE_DARK),
         (f"Rebar: {col.main_bars} (rho={rho * 100:.2f}%)", SLATE_DARK),
         (f"f'c = {fc:.1f} MPa, fy = {fy:.0f} MPa", SLATE_DARK),
         ("", SLATE_DARK),
@@ -414,8 +422,15 @@ def _column_plan_polygon(
     rad = math.radians(beta_deg)
     ey_x, ey_z = -math.cos(rad), math.sin(rad)
     ez_x, ez_z = math.sin(rad), math.cos(rad)
-    hy = max(0.5 * (depth_mm / 1000.0) * scale, min_half_px)
-    hz = max(0.5 * (width_mm / 1000.0) * scale, min_half_px)
+    raw_hy = 0.5 * (depth_mm / 1000.0) * scale
+    raw_hz = 0.5 * (width_mm / 1000.0) * scale
+    min_half = min(raw_hy, raw_hz)
+    scale_up = (min_half_px / min_half) if (0.0 < min_half < min_half_px) else 1.0
+    max_half = max(raw_hy, raw_hz) * scale_up
+    if max_half > 18.0:
+        scale_up *= 18.0 / max_half
+    hy = raw_hy * scale_up
+    hz = raw_hz * scale_up
     return [
         (cx + sy * hy * ey_x + sz * hz * ez_x, cy + sy * hy * ey_z + sz * hz * ez_z)
         for sy, sz in ((-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0))

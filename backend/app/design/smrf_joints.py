@@ -237,7 +237,7 @@ def evaluate_smrf_joints(
         ref_col_des = col_by_mid[ref_col_m.member_id]
         ref_beta = asgn_by_mid[ref_col_m.member_id].beta_angle_deg if ref_col_m.member_id in asgn_by_mid else 0.0
         # Match solver.py / staad.py: at beta=0, depth_mm (YD) aligns with global X, width_mm (ZD) aligns with global Z
-        ref_rotated = abs((ref_beta % 180.0) - 90.0) < 1.0
+        ref_rotated = abs((ref_beta % 180.0) - 90.0) < 45.0
         col_dim_x = ref_col_des.width_mm if ref_rotated else ref_col_des.depth_mm
         col_dim_z = ref_col_des.depth_mm if ref_rotated else ref_col_des.width_mm
 
@@ -276,7 +276,7 @@ def evaluate_smrf_joints(
                 c_des = col_by_mid[cm.member_id]
                 ast_mm2, c_dia = parse_bar_callout_area_mm2(c_des.main_bars, params.main_bar_dia_col_mm)
                 beta = asgn_by_mid[cm.member_id].beta_angle_deg if cm.member_id in asgn_by_mid else 0.0
-                rotated = abs((beta % 180.0) - 90.0) < 1.0
+                rotated = abs((beta % 180.0) - 90.0) < 45.0
                 if axis == "X":
                     h_plane = c_des.width_mm if rotated else c_des.depth_mm
                     b_plane = c_des.depth_mm if rotated else c_des.width_mm

@@ -141,9 +141,23 @@ def run_auto_resolve(
 
     need_frame_rerun = True
     for iteration in range(1, req.max_iterations + 1):
+        orient_iter_notes: list[str] = []
         if need_frame_rerun:
-            ad_state, _ = run_analysis_and_design(project)
+            before_betas = {
+                a.member_id: float(a.beta_angle_deg)
+                for a in project.member_sizing.member_assignments
+            }
+            ad_state, _ = run_analysis_and_design(
+                project,
+                respect_locked_beta=req.respect_locked_sections,
+            )
             project.analysis_design = ad_state
+            for a in project.member_sizing.member_assignments:
+                old_b = before_betas.get(a.member_id)
+                if old_b is not None and abs((old_b % 180.0) - (float(a.beta_angle_deg) % 180.0)) > 1.0:
+                    orient_iter_notes.append(
+                        f"Auto-oriented column M{a.member_id} ({a.section_id}): beta {old_b:.0f}° -> {a.beta_angle_deg:.0f}°"
+                    )
         else:
             ad_state = project.analysis_design
 
@@ -199,6 +213,7 @@ def run_auto_resolve(
         )
 
         iter_actions = list(role_guard_notes) if iteration == 1 else []
+        iter_actions.extend(orient_iter_notes)
         iter_actions.extend(hook_notes)
         iter_entry = {
             "iteration": iteration,

@@ -81,7 +81,7 @@ def _col_dims_by_node(project: ProjectState) -> dict[int, tuple[float, float]]:
         if sec is None:
             continue
         beta = asgn.beta_angle_deg if asgn else 0.0
-        rotated = abs((beta % 180.0) - 90.0) < 1.0
+        rotated = abs((beta % 180.0) - 90.0) < 45.0
         d = (
             (sec.width_mm / 1000.0, sec.depth_mm / 1000.0)
             if rotated

@@ -216,12 +216,20 @@ def design_strap_footing(
     col_w_m = 0.40
     sec_by_id = {s.section_id: s for s in project.member_sizing.sections}
     asgn_by_mid = {a.member_id: a for a in project.member_sizing.member_assignments}
+    dx_s = abs(n_int.x_m - n_ext.x_m)
+    dz_s = abs(n_int.z_m - n_ext.z_m)
+    ux_s = dx_s / s_center
+    uz_s = dz_s / s_center
     for m in sm.members:
         if m.member_type == "column" and (m.start_node == exterior_node_id or m.end_node == exterior_node_id):
             asgn = asgn_by_mid.get(m.member_id)
             sec = sec_by_id.get(asgn.section_id) if asgn else None
             if sec is not None:
-                col_w_m = max(0.20, min(sec.width_mm, sec.depth_mm) / 1000.0)
+                beta = asgn.beta_angle_deg if asgn else 0.0
+                rotated = abs((beta % 180.0) - 90.0) < 45.0
+                cx_m = (sec.width_mm if rotated else sec.depth_mm) / 1000.0
+                cz_m = (sec.depth_mm if rotated else sec.width_mm) / 1000.0
+                col_w_m = max(0.20, cx_m * ux_s + cz_m * uz_s)
                 break
     q_net = max(30.0, qa - ad.params.footing_embedment_m * ad.params.soil_unit_weight_kn_m3)
     b1 = max(1.2, round(math.ceil(math.sqrt(p1_serv / q_net) * 10.0) / 10.0, 2))
