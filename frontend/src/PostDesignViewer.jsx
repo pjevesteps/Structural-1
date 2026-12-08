@@ -416,7 +416,17 @@ export default function PostDesignViewer({
   onError,
   isReadOnly = false,
 }) {
-  const pid = encodeURIComponent(project.project_id);
+  const rawProjectId = project?.project_info?.project_id || project?.project_id || "";
+  const pid = encodeURIComponent(rawProjectId);
+
+  async function apiJson(url, opts) {
+    const res = await fetch(url, opts);
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(body.detail || `Request failed (${res.status})`);
+    }
+    return body;
+  }
   const canvasRef = useRef(null);
   const svg2dRef = useRef(null);
   const modal3dRef = useRef(null);
