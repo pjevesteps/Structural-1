@@ -325,6 +325,64 @@ test.describe.serial("Structural AI Office — Full Browser E2E (Modules 01 to 0
     guards.assertClean();
   });
 
+  test("Test 5b — Module 06: Auto-Resolve Failures Before / After Change Summary", async ({ page }) => {
+    const guards = attachRuntimeGuards(page);
+    await openProjectModule(page, "Analysis & Design");
+    await expect(
+      page.getByText("MODULE 06 · ANALYSIS BRIDGE, NSCP 2015 DRIFT CHECKS & RC DESIGN")
+    ).toBeVisible();
+
+    // Locate the E2E project ID and undersize a beam section so Auto-Resolve produces real updates
+    const listResp = await page.request.get("/api/projects");
+    expect(listResp.ok()).toBeTruthy();
+    const listData = await listResp.json();
+    const match = (listData.projects || listData || []).find((p) => p.project_name === PROJECT_NAME);
+    expect(match?.project_id).toBeTruthy();
+    const pid = match.project_id;
+
+    const projResp = await page.request.get(`/api/projects/${pid}`);
+    expect(projResp.ok()).toBeTruthy();
+    const projState = await projResp.json();
+    const beamSec = (projState.member_sizing?.sections || []).find((s) => s.category !== "column");
+    expect(beamSec).toBeTruthy();
+
+    const shrinkResp = await page.request.post(`/api/projects/${pid}/sizing/sections`, {
+      data: {
+        ...beamSec,
+        width_mm: 200,
+        depth_mm: 250,
+        label: `${beamSec.section_id} (200x250)`,
+      },
+    });
+    expect(shrinkResp.ok()).toBeTruthy();
+    const regenLoads = await page.request.post(`/api/projects/${pid}/loads/generate`);
+    expect(regenLoads.ok()).toBeTruthy();
+
+    // Re-run baseline analysis so failing beams exist before clicking Auto-Resolve Failures
+    await page.getByRole("button", { name: /Re-Run Analysis & RC Design|Run Analysis & RC Design/ }).click();
+    await expect(page.locator(".notice", { hasText: /completed/i })).toBeVisible({ timeout: 25000 });
+
+    // 1. Trigger Auto-Resolve Failures and verify Before / After Change Summary table renders
+    await page.getByRole("button", { name: "Auto-Resolve Failures" }).click();
+    const summaryPanel = page.getByTestId("auto-resolve-summary");
+    await expect(summaryPanel).toBeVisible({ timeout: 30000 });
+    const changesTable = page.getByTestId("auto-resolve-changes-table");
+    await expect(changesTable).toBeVisible();
+    expect(await changesTable.locator("tbody tr").count()).toBeGreaterThan(0);
+    await expect(changesTable).toContainText("200x250 mm");
+    await expect(changesTable).toContainText("FAIL");
+    await expect(changesTable).toContainText("PASS");
+
+    // 2. Run Auto-Resolve Failures again right after convergence and verify zero-changes message
+    await page.getByRole("button", { name: "Auto-Resolve Failures" }).click();
+    await expect(page.getByTestId("auto-resolve-no-changes")).toBeVisible({ timeout: 25000 });
+    await expect(page.getByTestId("auto-resolve-no-changes")).toContainText(
+      /No member section or rebar changes were required/i
+    );
+
+    guards.assertClean();
+  });
+
   test("Test 6 — Module 08: Calculation Reports (DOCX & PDF) & Structural BOM", async ({ page }) => {
     const guards = attachRuntimeGuards(page);
     await openProjectModule(page, "Reports & BOM");

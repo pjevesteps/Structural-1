@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from typing import Callable
+from typing import Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -37,11 +37,28 @@ class AutoResolveRequest(BaseModel):
     enforce_scwb: bool = True
 
 
+class AutoResolveMemberChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    member_id: str
+    label: str
+    element_type: Literal["beam", "column", "footing", "slab", "retaining_wall"]
+    before_section: str
+    after_section: str
+    before_rebar: str
+    after_rebar: str
+    before_status: str
+    after_status: str
+    before_dcr: float | None = None
+    after_dcr: float | None = None
+    reason: str = ""
+
+
 class AutoResolveResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     converged: bool
     iterations_run: int
     history: list[dict] = Field(default_factory=list)
+    changes: list[AutoResolveMemberChange] = Field(default_factory=list)
     analysis_design: AnalysisDesignState
 
 
@@ -384,6 +401,205 @@ def try_upgrade_columns_for_scwb(
     return notes
 
 
+def _snapshot_design_elements(
+    project: ProjectState,
+    ad_state: AnalysisDesignState,
+    beta_override_by_mid: dict[int, float] | None = None,
+) -> dict[tuple[str, str], dict]:
+    """Capture normalized per-element section, rebar, status, and DCR snapshot for Auto-Resolve diffs."""
+    snap: dict[tuple[str, str], dict] = {}
+    asgn_by_mid = {a.member_id: a for a in project.member_sizing.member_assignments}
+    rw_in_by_id = {rw.wall_id: rw for rw in ad_state.retaining_wall_inputs}
+
+    for b in ad_state.beam_designs:
+        top_call = (
+            b.bars_top_start
+            if b.bars_top_start == b.bars_top_end
+            else f"{b.bars_top_start} / {b.bars_top_end}"
+        )
+        snap[("beam", str(b.member_id))] = {
+            "member_id": f"M{b.member_id}",
+            "label": f"{b.section_id} ({b.floor_level})",
+            "element_type": "beam",
+            "section": f"{b.width_mm:.0f}x{b.depth_mm:.0f} mm",
+            "rebar": f"Top: {top_call} | Bot: {b.bars_bot_mid}",
+            "status": b.status,
+            "dcr": round(float(b.governing_dcr), 3),
+            "beta_deg": None,
+        }
+
+    for c in ad_state.column_designs:
+        asgn = asgn_by_mid.get(c.member_id)
+        if beta_override_by_mid is not None and c.member_id in beta_override_by_mid:
+            beta_deg = float(beta_override_by_mid[c.member_id]) % 180.0
+        elif asgn is not None:
+            beta_deg = float(asgn.beta_angle_deg) % 180.0
+        else:
+            beta_deg = 0.0
+        is_rect = abs(c.width_mm - c.depth_mm) > 1e-3
+        sec_str = (
+            f"{c.width_mm:.0f}x{c.depth_mm:.0f} mm (b={beta_deg:.0f}°)"
+            if is_rect
+            else f"{c.width_mm:.0f}x{c.depth_mm:.0f} mm"
+        )
+        snap[("column", str(c.member_id))] = {
+            "member_id": f"M{c.member_id}",
+            "label": f"{c.section_id} ({c.floor_level})",
+            "element_type": "column",
+            "section": sec_str,
+            "rebar": c.main_bars,
+            "status": c.status,
+            "dcr": round(float(c.governing_dcr), 3),
+            "beta_deg": round(beta_deg, 1),
+        }
+
+    for f in ad_state.footing_designs:
+        rebar_str = (
+            f.bottom_bars_x
+            if f.bottom_bars_x == f.bottom_bars_z
+            else f"X: {f.bottom_bars_x} | Z: {f.bottom_bars_z}"
+        )
+        snap[("footing", f"N{f.node_id}")] = {
+            "member_id": f"{f.footing_tag} (N{f.node_id})",
+            "label": f.grid_ref or f"Support N{f.node_id}",
+            "element_type": "footing",
+            "section": f"{f.b_m:.2f}x{f.l_m:.2f}m x {f.thickness_mm:.0f}mm",
+            "rebar": rebar_str,
+            "status": f.status,
+            "dcr": round(float(f.governing_dcr), 3),
+            "beta_deg": None,
+        }
+
+    for cf in ad_state.combined_footing_designs:
+        cf_dcr = max(cf.bearing_dcr, cf.one_way_shear_dcr, cf.punching_shear_dcr)
+        snap[("footing", f"CF:{cf.combined_id}")] = {
+            "member_id": cf.combined_id,
+            "label": f"Combined ({len(cf.merged_node_ids)} cols)",
+            "element_type": "footing",
+            "section": f"{cf.length_l_m:.2f}x{cf.width_b_m:.2f}m x {cf.thickness_mm:.0f}mm",
+            "rebar": f"Top: {cf.top_long_bars} | Bot: {cf.bot_long_bars}",
+            "status": cf.status,
+            "dcr": round(float(cf_dcr), 3),
+            "beta_deg": None,
+        }
+
+    if ad_state.mat_foundation_design is not None:
+        mat = ad_state.mat_foundation_design
+        mat_dcr = max(mat.bearing_dcr, mat.max_punching_dcr)
+        snap[("footing", f"MAT:{mat.mat_id}")] = {
+            "member_id": mat.mat_id,
+            "label": "Mat / Raft Foundation",
+            "element_type": "footing",
+            "section": f"{mat.width_bx_m:.2f}x{mat.length_lz_m:.2f}m x {mat.thickness_mm:.0f}mm",
+            "rebar": f"X: {mat.bot_bars_x} | Z: {mat.bot_bars_z}",
+            "status": mat.status,
+            "dcr": round(float(mat_dcr), 3),
+            "beta_deg": None,
+        }
+
+    for s in ad_state.slab_designs:
+        snap[("slab", f"{s.floor_level}:{s.panel_id}")] = {
+            "member_id": s.panel_id,
+            "label": f"{s.floor_level} ({s.lx_m:.1f}x{s.ly_m:.1f}m)",
+            "element_type": "slab",
+            "section": f"t={s.thickness_mm:.0f} mm",
+            "rebar": f"Short: {s.short_span_pos} | Long: {s.long_span_pos}",
+            "status": s.status,
+            "dcr": None,
+            "beta_deg": None,
+        }
+
+    for rw in ad_state.retaining_wall_designs:
+        rw_inp = rw_in_by_id.get(rw.wall_id)
+        sec_str = (
+            f"B={rw_inp.base_width_m:.2f}m, stem={rw_inp.stem_thickness_mm:.0f}mm, base={rw_inp.base_thickness_mm:.0f}mm"
+            if rw_inp is not None
+            else f"H={rw.retained_height_m:.2f}m"
+        )
+        snap[("retaining_wall", rw.wall_id)] = {
+            "member_id": rw.wall_id,
+            "label": rw.label or rw.floor_level or "Retaining Wall",
+            "element_type": "retaining_wall",
+            "section": sec_str,
+            "rebar": f"Stem: {rw.stem_vertical_bars}",
+            "status": rw.status,
+            "dcr": None,
+            "beta_deg": None,
+        }
+
+    return snap
+
+
+def _build_change_list(
+    before_snap: dict[tuple[str, str], dict],
+    after_snap: dict[tuple[str, str], dict],
+    scwb_rebar_mids: set[str],
+) -> list[AutoResolveMemberChange]:
+    """Compute ordered list of per-element before/after changes across all modified components."""
+    type_order = {"column": 0, "beam": 1, "footing": 2, "slab": 3, "retaining_wall": 4}
+    changes: list[AutoResolveMemberChange] = []
+
+    for key, aft in after_snap.items():
+        bef = before_snap.get(key)
+        if bef is None:
+            continue
+        etype, raw_id = key
+        sec_changed = bef["section"] != aft["section"]
+        rebar_changed = bef["rebar"] != aft["rebar"]
+        status_changed = bef["status"] != aft["status"]
+        beta_changed = (
+            bef["beta_deg"] is not None
+            and aft["beta_deg"] is not None
+            and abs(float(bef["beta_deg"]) - float(aft["beta_deg"])) > 1.0
+        )
+        if not (sec_changed or rebar_changed or status_changed or beta_changed):
+            continue
+
+        reasons: list[str] = []
+        if beta_changed:
+            reasons.append(f"Auto-oriented ({bef['beta_deg']:.0f}°->{aft['beta_deg']:.0f}°)")
+        if sec_changed and not beta_changed:
+            if etype == "footing":
+                reasons.append("Footing resized")
+            elif etype == "slab":
+                reasons.append("Slab thickened")
+            elif etype == "retaining_wall":
+                reasons.append("Retaining wall upsized")
+            else:
+                reasons.append("Section upsized")
+        elif sec_changed and beta_changed:
+            # Check if b x h changed in addition to rotation
+            if bef["section"].split(" (")[0] != aft["section"].split(" (")[0]:
+                reasons.append("Section upsized")
+        if rebar_changed:
+            if etype == "column" and raw_id in scwb_rebar_mids and not sec_changed:
+                reasons.append("Rebar-first SCWB upgrade")
+            else:
+                reasons.append("Rebar updated")
+        if status_changed and not reasons:
+            reasons.append("Force redistribution / Status updated")
+
+        changes.append(
+            AutoResolveMemberChange(
+                member_id=aft["member_id"],
+                label=aft["label"],
+                element_type=aft["element_type"],
+                before_section=bef["section"],
+                after_section=aft["section"],
+                before_rebar=bef["rebar"],
+                after_rebar=aft["rebar"],
+                before_status=bef["status"],
+                after_status=aft["status"],
+                before_dcr=bef["dcr"],
+                after_dcr=aft["dcr"],
+                reason="; ".join(reasons),
+            )
+        )
+
+    changes.sort(key=lambda ch: (type_order.get(ch.element_type, 9), ch.member_id))
+    return changes
+
+
 def run_auto_resolve(
     project: ProjectState,
     req: AutoResolveRequest,
@@ -412,6 +628,13 @@ def run_auto_resolve(
     max_beam_w = 600.0 if n_above_grade <= 6 else 750.0
     max_col_dim = 900.0 if n_above_grade <= 6 else 1200.0
 
+    before_snapshot: dict[tuple[str, str], dict] | None = (
+        _snapshot_design_elements(project, project.analysis_design)
+        if project.analysis_design.generated_at is not None
+        else None
+    )
+    scwb_rebar_upgraded_mids: set[str] = set()
+
     need_frame_rerun = True
     last_results: AnalysisResults | None = None
     for iteration in range(1, req.max_iterations + 1):
@@ -427,6 +650,10 @@ def run_auto_resolve(
                 respect_locked_beta=req.respect_locked_sections,
             )
             project.analysis_design = ad_state
+            if before_snapshot is None:
+                before_snapshot = _snapshot_design_elements(
+                    project, ad_state, beta_override_by_mid=before_betas
+                )
             for a in project.member_sizing.member_assignments:
                 old_b = before_betas.get(a.member_id)
                 if old_b is not None and abs((old_b % 180.0) - (float(a.beta_angle_deg) % 180.0)) > 1.0:
@@ -441,6 +668,11 @@ def run_auto_resolve(
                     respect_locked_sections=req.respect_locked_sections,
                     max_rho=0.04,
                 )
+                for note in scwb_rebar_notes:
+                    # Extract member id token 'M<id>'
+                    tok = note.split("column M", 1)[-1].split(" ", 1)[0]
+                    if tok.isdigit():
+                        scwb_rebar_upgraded_mids.add(tok)
         else:
             ad_state = project.analysis_design
 
@@ -761,9 +993,17 @@ def run_auto_resolve(
         else:
             need_frame_rerun = False
 
+    after_snapshot = _snapshot_design_elements(project, project.analysis_design)
+    changes = _build_change_list(
+        before_snapshot or {},
+        after_snapshot,
+        scwb_rebar_upgraded_mids,
+    )
+
     return AutoResolveResponse(
         converged=converged,
         iterations_run=len(history),
         history=history,
+        changes=changes,
         analysis_design=project.analysis_design,
     )

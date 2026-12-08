@@ -503,6 +503,18 @@ footer{color:#94a3b8;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .design-autoresolve-btn{border-color:#f59e0b;color:#fcd34d}
 .auto-resolve-log strong{display:block;margin-bottom:4px}
 .auto-resolve-list{margin:0;padding-left:18px;font-size:11px;line-height:1.5}
+.auto-resolve-summary-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.auto-resolve-summary-top strong{margin-bottom:0}
+.auto-resolve-changes-panel{margin-top:10px;padding-top:10px;border-top:1px solid rgba(148,163,184,0.28)}
+.auto-resolve-changes-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:11.5px;color:#e2e8f0}
+.auto-resolve-changes-head strong{display:inline;margin:0}
+.auto-resolve-changes-wrap{max-height:280px;overflow:auto;background:#0b1320;border:1px solid #233349;border-radius:8px}
+.auto-resolve-before{color:#cbd5e1;text-decoration:line-through;text-decoration-color:rgba(248,113,113,0.75)}
+.auto-resolve-after{color:#6ee7b7}
+.auto-resolve-sub{color:#94a3b8;font-size:10.5px}
+.auto-resolve-type{text-transform:capitalize;color:#e2e8f0;font-weight:600}
+.auto-resolve-dcr{color:#cbd5e1;font-size:10.5px}
+.auto-resolve-empty{margin:4px 0 0;font-size:11.5px;color:#e2e8f0}
 
 /* Sprint A: Project Revision Snapshots & BOM Delta Comparison */
 .rev-launch-btn{border-color:#6366f1;color:#c7d2fe}

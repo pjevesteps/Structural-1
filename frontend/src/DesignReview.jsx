@@ -152,6 +152,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [autoLog, setAutoLog] = useState(null);
+  const [autoChangesExpanded, setAutoChangesExpanded] = useState(true);
   const [enforceScwb, setEnforceScwb] = useState(true);
   const [upsizeRetainingWalls, setUpsizeRetainingWalls] = useState(true);
 
@@ -673,6 +674,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
         }),
       });
       setAutoLog(res);
+      setAutoChangesExpanded(true);
       setFullProject((prev) => (prev ? { ...prev, analysis_design: res.analysis_design } : prev));
       await loadProjectState();
       setNotice(
@@ -1104,11 +1106,24 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
         </div>
       )}
       {autoLog && (
-        <div className="notice auto-resolve-log">
-          <strong>
-            Auto-Resolve {autoLog.converged ? "converged" : "did not fully converge"} —{" "}
-            {autoLog.iterations_run} iteration(s)
-          </strong>
+        <div className="notice auto-resolve-log" data-testid="auto-resolve-summary">
+          <div className="auto-resolve-summary-top">
+            <strong>
+              Auto-Resolve {autoLog.converged ? "converged" : "did not fully converge"} —{" "}
+              {autoLog.iterations_run} iteration(s)
+            </strong>
+            <button
+              type="button"
+              className="secondary mini"
+              aria-expanded={autoChangesExpanded}
+              aria-controls="auto-resolve-changes-panel"
+              onClick={() => setAutoChangesExpanded((prev) => !prev)}
+            >
+              {autoChangesExpanded
+                ? `Hide Changes (${(autoLog.changes || []).length})`
+                : `Show Changes (${(autoLog.changes || []).length})`}
+            </button>
+          </div>
           <ul className="auto-resolve-list">
             {autoLog.history.map((h) => (
               <li key={h.iteration}>
@@ -1125,6 +1140,149 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
               </li>
             ))}
           </ul>
+
+          {autoChangesExpanded && (
+            <div id="auto-resolve-changes-panel" className="auto-resolve-changes-panel">
+              {(() => {
+                const changes = autoLog.changes || [];
+                if (changes.length === 0) {
+                  return (
+                    <p className="auto-resolve-empty" data-testid="auto-resolve-no-changes">
+                      {autoLog.converged
+                        ? "No member section or rebar changes were required — all checks already pass."
+                        : "No eligible unlocked members could be updated."}
+                    </p>
+                  );
+                }
+                const counts = changes.reduce((acc, ch) => {
+                  acc[ch.element_type] = (acc[ch.element_type] || 0) + 1;
+                  return acc;
+                }, {});
+                const typeLabels = {
+                  column: "column(s)",
+                  beam: "beam(s)",
+                  footing: "footing(s)",
+                  slab: "slab(s)",
+                  retaining_wall: "retaining wall(s)",
+                };
+                const breakdown = Object.entries(counts)
+                  .map(([k, v]) => `${v} ${typeLabels[k] || k}`)
+                  .join(", ");
+                return (
+                  <>
+                    <div className="auto-resolve-changes-head">
+                      <span>
+                        <strong>Before / After Member Changes</strong> ({changes.length} updated:{" "}
+                        {breakdown})
+                      </span>
+                    </div>
+                    <div
+                      className="sizing-table-wrap auto-resolve-changes-wrap"
+                      data-testid="auto-resolve-changes-table"
+                    >
+                      <table className="sizing-table">
+                        <thead>
+                          <tr>
+                            <th>Member</th>
+                            <th>Type</th>
+                            <th>Section (Before &rarr; After)</th>
+                            <th>Rebar (Before &rarr; After)</th>
+                            <th>Status (Before &rarr; After)</th>
+                            <th>Update</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {changes.map((ch) => {
+                            const secDiff = ch.before_section !== ch.after_section;
+                            const barDiff = ch.before_rebar !== ch.after_rebar;
+                            const numId = parseInt(String(ch.member_id).replace(/\D+/g, ""), 10);
+                            const canSelect =
+                              (ch.element_type === "beam" || ch.element_type === "column") &&
+                              Number.isFinite(numId) &&
+                              numId > 0;
+                            return (
+                              <tr
+                                key={`${ch.element_type}-${ch.member_id}-${ch.label}`}
+                                tabIndex={canSelect ? 0 : undefined}
+                                style={canSelect ? { cursor: "pointer" } : undefined}
+                                onClick={
+                                  canSelect
+                                    ? () => {
+                                        setSelectedMemberId(numId);
+                                        setStudioSelection({ type: ch.element_type, id: numId });
+                                      }
+                                    : undefined
+                                }
+                                onKeyDown={
+                                  canSelect
+                                    ? (e) =>
+                                        handleInteractiveKeyDown(e, () => {
+                                          setSelectedMemberId(numId);
+                                          setStudioSelection({ type: ch.element_type, id: numId });
+                                        })
+                                    : undefined
+                                }
+                              >
+                                <td>
+                                  <code>{ch.member_id}</code>{" "}
+                                  <small className="auto-resolve-sub">{ch.label}</small>
+                                </td>
+                                <td className="auto-resolve-type">
+                                  {ch.element_type.replace("_", " ")}
+                                </td>
+                                <td>
+                                  {secDiff ? (
+                                    <span>
+                                      <span className="auto-resolve-before">{ch.before_section}</span>
+                                      {" \u2192 "}
+                                      <b className="auto-resolve-after">{ch.after_section}</b>
+                                    </span>
+                                  ) : (
+                                    <span>{ch.after_section}</span>
+                                  )}
+                                </td>
+                                <td>
+                                  {barDiff ? (
+                                    <span>
+                                      <span className="auto-resolve-before">{ch.before_rebar}</span>
+                                      {" \u2192 "}
+                                      <b className="auto-resolve-after">{ch.after_rebar}</b>
+                                    </span>
+                                  ) : (
+                                    <span>{ch.after_rebar}</span>
+                                  )}
+                                </td>
+                                <td>
+                                  <span
+                                    className={`design-status-pill ${ch.before_status === "PASS" ? "pass" : "fail"}`}
+                                  >
+                                    {ch.before_status}
+                                  </span>
+                                  {" \u2192 "}
+                                  <span
+                                    className={`design-status-pill ${ch.after_status === "PASS" ? "pass" : "fail"}`}
+                                  >
+                                    {ch.after_status}
+                                  </span>
+                                  {typeof ch.before_dcr === "number" && typeof ch.after_dcr === "number" && (
+                                    <small className="auto-resolve-dcr">
+                                      {" "}
+                                      ({ch.before_dcr.toFixed(2)} &rarr; {ch.after_dcr.toFixed(2)})
+                                    </small>
+                                  )}
+                                </td>
+                                <td>{ch.reason}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          )}
         </div>
       )}
 
