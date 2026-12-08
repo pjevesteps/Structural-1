@@ -6,6 +6,7 @@ import sys
 
 import docx
 import ezdxf
+from fastapi.testclient import TestClient
 import fitz
 import pytest
 
@@ -14,6 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from backend.app.cad.dxf_builder import build_dxf_bytes
+from backend.app.main import app
 from backend.app.design.auto_resolve import AutoResolveRequest, run_auto_resolve
 from backend.app.design.bar_callouts import (
     bar_area_mm2,
@@ -479,3 +481,52 @@ def test_mixed_callout_parity_across_state_smrf_bom_cad_and_obo_reports():
     pdf_text = "\n".join(page.get_text("text") for page in pdf_doc)
     assert "4-25mm (C) + 4-20mm (S)" in pdf_text
     assert "2-20mm (C) + 2-16mm (I)" in pdf_text
+
+
+def test_nscp_clear_spacing_blocks_six_25mm_in_250mm_beam():
+    """6-25mm bars cannot fit in 1 layer of a 250 mm beam, and 8-25mm exceeds 2 layers (NSCP 425.2)."""
+    rows_1, s_clr_6, req_s_min, fits_1 = layout_beam_bar_rows(
+        [BarGroupSpec(count=6, diameter_mm=25, role="main")],
+        b_mm=250.0,
+        clear_cover_mm=40.0,
+        stirrup_dia_mm=10.0,
+        max_agg_mm=20.0,
+        max_layers=1,
+    )
+    assert req_s_min == pytest.approx((4.0 / 3.0) * 20.0, rel=1e-4)
+    assert rows_1 == [[25, 25, 25], [25, 25, 25]]
+    assert s_clr_6 == pytest.approx(37.5, rel=1e-3)
+    assert fits_1 is False
+
+    rows_3, _, _, fits_2 = layout_beam_bar_rows(
+        [BarGroupSpec(count=8, diameter_mm=25, role="main")],
+        b_mm=250.0,
+        clear_cover_mm=40.0,
+        stirrup_dia_mm=10.0,
+        max_agg_mm=20.0,
+        max_layers=2,
+    )
+    assert len(rows_3) > 2
+    assert fits_2 is False
+
+
+def test_design_and_auto_resolve_api_reject_extra_keys():
+    """Verify /design/auto-resolve and /design/run enforce Pydantic extra='forbid' contracts."""
+    with TestClient(app) as client:
+        bad_auto = client.post(
+            "/api/projects/DEMO/design/auto-resolve",
+            json={"unexpected_key": 123},
+        )
+        assert bad_auto.status_code == 422
+
+        bad_run = client.post(
+            "/api/projects/DEMO/design/run",
+            json={"unexpected_key": 123},
+        )
+        assert bad_run.status_code == 422
+
+        bad_params = client.post(
+            "/api/projects/DEMO/design/run",
+            json={"params": {"unexpected_param": 1}},
+        )
+        assert bad_params.status_code == 422
