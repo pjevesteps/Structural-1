@@ -99,7 +99,12 @@ def design_retaining_wall(
         p_soil_kn = 0.5 * p1 * h_dry + 0.5 * (p1 + p2) * hw
         p_water_kn = 0.5 * gamma_w * (hw ** 2)
         max_p_static = p2 + gamma_w * hw + k_lat * inp.surcharge_kpa
-        y_soil = h_total / 3.0
+        m_soil_ot = (
+            0.5 * p1 * h_dry * (hw + h_dry / 3.0)
+            + p1 * hw * (0.5 * hw)
+            + 0.5 * (p2 - p1) * hw * (hw / 3.0)
+        )
+        y_soil = m_soil_ot / max(p_soil_kn, 1e-6)
 
     p_surch_kn = k_lat * inp.surcharge_kpa * h_total
     p_static_kn = p_soil_kn + p_water_kn + p_surch_kn
@@ -151,7 +156,8 @@ def design_retaining_wall(
     kp = (1.0 + math.sin(phi_rad)) / max(1.0 - math.sin(phi_rad), 1e-6)
     # Passive resistance in front of toe / embedded base slab (conservative 50% mobilization)
     h_toe_embed = t_base + (0.35 if inp.is_restrained_top else 0.15)
-    p_passive_kn = 0.5 * (0.5 * kp * gamma_s * (h_toe_embed ** 2))
+    gamma_toe = gamma_sub if hw > 1e-4 else gamma_s
+    p_passive_kn = 0.5 * (0.5 * kp * gamma_toe * (h_toe_embed ** 2))
     # Restrained basement slab at top carries ~35% of lateral thrust as a propped cantilever
     base_thrust_ratio = 0.65 if inp.is_restrained_top else 1.0
     v_res_slide = mu_base * v_eff + p_passive_kn

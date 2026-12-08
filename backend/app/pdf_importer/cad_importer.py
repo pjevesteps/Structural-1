@@ -213,11 +213,23 @@ def _parse_dxf_document(
     circles_m: list[dict] = []
     texts_m: list[dict] = []
 
-    for ent in doc.modelspace():
+    def _iter_entities(entities, parent_layer: str | None = None, depth: int = 0):
+        for ent in entities:
+            et = ent.dxftype()
+            ent_layer = str(getattr(ent.dxf, "layer", "0") or "0")
+            eff_layer = parent_layer if (parent_layer and ent_layer == "0") else ent_layer
+            if et == "INSERT" and depth < 4:
+                try:
+                    yield from _iter_entities(ent.virtual_entities(), parent_layer=eff_layer, depth=depth + 1)
+                except Exception:
+                    continue
+                continue
+            yield ent, eff_layer
+
+    for ent, layer in _iter_entities(doc.modelspace()):
         et = ent.dxftype()
-        if et not in ("LINE", "LWPOLYLINE", "HATCH", "CIRCLE", "TEXT", "MTEXT"):
+        if et not in ("LINE", "LWPOLYLINE", "POLYLINE", "ARC", "SPLINE", "HATCH", "CIRCLE", "TEXT", "MTEXT"):
             continue
-        layer = str(getattr(ent.dxf, "layer", "0") or "0")
         layer_up = layer.upper()
         layer_counts[layer] = layer_counts.get(layer, 0) + 1
         dashed = _is_dashed_or_center(ent, doc)
@@ -238,11 +250,62 @@ def _parse_dxf_document(
                     lines_m.append({"p1": clean_pts[0], "p2": clean_pts[1], "layer": layer, "layer_up": layer_up, "dashed": dashed})
                 elif len(clean_pts) >= 3:
                     polys_m.append({"pts": clean_pts, "closed": is_closed, "layer": layer, "layer_up": layer_up, "hatched": False})
+        elif et == "POLYLINE":
+            try:
+                pts = [(v.dxf.location.x * u2m, v.dxf.location.y * u2m) for v in ent.vertices]
+            except Exception:
+                pts = []
+            if len(pts) >= 2:
+                is_closed = bool(getattr(ent, "is_closed", False)) or (
+                    len(pts) >= 4 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 0.02
+                )
+                clean_pts = pts[:-1] if (len(pts) >= 4 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 0.02) else pts
+                if len(clean_pts) == 2 and not is_closed:
+                    lines_m.append({"p1": clean_pts[0], "p2": clean_pts[1], "layer": layer, "layer_up": layer_up, "dashed": dashed})
+                elif len(clean_pts) >= 3:
+                    polys_m.append({"pts": clean_pts, "closed": is_closed, "layer": layer, "layer_up": layer_up, "hatched": False})
+        elif et == "ARC":
+            try:
+                pts = [(pt.x * u2m, pt.y * u2m) for pt in ent.flattening(max(0.05 / max(u2m, 1e-6), 1e-3))]
+            except Exception:
+                pts = []
+            if len(pts) >= 2:
+                polys_m.append({"pts": pts, "closed": False, "layer": layer, "layer_up": layer_up, "hatched": False})
+        elif et == "SPLINE":
+            try:
+                pts = [(pt.x * u2m, pt.y * u2m) for pt in ent.flattening(max(0.05 / max(u2m, 1e-6), 1e-3))]
+            except Exception:
+                pts = []
+            if len(pts) >= 2:
+                is_closed = len(pts) >= 4 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 0.02
+                polys_m.append({"pts": pts, "closed": is_closed, "layer": layer, "layer_up": layer_up, "hatched": False})
         elif et == "HATCH":
             for bpath in ent.paths:
                 if hasattr(bpath, "vertices") and len(bpath.vertices) >= 3:
                     pts = [(v[0] * u2m, v[1] * u2m) for v in bpath.vertices]
                     polys_m.append({"pts": pts, "closed": True, "layer": layer, "layer_up": layer_up, "hatched": True})
+                elif hasattr(bpath, "edges") and len(bpath.edges) >= 1:
+                    edge_pts: list[tuple[float, float]] = []
+                    try:
+                        from ezdxf import path as ezdxf_path
+
+                        raw_elev = getattr(ent.dxf, "elevation", 0.0)
+                        elev = float(getattr(raw_elev, "z", raw_elev) or 0.0)
+                        hp = ezdxf_path.from_hatch_edge_path(bpath, ocs=ent.ocs(), elevation=elev)
+                        tol = max(0.05 / max(u2m, 1e-6), 1e-3)
+                        edge_pts = [(pt.x * u2m, pt.y * u2m) for pt in hp.flattening(tol)]
+                        if (
+                            len(edge_pts) >= 4
+                            and math.hypot(edge_pts[0][0] - edge_pts[-1][0], edge_pts[0][1] - edge_pts[-1][1]) < 1e-4
+                        ):
+                            edge_pts = edge_pts[:-1]
+                    except Exception:
+                        edge_pts = []
+                        for edge in bpath.edges:
+                            if hasattr(edge, "start"):
+                                edge_pts.append((edge.start[0] * u2m, edge.start[1] * u2m))
+                    if len(edge_pts) >= 3:
+                        polys_m.append({"pts": edge_pts, "closed": True, "layer": layer, "layer_up": layer_up, "hatched": True})
         elif et == "CIRCLE":
             circles_m.append(
                 {

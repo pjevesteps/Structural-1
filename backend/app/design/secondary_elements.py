@@ -214,6 +214,15 @@ def design_strap_footing(
 
     # Exterior pad width B1 along strap line; eccentricity e = (B1 - c1)/2
     col_w_m = 0.40
+    sec_by_id = {s.section_id: s for s in project.member_sizing.sections}
+    asgn_by_mid = {a.member_id: a for a in project.member_sizing.member_assignments}
+    for m in sm.members:
+        if m.member_type == "column" and (m.start_node == exterior_node_id or m.end_node == exterior_node_id):
+            asgn = asgn_by_mid.get(m.member_id)
+            sec = sec_by_id.get(asgn.section_id) if asgn else None
+            if sec is not None:
+                col_w_m = max(0.20, min(sec.width_mm, sec.depth_mm) / 1000.0)
+                break
     q_net = max(30.0, qa - ad.params.footing_embedment_m * ad.params.soil_unit_weight_kn_m3)
     b1 = max(1.2, round(math.ceil(math.sqrt(p1_serv / q_net) * 10.0) / 10.0, 2))
     ecc = max(0.25, 0.5 * (b1 - col_w_m))
@@ -253,10 +262,12 @@ def design_strap_footing(
     vc_kn = 0.17 * math.sqrt(fc) * strap_b * d_strap / 1000.0
     vs_req = max(0.0, (vu_strap / 0.75) - vc_kn)
     vs_max = 0.66 * math.sqrt(fc) * strap_b * d_strap / 1000.0
-    shear_ok = vs_req <= vs_max
     av10 = 2.0 * _bar_area_mm2(10.0)
     s_req = (av10 * fyt * d_strap) / (vs_req * 1000.0) if vs_req > 1e-4 else 200.0
     s_stir = max(75, int(math.floor(min(s_req, d_strap / 2.0, 200.0) / 25.0) * 25))
+    vs_prov = (av10 * fyt * d_strap / s_stir) / 1000.0
+    phi_vn_prov = 0.75 * (vc_kn + min(vs_prov, vs_max))
+    shear_ok = (vs_req <= vs_max) and (vu_strap <= phi_vn_prov + 1e-6)
 
     return StrapFootingDesign(
         strap_id=strap_id,

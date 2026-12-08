@@ -1,4 +1,5 @@
 import importlib
+import logging
 
 from fastapi import APIRouter, Body, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
@@ -82,7 +83,8 @@ def _handle_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=413, detail=str(exc))
     if isinstance(exc, (InvalidPdfError, ValueError)):
         return HTTPException(status_code=400, detail=str(exc))
-    return HTTPException(status_code=500, detail=str(exc))
+    logging.getLogger(__name__).exception("Unhandled error in pdf_importer router")
+    return HTTPException(status_code=500, detail="Internal server error during plan import operation.")
 
 
 @router.post("/upload-cad", response_model=ImportDocumentState)

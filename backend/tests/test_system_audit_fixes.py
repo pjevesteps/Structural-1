@@ -315,6 +315,9 @@ def test_security_rbac_and_approval_field_protection(tmp_path, monkeypatch):
     viewer = TestClient(app)
     assert viewer.post("/api/auth/login", json={"username": "viewer1", "password": "viewpass"}).status_code == 200
 
+    eng = TestClient(app)
+    assert eng.post("/api/auth/login", json={"username": "eng1", "password": "engpass"}).status_code == 200
+
     forged = _minimal_project_dict("SEC-01")
     forged["analysis_design"] = {
         "engineer_approved": True,
@@ -322,18 +325,21 @@ def test_security_rbac_and_approval_field_protection(tmp_path, monkeypatch):
         "approved_by": "forger",
     }
     forged["structural_model"] = {"engineer_approved": True}
-    assert viewer.post("/api/projects", json=forged).status_code == 200
-    saved = viewer.get("/api/projects/SEC-01").json()
-    assert saved["analysis_design"]["engineer_approved"] is False
-    assert saved["analysis_design"]["approved_release_gate"] is None
-    assert saved["structural_model"]["engineer_approved"] is False
-
-    # Viewer cannot delete project or approve geometry/sizing/loads or update profile
+    # Viewer is strictly read-only on all mutating API endpoints
+    assert viewer.post("/api/projects", json=forged).status_code == 403
+    assert viewer.post("/api/projects/SEC-01/design/run").status_code == 403
     assert viewer.delete("/api/projects/SEC-01").status_code == 403
     assert viewer.post("/api/projects/SEC-01/geometry/approve").status_code == 403
     assert viewer.post("/api/projects/SEC-01/sizing/approve").status_code == 403
     assert viewer.post("/api/projects/SEC-01/loads/approve").status_code == 403
     assert viewer.put("/api/profile", json={"full_name": "Attacker"}).status_code == 403
+
+    # Even an engineer cannot forge approval fields via POST /api/projects
+    assert eng.post("/api/projects", json=forged).status_code == 200
+    saved = eng.get("/api/projects/SEC-01").json()
+    assert saved["analysis_design"]["engineer_approved"] is False
+    assert saved["analysis_design"]["approved_release_gate"] is None
+    assert saved["structural_model"]["engineer_approved"] is False
 
 
 def test_staad_range_cap_legacy_migration_delete_cleanup_and_list_imports(tmp_path, monkeypatch):

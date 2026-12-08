@@ -165,7 +165,8 @@ def test_auth_enabled_unmapped_user_defaults_to_viewer_and_blocked_from_approval
     assert me.json() == {"auth_enabled": True, "authenticated": True, "username": "carol", "role": "viewer"}
 
     r_save = carol_client.post("/api/projects", json=_sample_project("VIEWER-01", "Viewer Project"))
-    assert r_save.status_code == 200
+    assert r_save.status_code == 403
+    assert "viewer" in r_save.json()["detail"].lower()
 
     r_approve = carol_client.post("/api/projects/VIEWER-01/design/approve")
     assert r_approve.status_code == 403

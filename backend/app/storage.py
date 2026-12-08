@@ -356,8 +356,8 @@ def load_project(project_id: str):
                     return recovered
                 except Exception:
                     continue
-        except Exception:
-            pass
+        except Exception as rec_exc:
+            logger.warning("Backup directory recovery scan failed for %s: %s", project_id, rec_exc)
         raise primary_exc
 
 

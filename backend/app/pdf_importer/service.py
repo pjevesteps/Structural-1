@@ -1213,8 +1213,9 @@ def smart_scan_page(
                     merge_duplicates=True,
                 ),
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("Auto snap_and_clean skipped on page %s: %s", page_number, exc)
 
     summary_bits: list[str] = []
     if scale_auto_detected:

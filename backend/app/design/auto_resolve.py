@@ -23,7 +23,7 @@ class AutoResolveRequest(BaseModel):
     upsize_slabs: bool = True
     control_story_drift: bool = True
     respect_locked_sections: bool = True
-    enforce_scwb: bool = False
+    enforce_scwb: bool = True
 
 
 class AutoResolveResponse(BaseModel):
@@ -198,11 +198,15 @@ def run_auto_resolve(
             default=0.0,
         )
 
+        iter_actions = list(role_guard_notes) if iteration == 1 else []
+        iter_actions.extend(hook_notes)
         iter_entry = {
             "iteration": iteration,
             "fail_beams": len(fail_beams),
             "fail_columns": len(fail_cols),
             "fail_footings": len(fail_ftgs),
+            "fail_combined_footings": len(fail_comb_ftgs),
+            "fail_mat": fail_mat_cnt,
             "fail_drifts": len(fail_drifts),
             "fail_retaining_walls": len(fail_rws),
             "fail_slabs": len(fail_slabs),
@@ -210,7 +214,7 @@ def run_auto_resolve(
             "max_beam_dcr": round(max_b_dcr, 3),
             "max_col_dcr": round(max_c_dcr, 3),
             "max_drift_ratio": round(max_dr, 3),
-            "actions": list(hook_notes),
+            "actions": iter_actions,
         }
         history.append(iter_entry)
 
@@ -273,6 +277,58 @@ def run_auto_resolve(
                 iter_entry["actions"].append(
                     f"Footing {f.footing_tag} (N{f.node_id}) bearing DCR={f.bearing_dcr:.2f} exceeds qa={f.q_allow_kpa:.0f} kPa: "
                     "switch to combined/mat footing or review allowable soil bearing qa"
+                )
+
+        if req.upsize_footings and fail_comb_ftgs:
+            for cf in fail_comb_ftgs:
+                if cf.one_way_shear_dcr > 1.0 or cf.punching_shear_dcr > 1.0:
+                    cf_col_secs: set[str] = set()
+                    for m in project.structural_model.members:
+                        if m.member_type == "column" and (
+                            m.start_node in cf.merged_node_ids or m.end_node in cf.merged_node_ids
+                        ):
+                            asgn = asgn_by_mid.get(m.member_id)
+                            if asgn:
+                                col_secs_to_bump.add(asgn.section_id)
+                                cf_col_secs.add(asgn.section_id)
+                    if cf_col_secs:
+                        iter_entry["actions"].append(
+                            f"Combined footing {cf.combined_id} shear DCR={max(cf.one_way_shear_dcr, cf.punching_shear_dcr):.2f}: "
+                            f"targeting supporting column(s) {sorted(cf_col_secs)} to enlarge punching perimeter"
+                        )
+                if cf.bearing_dcr > 1.0:
+                    iter_entry["actions"].append(
+                        f"Combined footing {cf.combined_id} bearing DCR={cf.bearing_dcr:.2f} exceeds q_net={cf.q_net_allow_kpa:.0f} kPa: "
+                        "switch to mat foundation or review allowable soil bearing qa"
+                    )
+                elif cf.one_way_shear_dcr <= 1.0 and cf.punching_shear_dcr <= 1.0:
+                    iter_entry["actions"].append(
+                        f"Combined footing {cf.combined_id} failed flexure at max thickness ({cf.thickness_mm:.0f} mm): "
+                        "increase concrete f'c, adjust column layout, or switch to a mat foundation"
+                    )
+
+        if req.upsize_footings and fail_mat_cnt and ad_state.mat_foundation_design is not None:
+            mat_d = ad_state.mat_foundation_design
+            if mat_d.max_punching_dcr > 1.0 and mat_d.governing_punching_node_id is not None:
+                mat_col_secs: set[str] = set()
+                for m in project.structural_model.members:
+                    if m.member_type == "column" and (
+                        m.start_node == mat_d.governing_punching_node_id
+                        or m.end_node == mat_d.governing_punching_node_id
+                    ):
+                        asgn = asgn_by_mid.get(m.member_id)
+                        if asgn:
+                            col_secs_to_bump.add(asgn.section_id)
+                            mat_col_secs.add(asgn.section_id)
+                if mat_col_secs:
+                    iter_entry["actions"].append(
+                        f"Mat foundation punching DCR={mat_d.max_punching_dcr:.2f} at N{mat_d.governing_punching_node_id}: "
+                        f"targeting column(s) {sorted(mat_col_secs)} to enlarge punching perimeter"
+                    )
+            if mat_d.bearing_dcr > 1.0:
+                iter_entry["actions"].append(
+                    f"Mat foundation bearing DCR={mat_d.bearing_dcr:.2f} exceeds q_net={mat_d.q_net_allow_kpa:.0f} kPa: "
+                    "review allowable soil bearing qa or deep foundation options"
                 )
 
         resized_frame = False

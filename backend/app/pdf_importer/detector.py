@@ -2616,6 +2616,13 @@ def detect_raster_elements(
         ry0 = max(0, int(round(region.y_px)))
         rx1 = min(full_w, int(round(region.x_px + region.width_px)))
         ry1 = min(full_h, int(round(region.y_px + region.height_px)))
+        if rx1 <= rx0 or ry1 <= ry0:
+            return DetectionOutput(
+                method_used="raster",
+                grids=[],
+                columns=[],
+                notice="Selected region is outside rendered page bounds; no raster elements extracted.",
+            )
         img = full_img[ry0:ry1, rx0:rx1]
         offset_x, offset_y = float(rx0), float(ry0)
         region_id = region.region_id
@@ -2689,7 +2696,9 @@ def detect_raster_elements(
                 continue
             x_idx += 1
             coord_m = None
-            if calibration is not None:
+            if pixels_per_meter is not None and pixels_per_meter > 1e-6 and origin_px is not None:
+                coord_m = round((cl["coord"] - origin_px.x_px) / pixels_per_meter, 4)
+            elif calibration is not None:
                 coord_m, _ = px_to_plan_m(cl["coord"], cl["min_span"], calibration)
             grids.append(
                 GridCandidate(
@@ -2719,7 +2728,9 @@ def detect_raster_elements(
             label = _index_to_letters(y_idx)
             y_idx += 1
             coord_m = None
-            if calibration is not None:
+            if pixels_per_meter is not None and pixels_per_meter > 1e-6 and origin_px is not None:
+                coord_m = round((origin_px.y_px - cl["coord"]) / pixels_per_meter, 4)
+            elif calibration is not None:
                 _, coord_m = px_to_plan_m(cl["min_span"], cl["coord"], calibration)
             grids.append(
                 GridCandidate(

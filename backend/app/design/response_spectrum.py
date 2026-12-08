@@ -213,18 +213,21 @@ def build_rsa_unit_loads(
             nd for nd in nodes
             if not nd.floor_level.startswith("FTG_") and abs(nd.y_m - st.elevation_m) <= 0.15
         ]
-        free_lvl = [nd for nd in lvl_nodes if (node_idx[nd.node_id] * 6 + 0) in free_pos]
-        if not free_lvl:
+        free_lvl_x = [nd for nd in lvl_nodes if (node_idx[nd.node_id] * 6 + 0) in free_pos]
+        free_lvl_z = [nd for nd in lvl_nodes if (node_idx[nd.node_id] * 6 + 2) in free_pos]
+        if not free_lvl_x or not free_lvl_z:
             return None
-        f_per = 1.0 / len(free_lvl)
+        fx_per = 1.0 / len(free_lvl_x)
+        fz_per = 1.0 / len(free_lvl_z)
         dofs_x_j: list[int] = []
         dofs_z_j: list[int] = []
-        for nd in free_lvl:
+        for nd in free_lvl_x:
             px = free_pos[node_idx[nd.node_id] * 6 + 0]
-            pz = free_pos[node_idx[nd.node_id] * 6 + 2]
-            rhs_x[px, j] += f_per
-            rhs_z[pz, j] += f_per
+            rhs_x[px, j] += fx_per
             dofs_x_j.append(px)
+        for nd in free_lvl_z:
+            pz = free_pos[node_idx[nd.node_id] * 6 + 2]
+            rhs_z[pz, j] += fz_per
             dofs_z_j.append(pz)
         floor_node_dofs_x.append(dofs_x_j)
         floor_node_dofs_z.append(dofs_z_j)

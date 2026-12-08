@@ -178,32 +178,80 @@ def design_combined_footings(
                 phi_vc_2w = 0.75 * 0.33 * math.sqrt(fc) * bo_mm * d_mm / 1000.0
                 max_dcr_2w = max(max_dcr_2w, vu_2w / max(phi_vc_2w, 1e-6))
 
-            chosen = (l_m, b_m, float(t_mm), d_mm, q_max, q_net, bearing_dcr, dcr_1w, max_dcr_2w, qu_kpa)
-            if bearing_dcr <= 1.0 and dcr_1w <= 1.0 and max_dcr_2w <= 1.0:
+            # Flexural design (per meter width)
+            span_est = max(l_m * 0.55, 1.2)
+            mu_top = (qu_kpa * (span_est ** 2)) / 10.0
+            mu_bot = (qu_kpa * ((max(0.4, 0.2 * l_m)) ** 2)) * 0.5
+            mu_trans = (qu_kpa * ((max(0.4, 0.5 * (b_m - 0.4))) ** 2)) * 0.5
+
+            as_min = 0.0018 * 1000.0 * t_mm
+            flex_ok = True
+
+            def _req_as(mu_knm: float) -> float:
+                nonlocal flex_ok
+                rn = (mu_knm * 1e6) / max(0.90 * 1000.0 * (d_mm ** 2), 1.0)
+                disc_raw = 1.0 - (2.0 * rn) / (0.85 * fc)
+                if disc_raw <= 0.05:
+                    flex_ok = False
+                disc = max(0.05, disc_raw)
+                rho = (0.85 * fc / fy) * (1.0 - math.sqrt(disc))
+                return max(rho * 1000.0 * d_mm, as_min)
+
+            def _pick_verified_callout(as_req: float) -> str:
+                nonlocal flex_ok
+                for dia in (16, 20, 25):
+                    ab = _bar_area_mm2(dia)
+                    raw_s = (ab * 1000.0) / max(as_req, 1.0)
+                    if raw_s >= 100.0:
+                        return _pick_bar_spacing(as_req, dia)
+                # Even 25mm @ 100mm o.c. insufficient -> flag flexural failure
+                flex_ok = False
+                return _pick_bar_spacing(as_req, 25)
+
+            top_long = _pick_verified_callout(_req_as(mu_top))
+            bot_long = _pick_verified_callout(_req_as(mu_bot))
+            bot_trans = _pick_verified_callout(_req_as(mu_trans))
+
+            chosen = (
+                l_m,
+                b_m,
+                float(t_mm),
+                d_mm,
+                q_max,
+                q_net,
+                bearing_dcr,
+                dcr_1w,
+                max_dcr_2w,
+                qu_kpa,
+                top_long,
+                bot_long,
+                bot_trans,
+                flex_ok,
+            )
+            if bearing_dcr <= 1.0 and dcr_1w <= 1.0 and max_dcr_2w <= 1.0 and flex_ok:
                 break
 
         assert chosen is not None
-        l_m, b_m, t_mm, d_mm, q_max, q_net, bearing_dcr, dcr_1w, max_dcr_2w, qu_kpa = chosen
-
-        # Flexural design (per meter width)
-        span_est = max(l_m * 0.55, 1.2)
-        mu_top = (qu_kpa * (span_est ** 2)) / 10.0
-        mu_bot = (qu_kpa * ((max(0.4, 0.2 * l_m)) ** 2)) * 0.5
-        mu_trans = (qu_kpa * ((max(0.4, 0.5 * (b_m - 0.4))) ** 2)) * 0.5
-
-        as_min = 0.0018 * 1000.0 * t_mm
-
-        def _req_as(mu_knm: float) -> float:
-            rn = (mu_knm * 1e6) / max(0.90 * 1000.0 * (d_mm ** 2), 1.0)
-            disc = max(0.05, 1.0 - (2.0 * rn) / (0.85 * fc))
-            rho = (0.85 * fc / fy) * (1.0 - math.sqrt(disc))
-            return max(rho * 1000.0 * d_mm, as_min)
-
-        top_long = _pick_bar_spacing(_req_as(mu_top), 16)
-        bot_long = _pick_bar_spacing(_req_as(mu_bot), 16)
-        bot_trans = _pick_bar_spacing(_req_as(mu_trans), 16)
+        (
+            l_m,
+            b_m,
+            t_mm,
+            d_mm,
+            q_max,
+            q_net,
+            bearing_dcr,
+            dcr_1w,
+            max_dcr_2w,
+            qu_kpa,
+            top_long,
+            bot_long,
+            bot_trans,
+            flex_ok,
+        ) = chosen
 
         gov = max(bearing_dcr, dcr_1w, max_dcr_2w)
+        if not flex_ok:
+            gov = max(gov, 1.05)
         marks = [node_by_id[nid].grid_ref or f"N{nid}" for nid in nids]
         results.append(
             CombinedFootingDesign(

@@ -192,9 +192,11 @@ export default function App() {
 
   async function refresh() {
     try {
-      const h = await fetch("/api/health").then((r) => r.json());
+      const hRes = await fetch("/api/health");
+      const h = hRes.ok ? await hRes.json() : { status: "error" };
       setHealth(h.status === "ok" ? "Connected" : "Unavailable");
-      const list = await fetch("/api/projects").then((r) => r.json());
+      const listRes = await fetch("/api/projects");
+      const list = listRes.ok ? await listRes.json() : [];
       const safeList = Array.isArray(list) ? list : [];
       setProjects(safeList);
 
@@ -417,7 +419,9 @@ export default function App() {
     setBusy(true);
     setMessage("");
     try {
-      const sample = await fetch("/sample_project.json").then((r) => r.json());
+      const sampleRes = await fetch("/sample_project.json");
+      if (!sampleRes.ok) throw Error("Failed to load sample project template");
+      const sample = await sampleRes.json();
       const r = await fetch("/api/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

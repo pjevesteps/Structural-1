@@ -95,6 +95,19 @@ async def _beta_auth_middleware(request: Request, call_next):
     if not username:
         return JSONResponse(status_code=401, content={"detail": "Authentication required"})
 
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        role = get_role_for_user(username)
+        if role not in ("engineer", "admin"):
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": (
+                        f"Insufficient permissions: role '{role}' cannot perform mutating actions. "
+                        "Required role: engineer, admin."
+                    )
+                },
+            )
+
     token = current_user.set(username)
     try:
         return await call_next(request)

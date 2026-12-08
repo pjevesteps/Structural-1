@@ -161,15 +161,20 @@ def evaluate_smrf_joints(
         if n.is_support or n.floor_level.startswith("FTG_"):
             continue
         inc_cols = [m for m in cols_at_node.get(n.node_id, []) if m.member_id in col_by_mid]
+        def _is_released_at_node(bm) -> bool:
+            asgn = asgn_by_mid.get(bm.member_id)
+            if asgn is None:
+                return False
+            return (bm.start_node == n.node_id and asgn.release_start_moment) or (
+                bm.end_node == n.node_id and asgn.release_end_moment
+            )
+
         inc_beams = [
             m
             for m in beams_at_node.get(n.node_id, [])
             if m.member_id in beam_by_mid
             and m.member_type not in ("secondary_beam", "tie_beam")
-            and not (
-                (m.start_node == n.node_id and getattr(m, "release_start_moment", False))
-                or (m.end_node == n.node_id and getattr(m, "release_end_moment", False))
-            )
+            and not _is_released_at_node(m)
         ]
         if not inc_cols or not inc_beams:
             continue
