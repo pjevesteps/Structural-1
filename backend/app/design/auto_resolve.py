@@ -19,7 +19,7 @@ from .rc_design import (
     generate_column_bar_candidates,
     run_analysis_and_design,
 )
-from .retaining_wall import design_retaining_wall
+from .retaining_wall import design_retaining_wall, resolve_wall_allowable_bearing_kpa
 from .smrf_joints import evaluate_smrf_joints, smrf_scwb_auto_resolve_hook
 from .solver import AnalysisResults, ColumnForceEnvelope
 
@@ -943,7 +943,7 @@ def run_auto_resolve(
                 disc = 1.0 - (2.0 * rn) / (0.85 * max(fc, 1.0))
                 stem_struct_fail = (rw_des.stem_vu_kn_per_m > phi_vc_stem) or (disc <= 0.05)
 
-                bearing_fail = rw_des.max_toe_bearing_kpa > rw_inp.allowable_bearing_kpa
+                bearing_fail = rw_des.max_toe_bearing_kpa > resolve_wall_allowable_bearing_kpa(project, rw_inp)
                 stab_fail = (
                     (rw_des.fs_overturning < 1.5)
                     or (rw_des.fs_sliding < 1.5)
@@ -956,9 +956,17 @@ def run_auto_resolve(
                     new_base = round(min(max_base, rw_inp.base_width_m + 0.25), 2)
                     rw_inp.base_width_m = new_base
                     rw_inp.toe_width_m = round(max(0.30, 0.25 * new_base), 2)
+                    # Keep footing slab thickness proportional to overhang/stem without over-thickening stem
+                    min_base_t = math.ceil(max(350.0, rw_inp.stem_thickness_mm + 50.0, 100.0 * new_base) / 50.0) * 50.0
+                    if rw_inp.base_thickness_mm < min_base_t:
+                        rw_inp.base_thickness_mm = min(900.0, max(rw_inp.base_thickness_mm + 50.0, min_base_t))
 
-                if stem_struct_fail or bearing_fail or (stab_fail and rw_inp.base_width_m == old_b):
+                if stem_struct_fail:
                     rw_inp.stem_thickness_mm = min(800.0, rw_inp.stem_thickness_mm + 50.0)
+                    if rw_inp.base_thickness_mm < rw_inp.stem_thickness_mm + 50.0:
+                        rw_inp.base_thickness_mm = min(900.0, rw_inp.stem_thickness_mm + 50.0)
+                elif (rw_des.fs_overturning < 1.5 or rw_des.fs_sliding < 1.5) and rw_inp.base_width_m == old_b:
+                    # Base width already at cap: thicken base slab only for overturning/sliding gravity ballast
                     rw_inp.base_thickness_mm = min(900.0, rw_inp.base_thickness_mm + 50.0)
 
                 if (

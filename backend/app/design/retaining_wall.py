@@ -42,6 +42,20 @@ def _mononobe_okabe_kae(phi_deg: float, kh: float, kv: float = 0.0) -> float:
     return max(0.0, num / max(denom, 1e-6))
 
 
+def resolve_wall_allowable_bearing_kpa(project: ProjectState, inp: RetainingWallInput) -> float:
+    """Inherit project soil_bearing_qa_kpa when a retaining wall still carries the 150 kPa default."""
+    qa = float(inp.allowable_bearing_kpa)
+    if abs(qa - 150.0) < 1e-6:
+        proj_qa = 150.0
+        if project.analysis_design is not None and project.analysis_design.params is not None:
+            proj_qa = float(project.analysis_design.params.soil_bearing_qa_kpa)
+        if abs(proj_qa - 150.0) < 1e-6 and project.soil_investigation is not None:
+            proj_qa = float(project.soil_investigation.allowable_bearing_kpa)
+        if abs(proj_qa - 150.0) > 1e-6:
+            qa = proj_qa
+    return qa
+
+
 def design_retaining_wall(
     project: ProjectState,
     inp: RetainingWallInput,
@@ -255,7 +269,7 @@ def design_retaining_wall(
         and fs_sl_static >= 1.5
         and fs_ot_seis >= 1.1
         and fs_sl_seis >= 1.1
-        and q_toe <= inp.allowable_bearing_kpa
+        and q_toe <= resolve_wall_allowable_bearing_kpa(project, inp)
         and stem_shear_ok
         and stem_flex_ok
     )

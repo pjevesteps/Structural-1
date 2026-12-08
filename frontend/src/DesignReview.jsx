@@ -251,6 +251,13 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
           synced.footing_embedment_m = pedDrop;
         }
         setParams(synced);
+        if (typeof synced.soil_bearing_qa_kpa === "number") {
+          setRwForm((rw) =>
+            rw.allowable_bearing_kpa === 150
+              ? { ...rw, allowable_bearing_kpa: synced.soil_bearing_qa_kpa }
+              : rw
+          );
+        }
       }
     } catch (err) {
       setError(err.message);
@@ -1376,9 +1383,16 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
             step="10"
             min="30"
             value={params.soil_bearing_qa_kpa}
-            onChange={(e) =>
-              setParams((p) => ({ ...p, soil_bearing_qa_kpa: parseFloat(e.target.value) || 150 }))
-            }
+            onChange={(e) => {
+              const nextQa = parseFloat(e.target.value) || 150;
+              const prevQa = params.soil_bearing_qa_kpa;
+              setParams((p) => ({ ...p, soil_bearing_qa_kpa: nextQa }));
+              setRwForm((rw) =>
+                rw.allowable_bearing_kpa === 150 || rw.allowable_bearing_kpa === prevQa
+                  ? { ...rw, allowable_bearing_kpa: nextQa }
+                  : rw
+              );
+            }}
           />
         </label>
         <label className="design-param-field">

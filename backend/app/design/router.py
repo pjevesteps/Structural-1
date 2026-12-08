@@ -50,10 +50,58 @@ def _load_or_404(project_id: str):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+def _sync_retaining_wall_qa(project, prev_qa: float, new_qa: float) -> None:
+    """Propagate project soil qa updates to retaining walls using default 150 kPa or previous qa."""
+    for rw in project.analysis_design.retaining_wall_inputs:
+        if abs(rw.allowable_bearing_kpa - 150.0) < 1e-6 or abs(rw.allowable_bearing_kpa - prev_qa) < 1e-6:
+            rw.allowable_bearing_kpa = new_qa
+
+
+def _refresh_secondary_design_issues(project) -> tuple[list, list]:
+    """Rebuild SLAB_FAIL and RETAINING_WALL_FAIL issues and return (fail_slabs, fail_rws)."""
+    ad = project.analysis_design
+    ad.validation_issues = [
+        iss
+        for iss in ad.validation_issues
+        if iss.code not in ("SLAB_FAIL", "RETAINING_WALL_FAIL")
+    ]
+    fail_slabs = [s for s in ad.slab_designs if s.status != "PASS"]
+    if fail_slabs:
+        ad.validation_issues.append(
+            DesignCheckIssue(
+                severity="error",
+                code="SLAB_FAIL",
+                message=(
+                    f"{len(fail_slabs)} slab panel(s) failed NSCP 2015 thickness/flexure checks "
+                    f"({', '.join(s.panel_id for s in fail_slabs[:5])}). "
+                    "Increase slab thickness in Module 04 or run Auto-Resolve."
+                ),
+            )
+        )
+    fail_rws = [rw for rw in ad.retaining_wall_designs if rw.status != "PASS"]
+    if fail_rws:
+        ad.validation_issues.append(
+            DesignCheckIssue(
+                severity="error",
+                code="RETAINING_WALL_FAIL",
+                message=(
+                    f"{len(fail_rws)} retaining wall(s) failed stability/strength checks "
+                    f"({', '.join(rw.wall_id for rw in fail_rws[:5])}). "
+                    "Increase base width/stem thickness or run Auto-Resolve."
+                ),
+            )
+        )
+    return fail_slabs, fail_rws
+
+
 @router.post("/run", response_model=AnalysisDesignState)
 def run_internal_design(project_id: str, payload: RunDesignRequest | None = None):
     project = _load_or_404(project_id)
     req = payload if payload is not None else RunDesignRequest()
+    if req.params is not None:
+        prev_qa = float(project.analysis_design.params.soil_bearing_qa_kpa)
+        new_qa = float(req.params.soil_bearing_qa_kpa)
+        _sync_retaining_wall_qa(project, prev_qa, new_qa)
     try:
         state, _ = run_analysis_and_design(project, params=req.params)
     except ValueError as exc:
@@ -134,37 +182,7 @@ def approve_design(project_id: str, body: DesignApproveRequest | None = None):
         )
 
     # Refresh blocking error diagnostics for slabs and retaining walls
-    ad.validation_issues = [
-        iss
-        for iss in ad.validation_issues
-        if iss.code not in ("SLAB_FAIL", "RETAINING_WALL_FAIL")
-    ]
-    fail_slabs = [s for s in ad.slab_designs if s.status != "PASS"]
-    if fail_slabs:
-        ad.validation_issues.append(
-            DesignCheckIssue(
-                severity="error",
-                code="SLAB_FAIL",
-                message=(
-                    f"{len(fail_slabs)} slab panel(s) failed NSCP 2015 thickness/flexure checks "
-                    f"({', '.join(s.panel_id for s in fail_slabs[:5])}). "
-                    "Increase slab thickness in Module 04 or run Auto-Resolve."
-                ),
-            )
-        )
-    fail_rws = [rw for rw in ad.retaining_wall_designs if rw.status != "PASS"]
-    if fail_rws:
-        ad.validation_issues.append(
-            DesignCheckIssue(
-                severity="error",
-                code="RETAINING_WALL_FAIL",
-                message=(
-                    f"{len(fail_rws)} retaining wall(s) failed stability/strength checks "
-                    f"({', '.join(rw.wall_id for rw in fail_rws[:5])}). "
-                    "Increase base width/stem thickness or run Auto-Resolve."
-                ),
-            )
-        )
+    fail_slabs, fail_rws = _refresh_secondary_design_issues(project)
 
     errors = [iss for iss in ad.validation_issues if iss.severity == "error"]
     failing_members = (
@@ -435,15 +453,23 @@ class MergeFootingsRequest(BaseModel):
 def put_soil_parameters(project_id: str, payload: SoilParametersRequest):
     project = _load_or_404(project_id)
     if payload.soil_investigation is not None:
+        prev_qa = float(project.analysis_design.params.soil_bearing_qa_kpa)
+        new_qa = float(payload.soil_investigation.allowable_bearing_kpa)
         project.soil_investigation = payload.soil_investigation
-        project.analysis_design.params.soil_bearing_qa_kpa = payload.soil_investigation.allowable_bearing_kpa
+        project.analysis_design.params.soil_bearing_qa_kpa = new_qa
         project.analysis_design.params.footing_embedment_m = payload.soil_investigation.embedment_depth_m
         project.analysis_design.params.soil_unit_weight_kn_m3 = payload.soil_investigation.soil_unit_weight_kn_m3
+        _sync_retaining_wall_qa(project, prev_qa, new_qa)
     if payload.foundation_system is not None:
         project.foundation_system = payload.foundation_system
 
     if payload.recalculate and project.analysis_design.generated_at is not None:
         recompute_foundations_in_place(project)
+        if project.analysis_design.retaining_wall_inputs:
+            project.analysis_design.retaining_wall_designs = [
+                design_retaining_wall(project, rw) for rw in project.analysis_design.retaining_wall_inputs
+            ]
+        _refresh_secondary_design_issues(project)
 
     storage.save_project(project)
     return project.analysis_design

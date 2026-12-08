@@ -18,7 +18,10 @@ from backend.app import storage
 from backend.app.cad.dxf_builder import build_dxf_bytes, get_available_cad_items
 from backend.app.design.auto_resolve import AutoResolveRequest, run_auto_resolve
 from backend.app.design.rc_design import run_analysis_and_design
-from backend.app.design.retaining_wall import design_retaining_wall
+from backend.app.design.retaining_wall import (
+    design_retaining_wall,
+    resolve_wall_allowable_bearing_kpa,
+)
 from backend.app.main import app
 from backend.app.design.secondary_elements import (
     design_roof_truss,
@@ -31,6 +34,7 @@ from backend.app.models import (
     CadDrawingOptions,
     CadSheetConfig,
     Column,
+    DesignParameters,
     GridLine,
     Grids,
     Level,
@@ -40,6 +44,7 @@ from backend.app.models import (
     ReportState,
     RetainingWallInput,
     RoofTrussInput,
+    SoilInvestigationParams,
     StairDesignInput,
 )
 from backend.app.reports.bom_engine import compute_bom_summary
@@ -401,7 +406,127 @@ def test_approval_emits_slab_and_retaining_wall_warning_issues(tmp_path, monkeyp
     assert issue_codes.get("RETAINING_WALL_FAIL") == "error"
 
     storage.save_project(p)
-    client = TestClient(app)
-    resp = client.post(f"/api/projects/{p.project_info.project_id}/design/approve")
-    assert resp.status_code == 400, resp.text
-    assert "cannot approve" in resp.text.lower()
+    with TestClient(app) as client:
+        resp = client.post(f"/api/projects/{p.project_info.project_id}/design/approve")
+        assert resp.status_code == 400, resp.text
+        assert "cannot approve" in resp.text.lower()
+
+
+def test_retaining_wall_inherits_project_soil_bearing_qa():
+    p = _make_frame("RW-QA-INHERIT")
+    # Default 150 kPa retaining wall inherits project qa=260 kPa, while custom qa=120 kPa stays explicit
+    rw_default = RetainingWallInput(
+        wall_id="RW-DEF",
+        retained_height_m=4.6,
+        total_length_m=6.0,
+        stem_thickness_mm=450.0,
+        base_width_m=4.0,
+        toe_width_m=1.0,
+        base_thickness_mm=500.0,
+        friction_angle_deg=38.0,
+        surcharge_kpa=35.0,
+        is_restrained_top=True,
+    )
+    rw_custom = rw_default.model_copy(update={"wall_id": "RW-CUST", "allowable_bearing_kpa": 120.0})
+
+    p.analysis_design.params.soil_bearing_qa_kpa = 260.0
+    p.soil_investigation.allowable_bearing_kpa = 260.0
+    assert resolve_wall_allowable_bearing_kpa(p, rw_default) == 260.0
+    assert resolve_wall_allowable_bearing_kpa(p, rw_custom) == 120.0
+
+    des_260 = design_retaining_wall(p, rw_default)
+    assert des_260.max_toe_bearing_kpa > 150.0
+    assert des_260.max_toe_bearing_kpa <= 260.0
+    assert des_260.status == "PASS"
+
+    p.analysis_design.params.soil_bearing_qa_kpa = 150.0
+    p.soil_investigation.allowable_bearing_kpa = 150.0
+    des_150 = design_retaining_wall(p, rw_default)
+    assert des_150.status == "FAIL"
+
+
+def test_put_soil_parameters_and_design_run_sync_retaining_wall_qa_and_clear_diagnostic(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path)
+    p = _make_frame("RW-SOIL-SYNC")
+    # Clear any non-retaining failures first
+    res = run_auto_resolve(p, AutoResolveRequest(max_iterations=6))
+    assert res.converged is True
+
+    # Add retaining wall whose q_toe (~154.5 kPa) exceeds 150 kPa but passes at 260 kPa
+    rw = RetainingWallInput(
+        wall_id="RW-SYNC",
+        retained_height_m=4.6,
+        total_length_m=6.0,
+        stem_thickness_mm=450.0,
+        base_width_m=4.0,
+        toe_width_m=1.0,
+        base_thickness_mm=500.0,
+        friction_angle_deg=38.0,
+        surcharge_kpa=35.0,
+        is_restrained_top=True,
+    )
+    p.analysis_design.retaining_wall_inputs = [rw]
+    p.load_generation = generate_loads(p)
+    p.analysis_design, _ = run_analysis_and_design(p)
+    assert p.analysis_design.retaining_wall_designs[0].status == "FAIL"
+    assert any(i.code == "RETAINING_WALL_FAIL" for i in p.analysis_design.validation_issues)
+    storage.save_project(p)
+
+    with TestClient(app) as client:
+        # 1. PUT /soil-parameters updates wall allowable_bearing_kpa, recalculates PASS, clears RETAINING_WALL_FAIL
+        put_resp = client.put(
+            f"/api/projects/{p.project_info.project_id}/design/soil-parameters",
+            json={
+                "soil_investigation": SoilInvestigationParams(allowable_bearing_kpa=260.0).model_dump(),
+                "recalculate": True,
+            },
+        )
+        assert put_resp.status_code == 200, put_resp.text
+        ad_put = put_resp.json()
+        assert ad_put["retaining_wall_inputs"][0]["allowable_bearing_kpa"] == 260.0
+        assert ad_put["retaining_wall_designs"][0]["status"] == "PASS"
+        assert not any(i["code"] == "RETAINING_WALL_FAIL" for i in ad_put["validation_issues"])
+
+        # 2. POST /design/run changing soil_bearing_qa_kpa 260 -> 140 also syncs walls following prev_qa
+        run_resp = client.post(
+            f"/api/projects/{p.project_info.project_id}/design/run",
+            json={"params": DesignParameters(soil_bearing_qa_kpa=140.0).model_dump()},
+        )
+        assert run_resp.status_code == 200, run_resp.text
+        ad_run = run_resp.json()
+        assert ad_run["retaining_wall_inputs"][0]["allowable_bearing_kpa"] == 140.0
+        assert ad_run["retaining_wall_designs"][0]["status"] == "FAIL"
+
+
+def test_auto_resolve_retaining_wall_widens_base_without_thickening_passing_stem():
+    p = _make_frame("RW-NO-OVERTHICK")
+    res = run_auto_resolve(p, AutoResolveRequest(max_iterations=6))
+    assert res.converged is True
+
+    # Narrow base_width=1.10 fails stability/bearing, while 300 mm stem passes shear & flexure
+    rw = RetainingWallInput(
+        wall_id="RW-STAB",
+        retained_height_m=2.6,
+        total_length_m=6.0,
+        stem_thickness_mm=300.0,
+        base_width_m=1.10,
+        toe_width_m=0.30,
+        base_thickness_mm=300.0,
+        friction_angle_deg=32.0,
+        surcharge_kpa=10.0,
+        is_restrained_top=True,
+    )
+    init_des = design_retaining_wall(p, rw)
+    assert init_des.status == "FAIL"
+    p.analysis_design.retaining_wall_inputs = [rw]
+    p.analysis_design.retaining_wall_designs = [init_des]
+
+    ar = run_auto_resolve(p, AutoResolveRequest(max_iterations=8, upsize_retaining_walls=True))
+    assert ar.converged is True
+    final_inp = ar.analysis_design.retaining_wall_inputs[0]
+    final_des = ar.analysis_design.retaining_wall_designs[0]
+    assert final_des.status == "PASS"
+    assert final_inp.base_width_m > 1.10
+    assert final_inp.base_thickness_mm >= 350.0
+    # Passing 300 mm stem must NOT be unnecessarily thickened on pure stability/bearing resize
+    assert final_inp.stem_thickness_mm == 300.0
