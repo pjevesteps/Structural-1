@@ -9,17 +9,46 @@ def _bar_area_mm2(dia_mm: float) -> float:
     return math.pi * (dia_mm ** 2) / 4.0
 
 
+def _select_rebar_callout(
+    as_req_mm2_per_m: float,
+    start_dia_mm: int = 12,
+    dia_ladder: tuple[int, ...] = (12, 16, 20, 25),
+    max_spacing_mm: int = 250,
+    min_spacing_mm: int = 100,
+) -> tuple[str, float, bool]:
+    """Step rebar diameter ladder and spacing so As_provided >= As_required without silent clamping."""
+    candidates = [d for d in dia_ladder if d >= start_dia_mm]
+    if not candidates:
+        candidates = [max(dia_ladder)]
+    last_callout = ""
+    last_as_prov = 0.0
+    for dia_mm in candidates:
+        ab = _bar_area_mm2(dia_mm)
+        raw_s = (ab * 1000.0) / max(as_req_mm2_per_m, 1.0)
+        s = int(math.floor(min(raw_s, float(max_spacing_mm)) / 25.0) * 25)
+        last_s = max(min_spacing_mm, s)
+        as_prov = (ab * 1000.0) / last_s
+        last_callout = f"{dia_mm}mm @ {last_s}mm o.c."
+        last_as_prov = as_prov
+        if s >= min_spacing_mm and as_prov >= as_req_mm2_per_m - 1e-6:
+            return last_callout, as_prov, True
+    return last_callout, last_as_prov, False
+
+
 def _pick_spacing_callout(
     as_req_mm2_per_m: float,
     dia_mm: int,
     max_spacing_mm: int = 300,
     min_spacing_mm: int = 100,
 ) -> str:
-    ab = _bar_area_mm2(dia_mm)
-    raw_s = (ab * 1000.0) / max(as_req_mm2_per_m, 1.0)
-    s = int(math.floor(min(raw_s, float(max_spacing_mm)) / 25.0) * 25)
-    s = max(min_spacing_mm, s)
-    return f"{dia_mm}mm @ {s}mm o.c."
+    callout, _, _ = _select_rebar_callout(
+        as_req_mm2_per_m,
+        start_dia_mm=dia_mm,
+        dia_ladder=(dia_mm,),
+        max_spacing_mm=max_spacing_mm,
+        min_spacing_mm=min_spacing_mm,
+    )
+    return callout
 
 
 def _mononobe_okabe_kae(phi_deg: float, kh: float, kv: float = 0.0) -> float:
@@ -42,24 +71,28 @@ def _mononobe_okabe_kae(phi_deg: float, kh: float, kv: float = 0.0) -> float:
     return max(0.0, num / max(denom, 1e-6))
 
 
-def resolve_wall_allowable_bearing_kpa(project: ProjectState, inp: RetainingWallInput) -> float:
-    """Inherit project soil_bearing_qa_kpa when a retaining wall still carries the 150 kPa default."""
-    qa = float(inp.allowable_bearing_kpa)
-    if abs(qa - 150.0) < 1e-6:
-        proj_qa = 150.0
-        if project.analysis_design is not None and project.analysis_design.params is not None:
-            proj_qa = float(project.analysis_design.params.soil_bearing_qa_kpa)
-        if abs(proj_qa - 150.0) < 1e-6 and project.soil_investigation is not None:
-            proj_qa = float(project.soil_investigation.allowable_bearing_kpa)
-        if abs(proj_qa - 150.0) > 1e-6:
-            qa = proj_qa
-    return qa
-
-
-def design_retaining_wall(
+def resolve_wall_allowable_bearing_kpa(
     project: ProjectState,
     inp: RetainingWallInput,
-) -> RetainingWallDesign:
+    params=None,
+) -> float:
+    """Inherit project soil_bearing_qa_kpa only when inherit_project_soil_qa is True."""
+    if not inp.inherit_project_soil_qa:
+        return float(inp.allowable_bearing_kpa)
+    active_params = params
+    if active_params is None and project.analysis_design is not None:
+        active_params = project.analysis_design.params
+    proj_qa = float(active_params.soil_bearing_qa_kpa) if active_params is not None else 150.0
+    if abs(proj_qa - 150.0) < 1e-6 and project.soil_investigation is not None:
+        proj_qa = float(project.soil_investigation.allowable_bearing_kpa)
+    return proj_qa
+
+
+def _evaluate_retaining_wall(
+    project: ProjectState,
+    inp: RetainingWallInput,
+    params=None,
+) -> tuple[RetainingWallDesign, dict[str, bool]]:
     """
     NSCP 2015 Section 209 Basement / Cantilever Retaining Wall design:
       - Rankine active Ka & Jaky at-rest K0
@@ -178,13 +211,22 @@ def design_retaining_wall(
     fs_sl_static = v_res_slide / max(base_thrust_ratio * p_static_kn, 1e-6)
     fs_sl_seis = v_res_slide / max(base_thrust_ratio * (p_static_kn + p_seis_inc_kn), 1e-6)
 
-    # Toe bearing pressure (service static, net of hydrostatic base uplift)
+    # Toe & heel bearing pressures (service static, net of hydrostatic base uplift)
     x_net = (m_res_eff + w_surch * x_surch - m_ot_static) / max(v_with_surch_eff, 1e-6)
     ecc = abs(0.5 * b_base - x_net)
     if ecc <= b_base / 6.0:
         q_toe = (v_with_surch_eff / b_base) * (1.0 + 6.0 * ecc / b_base)
+        q_heel = max(0.0, (v_with_surch_eff / b_base) * (1.0 - 6.0 * ecc / b_base))
+        q_heel_avg = q_heel + (q_toe - q_heel) * (0.5 * b_heel / max(b_base, 1e-6))
     else:
-        q_toe = (2.0 * v_with_surch_eff) / max(3.0 * x_net, 0.15 * b_base)
+        contact_len = max(0.15 * b_base, 3.0 * x_net)
+        q_toe = (2.0 * v_with_surch_eff) / contact_len
+        heel_contact = max(0.0, min(b_heel, contact_len - (b_toe + t_stem)))
+        if heel_contact > 1e-6 and b_heel > 1e-6:
+            q_at_stem_heel = q_toe * (heel_contact / contact_len)
+            q_heel_avg = 0.5 * q_at_stem_heel * (heel_contact / b_heel)
+        else:
+            q_heel_avg = 0.0
 
     # Stem structural design (LRFD 1.6*H) — use gamma_sub below water table so soil+water aren't double-counted
     hw_stem = max(0.0, hw - t_base)
@@ -248,30 +290,49 @@ def design_retaining_wall(
     as_vert = max(rho_req * 1000.0 * d_stem, as_min_vert)
     as_horiz = 0.0020 * 1000.0 * inp.stem_thickness_mm
 
-    # Base slab heel/toe flexure
+    # Base slab heel/toe flexure & one-way shear
     d_base = max(120.0, inp.base_thickness_mm - 75.0 - 8.0)
-    mu_heel = 1.4 * (gamma_s * h_stem + inp.surcharge_kpa + gamma_c * t_base) * (b_heel ** 2) * 0.5
+    w_heel_down = gamma_s * h_stem + inp.surcharge_kpa + gamma_c * t_base
+    mu_heel = max(0.0, 1.4 * w_heel_down - 0.9 * q_heel_avg) * (b_heel ** 2) * 0.5
     mu_toe = 1.6 * q_toe * (b_toe ** 2) * 0.5
     mu_base = max(mu_heel, mu_toe, 10.0)
     rn_b = (mu_base * 1e6) / max(0.90 * 1000.0 * (d_base ** 2), 1.0)
-    disc_b = max(0.05, 1.0 - (2.0 * rn_b) / (0.85 * fc))
-    rho_b = (0.85 * fc / fy) * (1.0 - math.sqrt(disc_b))
+    disc_b_raw = 1.0 - (2.0 * rn_b) / (0.85 * fc)
+    base_flex_ok = disc_b_raw > 0.05
+    if base_flex_ok:
+        rho_b = (0.85 * fc / fy) * (1.0 - math.sqrt(disc_b_raw))
+    else:
+        rho_b = 0.015
     as_base = max(rho_b * 1000.0 * d_base, 0.0018 * 1000.0 * inp.base_thickness_mm)
 
-    vert_dia = 16 if as_vert > 900.0 else 12
-    base_dia = 16 if as_base > 900.0 else 12
-    stem_vert_str = _pick_spacing_callout(as_vert, vert_dia, max_spacing_mm=250)
-    stem_horiz_str = _pick_spacing_callout(as_horiz, 12, max_spacing_mm=250)
-    base_bars_str = _pick_spacing_callout(as_base, base_dia, max_spacing_mm=250)
+    vu_heel = max(0.0, 1.4 * w_heel_down - 0.9 * q_heel_avg) * max(0.0, b_heel - d_base / 1000.0)
+    vu_toe = 1.6 * q_toe * max(0.0, b_toe - d_base / 1000.0)
+    vu_base = max(vu_heel, vu_toe)
+    phi_vc_base = 0.75 * 0.17 * math.sqrt(fc) * 1000.0 * d_base / 1000.0
+    base_shear_ok = vu_base <= phi_vc_base
+
+    vert_start = 16 if as_vert > 900.0 else 12
+    base_start = 16 if as_base > 900.0 else 12
+    stem_vert_str, _, stem_vert_ok = _select_rebar_callout(as_vert, start_dia_mm=vert_start, max_spacing_mm=250)
+    stem_horiz_str, _, stem_horiz_ok = _select_rebar_callout(as_horiz, start_dia_mm=12, max_spacing_mm=250)
+    base_bars_str, _, base_bars_ok = _select_rebar_callout(as_base, start_dia_mm=base_start, max_spacing_mm=250)
+    rebar_ok = stem_vert_ok and stem_horiz_ok and base_bars_ok
+
+    ot_fail = (fs_ot_static < 1.5) or (fs_ot_seis < 1.1)
+    sl_fail = (fs_sl_static < 1.5) or (fs_sl_seis < 1.1)
+    bearing_fail = q_toe > resolve_wall_allowable_bearing_kpa(project, inp, params=params)
+    stem_struct_fail = not (stem_shear_ok and stem_flex_ok and stem_vert_ok and stem_horiz_ok)
+    base_struct_fail = not (base_shear_ok and base_flex_ok and base_bars_ok)
 
     stability_ok = (
-        fs_ot_static >= 1.5
-        and fs_sl_static >= 1.5
-        and fs_ot_seis >= 1.1
-        and fs_sl_seis >= 1.1
-        and q_toe <= resolve_wall_allowable_bearing_kpa(project, inp)
+        not ot_fail
+        and not sl_fail
+        and not bearing_fail
         and stem_shear_ok
         and stem_flex_ok
+        and base_shear_ok
+        and base_flex_ok
+        and rebar_ok
     )
 
     effective_len_m = inp.total_length_m
@@ -283,7 +344,7 @@ def design_retaining_wall(
         if spatial_len >= 0.5:
             effective_len_m = round(spatial_len, 2)
 
-    return RetainingWallDesign(
+    design = RetainingWallDesign(
         wall_id=inp.wall_id,
         label=inp.label,
         retained_height_m=round(h_stem, 3),
@@ -306,3 +367,30 @@ def design_retaining_wall(
         base_heel_toe_bars=base_bars_str,
         status="PASS" if stability_ok else "FAIL",
     )
+    checks = {
+        "ot_fail": ot_fail,
+        "sl_fail": sl_fail,
+        "bearing_fail": bearing_fail,
+        "stem_struct_fail": stem_struct_fail,
+        "base_struct_fail": base_struct_fail,
+    }
+    return design, checks
+
+
+def design_retaining_wall(
+    project: ProjectState,
+    inp: RetainingWallInput,
+    params=None,
+) -> RetainingWallDesign:
+    design, _ = _evaluate_retaining_wall(project, inp, params=params)
+    return design
+
+
+def evaluate_retaining_wall_checks(
+    project: ProjectState,
+    inp: RetainingWallInput,
+    params=None,
+) -> dict[str, bool]:
+    """Return granular retaining-wall pass/fail flags for Auto-Resolve sizing."""
+    _, checks = _evaluate_retaining_wall(project, inp, params=params)
+    return checks

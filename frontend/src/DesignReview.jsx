@@ -171,6 +171,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
     surcharge_kpa: 10.0,
     water_table_height_m: 0.0,
     allowable_bearing_kpa: 150.0,
+    inherit_project_soil_qa: true,
     is_restrained_top: true,
   });
   const [stairForm, setStairForm] = useState({
@@ -253,7 +254,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
         setParams(synced);
         if (typeof synced.soil_bearing_qa_kpa === "number") {
           setRwForm((rw) =>
-            rw.allowable_bearing_kpa === 150
+            rw.inherit_project_soil_qa
               ? { ...rw, allowable_bearing_kpa: synced.soil_bearing_qa_kpa }
               : rw
           );
@@ -1385,10 +1386,9 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
             value={params.soil_bearing_qa_kpa}
             onChange={(e) => {
               const nextQa = parseFloat(e.target.value) || 150;
-              const prevQa = params.soil_bearing_qa_kpa;
               setParams((p) => ({ ...p, soil_bearing_qa_kpa: nextQa }));
               setRwForm((rw) =>
-                rw.allowable_bearing_kpa === 150 || rw.allowable_bearing_kpa === prevQa
+                rw.inherit_project_soil_qa
                   ? { ...rw, allowable_bearing_kpa: nextQa }
                   : rw
               );
@@ -3057,6 +3057,35 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                 <label className="design-param-field">
                   <span>Surcharge (kPa)</span>
                   <input type="number" step="1" value={rwForm.surcharge_kpa} onChange={(e) => setRwForm({ ...rwForm, surcharge_kpa: parseFloat(e.target.value) || 10 })} />
+                </label>
+                <label className="pdf-check-chip">
+                  <input
+                    type="checkbox"
+                    checked={rwForm.inherit_project_soil_qa}
+                    onChange={(e) => {
+                      const inherit = e.target.checked;
+                      setRwForm((rw) => ({
+                        ...rw,
+                        inherit_project_soil_qa: inherit,
+                        allowable_bearing_kpa: inherit
+                          ? (params.soil_bearing_qa_kpa || 150.0)
+                          : rw.allowable_bearing_kpa,
+                      }));
+                    }}
+                  />
+                  Use Project Soil qa
+                </label>
+                <label className="design-param-field">
+                  <span>Wall qa (kPa)</span>
+                  <input
+                    type="number"
+                    min="25"
+                    max="1000"
+                    step="10"
+                    disabled={rwForm.inherit_project_soil_qa}
+                    value={rwForm.inherit_project_soil_qa ? (params.soil_bearing_qa_kpa || 150.0) : rwForm.allowable_bearing_kpa}
+                    onChange={(e) => setRwForm({ ...rwForm, allowable_bearing_kpa: parseFloat(e.target.value) || 150.0 })}
+                  />
                 </label>
                 <label className="pdf-check-chip">
                   <input type="checkbox" checked={rwForm.is_restrained_top} onChange={(e) => setRwForm({ ...rwForm, is_restrained_top: e.target.checked })} />

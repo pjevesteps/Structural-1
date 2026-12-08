@@ -7,9 +7,21 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from fastapi.testclient import TestClient
+import pytest
 
-from backend.app.auth import SESSION_COOKIE_NAME, create_session_token
+from backend.app.auth import (
+    SESSION_COOKIE_NAME,
+    create_session_token,
+    reset_login_rate_limiter,
+)
 from backend.app.main import app
+
+
+@pytest.fixture(autouse=True)
+def _clean_rate_limiter():
+    reset_login_rate_limiter()
+    yield
+    reset_login_rate_limiter()
 
 
 def _sample_project(pid: str, name: str) -> dict:
@@ -35,20 +47,20 @@ def test_auth_disabled_keeps_api_open_with_existing_data_dir_layout(tmp_path, mo
     monkeypatch.setenv("DATA_DIR", str(vol))
     monkeypatch.setenv("AUTH_ENABLED", "false")
 
-    client = TestClient(app)
-    me = client.get("/api/auth/me")
-    assert me.status_code == 200
-    assert me.json() == {"auth_enabled": False, "authenticated": False, "username": None, "role": "engineer"}
-    assert "no-store" in (me.headers.get("cache-control") or "")
+    with TestClient(app) as client:
+        me = client.get("/api/auth/me")
+        assert me.status_code == 200
+        assert me.json() == {"auth_enabled": False, "authenticated": False, "username": None, "role": "engineer"}
+        assert "no-store" in (me.headers.get("cache-control") or "")
 
-    r_save = client.post("/api/projects", json=_sample_project("LOCAL-01", "Local Open Project"))
-    assert r_save.status_code == 200
-    assert (vol / "projects" / "LOCAL-01.json").is_file()
-    assert not (vol / "users").exists()
+        r_save = client.post("/api/projects", json=_sample_project("LOCAL-01", "Local Open Project"))
+        assert r_save.status_code == 200
+        assert (vol / "projects" / "LOCAL-01.json").is_file()
+        assert not (vol / "users").exists()
 
-    r_list = client.get("/api/projects")
-    assert r_list.status_code == 200
-    assert any(p["project_id"] == "LOCAL-01" for p in r_list.json())
+        r_list = client.get("/api/projects")
+        assert r_list.status_code == 200
+        assert any(p["project_id"] == "LOCAL-01" for p in r_list.json())
 
 
 def test_auth_enabled_gates_api_and_isolates_per_user_storage(tmp_path, monkeypatch):
@@ -61,91 +73,90 @@ def test_auth_enabled_gates_api_and_isolates_per_user_storage(tmp_path, monkeypa
     monkeypatch.setenv("BOT_API_KEY", "super-bot-key-xyz")
     monkeypatch.setenv("BOT_API_USER", "Paul")
 
-    anon = TestClient(app)
+    with TestClient(app) as anon:
+        # 1. Public routes remain accessible when AUTH_ENABLED=true
+        h = anon.get("/api/health")
+        assert h.status_code == 200
+        me_anon = anon.get("/api/auth/me")
+        assert me_anon.status_code == 200
+        assert me_anon.json() == {"auth_enabled": True, "authenticated": False, "username": None, "role": None}
+        assert "no-store" in (me_anon.headers.get("cache-control") or "")
 
-    # 1. Public routes remain accessible when AUTH_ENABLED=true
-    h = anon.get("/api/health")
-    assert h.status_code == 200
-    me_anon = anon.get("/api/auth/me")
-    assert me_anon.status_code == 200
-    assert me_anon.json() == {"auth_enabled": True, "authenticated": False, "username": None, "role": None}
-    assert "no-store" in (me_anon.headers.get("cache-control") or "")
+        # OPTIONS preflight is never blocked with 401
+        opt = anon.options(
+            "/api/projects",
+            headers={"Origin": "http://localhost:5173", "Access-Control-Request-Method": "GET"},
+        )
+        assert opt.status_code != 401
 
-    # OPTIONS preflight is never blocked with 401
-    opt = anon.options(
-        "/api/projects",
-        headers={"Origin": "http://localhost:5173", "Access-Control-Request-Method": "GET"},
-    )
-    assert opt.status_code != 401
+        # Unauthenticated /api/projects returns 401 JSON
+        r_unauth = anon.get("/api/projects")
+        assert r_unauth.status_code == 401
+        assert r_unauth.json()["detail"] == "Authentication required"
 
-    # Unauthenticated /api/projects returns 401 JSON
-    r_unauth = anon.get("/api/projects")
-    assert r_unauth.status_code == 401
-    assert r_unauth.json()["detail"] == "Authentication required"
-
-    # Bad login returns 401
-    r_bad_login = anon.post("/api/auth/login", json={"username": "alice", "password": "wrong"})
-    assert r_bad_login.status_code == 401
+        # Bad login returns 401
+        r_bad_login = anon.post("/api/auth/login", json={"username": "alice", "password": "wrong"})
+        assert r_bad_login.status_code == 401
 
     # 2. Login as Alice (case-insensitive username) -> creates project under DATA_DIR/users/alice/
-    alice_client = TestClient(app)
-    r_alice_login = alice_client.post(
-        "/api/auth/login", json={"username": "ALICE", "password": "alicepass"}
-    )
-    assert r_alice_login.status_code == 200
-    assert r_alice_login.json() == {"status": "ok", "username": "alice"}
-    assert SESSION_COOKIE_NAME in alice_client.cookies
+    with TestClient(app) as alice_client:
+        r_alice_login = alice_client.post(
+            "/api/auth/login", json={"username": "ALICE", "password": "alicepass"}
+        )
+        assert r_alice_login.status_code == 200
+        assert r_alice_login.json() == {"status": "ok", "username": "alice"}
+        assert SESSION_COOKIE_NAME in alice_client.cookies
 
-    me_alice = alice_client.get("/api/auth/me")
-    assert me_alice.json() == {"auth_enabled": True, "authenticated": True, "username": "alice", "role": "engineer"}
+        me_alice = alice_client.get("/api/auth/me")
+        assert me_alice.json() == {"auth_enabled": True, "authenticated": True, "username": "alice", "role": "engineer"}
 
-    r_alice_save = alice_client.post(
-        "/api/projects", json=_sample_project("ALICE-01", "Alice Tower")
-    )
-    assert r_alice_save.status_code == 200
-    assert (vol / "users" / "alice" / "projects" / "ALICE-01.json").is_file()
-    assert not (vol / "projects" / "ALICE-01.json").exists()
+        r_alice_save = alice_client.post(
+            "/api/projects", json=_sample_project("ALICE-01", "Alice Tower")
+        )
+        assert r_alice_save.status_code == 200
+        assert (vol / "users" / "alice" / "projects" / "ALICE-01.json").is_file()
+        assert not (vol / "projects" / "ALICE-01.json").exists()
 
-    # 3. Login as Bob -> cannot see or access Alice's project
-    bob_client = TestClient(app)
-    r_bob_login = bob_client.post("/api/auth/login", json={"username": "bob", "password": "bobpass"})
-    assert r_bob_login.status_code == 200
+        # 3. Login as Bob -> cannot see or access Alice's project
+        with TestClient(app) as bob_client:
+            r_bob_login = bob_client.post("/api/auth/login", json={"username": "bob", "password": "bobpass"})
+            assert r_bob_login.status_code == 200
 
-    bob_list = bob_client.get("/api/projects")
-    assert bob_list.status_code == 200
-    assert bob_list.json() == []
-    assert bob_client.get("/api/projects/ALICE-01").status_code == 404
+            bob_list = bob_client.get("/api/projects")
+            assert bob_list.status_code == 200
+            assert bob_list.json() == []
+            assert bob_client.get("/api/projects/ALICE-01").status_code == 404
 
-    # 4. Expired or tampered sao_session cookie rejected with 401
-    expired_tok = create_session_token("alice", ttl_seconds=-10, now=time.time())
-    exp_client = TestClient(app)
-    exp_client.cookies.set(SESSION_COOKIE_NAME, expired_tok)
-    assert exp_client.get("/api/projects").status_code == 401
+        # 4. Expired or tampered sao_session cookie rejected with 401
+        expired_tok = create_session_token("alice", ttl_seconds=-10, now=time.time())
+        with TestClient(app) as exp_client:
+            exp_client.cookies.set(SESSION_COOKIE_NAME, expired_tok)
+            assert exp_client.get("/api/projects").status_code == 401
 
-    valid_tok = create_session_token("alice")
-    tampered_tok = valid_tok[:-4] + ("0000" if not valid_tok.endswith("0000") else "ffff")
-    tamp_client = TestClient(app)
-    tamp_client.cookies.set(SESSION_COOKIE_NAME, tampered_tok)
-    assert tamp_client.get("/api/projects").status_code == 401
+        valid_tok = create_session_token("alice")
+        tampered_tok = valid_tok[:-4] + ("0000" if not valid_tok.endswith("0000") else "ffff")
+        with TestClient(app) as tamp_client:
+            tamp_client.cookies.set(SESSION_COOKIE_NAME, tampered_tok)
+            assert tamp_client.get("/api/projects").status_code == 401
 
-    # 5. Valid X-API-Key authenticates as BOT_API_USER ('paul') without browser cookie
-    bot_client = TestClient(app)
-    r_bot_me = bot_client.get("/api/auth/me", headers={"X-API-Key": "super-bot-key-xyz"})
-    assert r_bot_me.status_code == 200
-    assert r_bot_me.json() == {"auth_enabled": True, "authenticated": True, "username": "paul", "role": "engineer"}
+        # 5. Valid X-API-Key authenticates as BOT_API_USER ('paul') without browser cookie
+        with TestClient(app) as bot_client:
+            r_bot_me = bot_client.get("/api/auth/me", headers={"X-API-Key": "super-bot-key-xyz"})
+            assert r_bot_me.status_code == 200
+            assert r_bot_me.json() == {"auth_enabled": True, "authenticated": True, "username": "paul", "role": "engineer"}
 
-    r_bot_save = bot_client.post(
-        "/api/projects",
-        headers={"X-API-Key": "super-bot-key-xyz"},
-        json=_sample_project("BOT-01", "Bot Building"),
-    )
-    assert r_bot_save.status_code == 200
-    assert (vol / "users" / "paul" / "projects" / "BOT-01.json").is_file()
+            r_bot_save = bot_client.post(
+                "/api/projects",
+                headers={"X-API-Key": "super-bot-key-xyz"},
+                json=_sample_project("BOT-01", "Bot Building"),
+            )
+            assert r_bot_save.status_code == 200
+            assert (vol / "users" / "paul" / "projects" / "BOT-01.json").is_file()
 
-    # Logout clears cookie
-    r_out = alice_client.post("/api/auth/logout")
-    assert r_out.status_code == 200
-    assert alice_client.get("/api/projects").status_code == 401
+        # Logout clears cookie
+        r_out = alice_client.post("/api/auth/logout")
+        assert r_out.status_code == 200
+        assert alice_client.get("/api/projects").status_code == 401
 
 
 def test_auth_enabled_unmapped_user_defaults_to_viewer_and_blocked_from_approval(tmp_path, monkeypatch):
@@ -156,18 +167,295 @@ def test_auth_enabled_unmapped_user_defaults_to_viewer_and_blocked_from_approval
     monkeypatch.setenv("BETA_USERS", "carol:carolpass")
     monkeypatch.delenv("AUTH_ROLES", raising=False)
 
-    carol_client = TestClient(app)
-    r_login = carol_client.post("/api/auth/login", json={"username": "carol", "password": "carolpass"})
-    assert r_login.status_code == 200
+    with TestClient(app) as carol_client:
+        r_login = carol_client.post("/api/auth/login", json={"username": "carol", "password": "carolpass"})
+        assert r_login.status_code == 200
 
-    me = carol_client.get("/api/auth/me")
-    assert me.status_code == 200
-    assert me.json() == {"auth_enabled": True, "authenticated": True, "username": "carol", "role": "viewer"}
+        me = carol_client.get("/api/auth/me")
+        assert me.status_code == 200
+        assert me.json() == {"auth_enabled": True, "authenticated": True, "username": "carol", "role": "viewer"}
 
-    r_save = carol_client.post("/api/projects", json=_sample_project("VIEWER-01", "Viewer Project"))
-    assert r_save.status_code == 403
-    assert "viewer" in r_save.json()["detail"].lower()
+        r_save = carol_client.post("/api/projects", json=_sample_project("VIEWER-01", "Viewer Project"))
+        assert r_save.status_code == 403
+        assert "viewer" in r_save.json()["detail"].lower()
 
-    r_approve = carol_client.post("/api/projects/VIEWER-01/design/approve")
-    assert r_approve.status_code == 403
-    assert "viewer" in r_approve.json()["detail"].lower()
+        r_approve = carol_client.post("/api/projects/VIEWER-01/design/approve")
+        assert r_approve.status_code == 403
+        assert "viewer" in r_approve.json()["detail"].lower()
+
+
+def test_production_auth_fail_closed_startup(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "prod_vol"))
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+    monkeypatch.delenv("AUTH_SECRET", raising=False)
+    monkeypatch.delenv("RAILWAY_ENVIRONMENT", raising=False)
+
+    with pytest.raises(RuntimeError, match="AUTH_ENABLED"):
+        with TestClient(app):
+            pass
+
+    # Missing AUTH_SECRET on Railway
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT", "production")
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    with pytest.raises(RuntimeError, match="AUTH_SECRET"):
+        with TestClient(app):
+            pass
+
+    # Short / weak AUTH_SECRET
+    monkeypatch.setenv("AUTH_SECRET", "short-secret")
+    with pytest.raises(RuntimeError, match="AUTH_SECRET"):
+        with TestClient(app):
+            pass
+
+    # Low-entropy placeholder secret
+    monkeypatch.setenv("AUTH_SECRET", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    with pytest.raises(RuntimeError, match="AUTH_SECRET"):
+        with TestClient(app):
+            pass
+
+    # Strong persistent secret allows startup cleanly
+    monkeypatch.setenv("AUTH_SECRET", "prod-persistent-secret-key-9876543210-alpha")
+    with TestClient(app) as client:
+        assert client.get("/api/health").status_code == 200
+
+
+def test_csrf_protection_blocks_cross_origin_cookie_mutations(tmp_path, monkeypatch):
+    vol = tmp_path / "csrf_vol"
+    monkeypatch.setenv("DATA_DIR", str(vol))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_SECRET", "csrf-test-secret-key-0123456789abcdef")
+    monkeypatch.setenv("BETA_USERS", "alice:alicepass")
+    monkeypatch.setenv("AUTH_ROLES", "alice:engineer,paul:engineer")
+    monkeypatch.setenv("BOT_API_KEY", "bot-api-key-csrf")
+    monkeypatch.setenv("CORS_ORIGINS", "http://localhost:5173")
+
+    with TestClient(app) as alice:
+        assert alice.post("/api/auth/login", json={"username": "alice", "password": "alicepass"}).status_code == 200
+
+        # Cross-origin Origin rejected
+        r_bad_origin = alice.post(
+            "/api/projects",
+            headers={"Origin": "https://evil.example"},
+            json=_sample_project("CSRF-1", "Blocked Origin"),
+        )
+        assert r_bad_origin.status_code == 403
+        assert "csrf" in r_bad_origin.json()["detail"].lower()
+
+        # Null Origin rejected
+        assert (
+            alice.post(
+                "/api/projects",
+                headers={"Origin": "null"},
+                json=_sample_project("CSRF-2", "Null Origin"),
+            ).status_code
+            == 403
+        )
+
+        # Cross-origin Referer without Origin rejected
+        assert (
+            alice.post(
+                "/api/projects",
+                headers={"Referer": "https://evil.example/form.html"},
+                json=_sample_project("CSRF-3", "Bad Referer"),
+            ).status_code
+            == 403
+        )
+
+        # Sec-Fetch-Site: cross-site rejected even without Origin/Referer
+        assert (
+            alice.post(
+                "/api/projects",
+                headers={"Sec-Fetch-Site": "cross-site"},
+                json=_sample_project("CSRF-4", "Cross Site"),
+            ).status_code
+            == 403
+        )
+
+        # Logout also blocks cross-origin cookie CSRF
+        assert alice.post("/api/auth/logout", headers={"Origin": "https://evil.example"}).status_code == 403
+
+        # Allowed CORS dev origin succeeds
+        assert (
+            alice.post(
+                "/api/projects",
+                headers={"Origin": "http://localhost:5173"},
+                json=_sample_project("CSRF-OK-1", "Allowed Dev"),
+            ).status_code
+            == 200
+        )
+
+        # Forwarded HTTPS proxy origin matching self-origin succeeds
+        assert (
+            alice.post(
+                "/api/projects",
+                headers={
+                    "X-Forwarded-Proto": "https",
+                    "X-Forwarded-Host": "aseo.up.railway.app",
+                    "Origin": "https://aseo.up.railway.app",
+                },
+                json=_sample_project("CSRF-OK-2", "Proxy Same Origin"),
+            ).status_code
+            == 200
+        )
+
+    # Machine-to-machine X-API-Key requests are exempt from browser CSRF origin checks
+    with TestClient(app) as bot:
+        r_bot = bot.post(
+            "/api/projects",
+            headers={"X-API-Key": "bot-api-key-csrf", "Origin": "https://external-agent.local"},
+            json=_sample_project("CSRF-BOT", "Bot OK"),
+        )
+        assert r_bot.status_code == 200
+
+
+def test_login_rate_limiting_blocks_after_threshold(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "rate_vol"))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_SECRET", "rate-limit-secret-key-0123456789abcdef")
+    monkeypatch.setenv("BETA_USERS", "alice:alicepass")
+    monkeypatch.setenv("LOGIN_RATE_LIMIT_MAX", "3")
+    monkeypatch.setenv("LOGIN_RATE_LIMIT_WINDOW_SEC", "60")
+
+    with TestClient(app) as client:
+        attacker_hdr = {"X-Forwarded-For": "203.0.113.10"}
+        for _ in range(3):
+            r = client.post(
+                "/api/auth/login",
+                headers=attacker_hdr,
+                json={"username": "alice", "password": "wrong"},
+            )
+            assert r.status_code == 401
+
+        # 4th attempt is throttled even with valid password
+        r_blocked = client.post(
+            "/api/auth/login",
+            headers=attacker_hdr,
+            json={"username": "alice", "password": "alicepass"},
+        )
+        assert r_blocked.status_code == 429
+        assert int(r_blocked.headers["retry-after"]) >= 1
+
+        # Another IP can still log in cleanly and clears its own failure counter
+        other_hdr = {"X-Forwarded-For": "198.51.100.25"}
+        assert (
+            client.post(
+                "/api/auth/login",
+                headers=other_hdr,
+                json={"username": "alice", "password": "wrong"},
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                "/api/auth/login",
+                headers=other_hdr,
+                json={"username": "alice", "password": "alicepass"},
+            ).status_code
+            == 200
+        )
+
+
+def test_multi_user_isolation_protects_same_project_id_and_delete(tmp_path, monkeypatch):
+    vol = tmp_path / "multi_vol"
+    monkeypatch.setenv("DATA_DIR", str(vol))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_SECRET", "multi-user-secret-key-0123456789abcdef")
+    monkeypatch.setenv("BETA_USERS", "alice:alicepass,bob:bobpass")
+    monkeypatch.setenv("AUTH_ROLES", "alice:engineer,bob:engineer")
+
+    with TestClient(app) as alice, TestClient(app) as bob:
+        assert alice.post("/api/auth/login", json={"username": "alice", "password": "alicepass"}).status_code == 200
+        assert bob.post("/api/auth/login", json={"username": "bob", "password": "bobpass"}).status_code == 200
+
+        assert alice.post("/api/projects", json=_sample_project("SHARED-ID", "Alice Original")).status_code == 200
+
+        # Bob cannot read or delete Alice's project
+        assert bob.get("/api/projects/SHARED-ID").status_code == 404
+        assert bob.delete("/api/projects/SHARED-ID").status_code == 404
+
+        # Bob saving SHARED-ID only writes to Bob's namespace and leaves Alice's untouched
+        assert bob.post("/api/projects", json=_sample_project("SHARED-ID", "Bob Separate")).status_code == 200
+        assert alice.get("/api/projects/SHARED-ID").json()["project_info"]["project_name"] == "Alice Original"
+        assert bob.get("/api/projects/SHARED-ID").json()["project_info"]["project_name"] == "Bob Separate"
+
+
+def test_project_save_invalidates_stale_approval_on_engineering_input_change(tmp_path, monkeypatch):
+    from backend.app import storage
+    from backend.app.design.auto_resolve import AutoResolveRequest, run_auto_resolve
+    from backend.app.geometry.generator import generate_structural_model
+    from backend.app.loads.engine import generate_loads
+    from backend.app.models import Column, GridLine, Grids, Level, ProjectInfo, ProjectMaterialProperties, ProjectState
+    from backend.app.sizing.engine import auto_size_members
+    from backend.app.design.rc_design import run_analysis_and_design
+
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path / "fp_vol" / "projects")
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+
+    levels = [Level(id="GF", elevation_m=0.0), Level(id="2F", elevation_m=3.2)]
+    grids = Grids(
+        x_grids=[GridLine(label="A", coord_m=0.0), GridLine(label="B", coord_m=4.5)],
+        y_grids=[GridLine(label="1", coord_m=0.0), GridLine(label="2", coord_m=4.0)],
+    )
+    cols = [
+        Column(id="C-A1", grid="A-1", floor_level="GF", x_m=0.0, y_m=0.0, width_mm=400, depth_mm=400),
+        Column(id="C-B1", grid="B-1", floor_level="GF", x_m=4.5, y_m=0.0, width_mm=400, depth_mm=400),
+        Column(id="C-A2", grid="A-2", floor_level="GF", x_m=0.0, y_m=4.0, width_mm=400, depth_mm=400),
+        Column(id="C-B2", grid="B-2", floor_level="GF", x_m=4.5, y_m=4.0, width_mm=400, depth_mm=400),
+    ]
+    p = ProjectState(
+        project_info=ProjectInfo(
+            project_id="LOCAL-FP",
+            project_name="Fingerprint Building",
+            location="Manila, Philippines",
+            design_code="NSCP 2015",
+            materials=ProjectMaterialProperties(fc_mpa=28.0, fy_mpa=415.0, concrete_density_kn_m3=23.54),
+        ),
+        levels=levels,
+        grids=grids,
+        columns=cols,
+    )
+    p.structural_model = generate_structural_model(p)
+    p.member_sizing = auto_size_members(p)
+    p.load_generation = generate_loads(p)
+    p.analysis_design, _ = run_analysis_and_design(p)
+    res = run_auto_resolve(p, AutoResolveRequest(max_iterations=6))
+    assert res.converged is True
+    storage.save_project(p)
+
+    with TestClient(app) as client:
+        # New project spoofing engineer_approved=True is stripped on creation
+        spoofed = _sample_project("SPOOF-APP", "Spoofed Project")
+        spoofed["analysis_design"] = {"engineer_approved": True}
+        assert client.post("/api/projects", json=spoofed).status_code == 200
+        assert client.get("/api/projects/SPOOF-APP").json()["analysis_design"]["engineer_approved"] is False
+
+        # Approve clean project
+        app_resp = client.post(
+            "/api/projects/LOCAL-FP/design/approve",
+            json={"allow_unverified_override": True, "override_reason": "Unit test approval fingerprint check"},
+        )
+        assert app_resp.status_code == 200, app_resp.text
+        approved_ad = app_resp.json()
+        assert approved_ad["engineer_approved"] is True
+        fp = approved_ad["approved_input_fingerprint"]
+        assert isinstance(fp, str) and len(fp) == 64
+
+        # Non-engineering metadata edit preserves approval
+        proj_json = client.get("/api/projects/LOCAL-FP").json()
+        proj_json["project_info"]["project_name"] = "Fingerprint Building Renamed"
+        proj_json["project_info"]["location"] = "Cebu City"
+        assert client.post("/api/projects", json=proj_json).status_code == 200
+        after_meta = client.get("/api/projects/LOCAL-FP").json()["analysis_design"]
+        assert after_meta["engineer_approved"] is True
+        assert after_meta["approved_input_fingerprint"] == fp
+
+        # Engineering input change invalidates approval cleanly
+        proj_changed = client.get("/api/projects/LOCAL-FP").json()
+        proj_changed["analysis_design"]["params"]["soil_bearing_qa_kpa"] = 275.0
+        assert client.post("/api/projects", json=proj_changed).status_code == 200
+        after_eng = client.get("/api/projects/LOCAL-FP").json()["analysis_design"]
+        assert after_eng["engineer_approved"] is False
+        assert after_eng["approved_at"] is None
+        assert after_eng["approved_input_fingerprint"] is None

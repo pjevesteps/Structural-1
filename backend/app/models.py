@@ -1,3 +1,5 @@
+import hashlib
+import json
 import math
 from typing import Any, Literal
 from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
@@ -212,8 +214,8 @@ class SectionDefinition(BaseModel):
     section_id: str = Field(min_length=1)
     label: str = Field(min_length=1)
     category: Literal["column", "primary_beam", "secondary_beam", "tie_beam", "trimmer_beam"]
-    width_mm: float
-    depth_mm: float
+    width_mm: float = Field(gt=0.0, le=5000.0)
+    depth_mm: float = Field(gt=0.0, le=5000.0)
     material_name: str = "CONCRETE"
     color_hex: str = "#38bdf8"
     cracked_ix: float = Field(default=0.70, gt=0, le=1.0)
@@ -612,11 +614,28 @@ class RetainingWallInput(BaseModel):
     surcharge_kpa: float = Field(default=10.0, ge=0.0, le=100.0)
     water_table_height_m: float = Field(default=0.0, ge=0.0, le=12.0)
     allowable_bearing_kpa: float = Field(default=150.0, gt=20.0, le=1000.0)
+    inherit_project_soil_qa: bool = True
     is_restrained_top: bool = True
     floor_level: str = ""
     start_xyz_m: list[float] | None = Field(default=None, min_length=3, max_length=3)
     end_xyz_m: list[float] | None = Field(default=None, min_length=3, max_length=3)
     backfill_side: Literal["left", "right", "exterior"] = "exterior"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _infer_legacy_inherit_soil_qa(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "inherit_project_soil_qa" not in data and "allowable_bearing_kpa" in data:
+            raw_qa = data.get("allowable_bearing_kpa")
+            if raw_qa is not None:
+                try:
+                    qa_val = float(raw_qa)
+                except (TypeError, ValueError):
+                    return data
+                if math.isfinite(qa_val) and abs(qa_val - 150.0) > 1e-6:
+                    copied = dict(data)
+                    copied["inherit_project_soil_qa"] = False
+                    return copied
+        return data
 
 
 class RetainingWallDesign(BaseModel):
@@ -923,6 +942,7 @@ class AnalysisDesignState(BaseModel):
     approved_release_gate: str | None = None
     approved_unverified_override: bool = False
     approved_override_reason: str | None = None
+    approved_input_fingerprint: str | None = None
 
 
 class EngineerSignatory(BaseModel):
@@ -1161,3 +1181,52 @@ class ProjectState(BaseModel):
             if beam.start_col == beam.end_col:
                 raise ValueError(f"{beam.id}: start and end columns must differ.")
         return self
+
+
+def compute_engineering_input_fingerprint(project: ProjectState) -> str:
+    """Canonical SHA-256 hash of all engineering inputs affecting structural analysis & design."""
+    ad = project.analysis_design
+    payload = {
+        "schema_version": project.schema_version,
+        "design_code": project.project_info.design_code,
+        "materials": project.project_info.materials.model_dump(mode="json"),
+        "levels": [lv.model_dump(mode="json") for lv in project.levels],
+        "grids": project.grids.model_dump(mode="json"),
+        "columns": [c.model_dump(mode="json") for c in project.columns],
+        "beams": [b.model_dump(mode="json") for b in project.beams],
+        "openings": [o.model_dump(mode="json") for o in project.openings],
+        "chb_walls": [w.model_dump(mode="json") for w in project.chb_walls],
+        "soil_investigation": project.soil_investigation.model_dump(mode="json"),
+        "foundation_system": project.foundation_system,
+        "merged_footing_groups": project.merged_footing_groups,
+        "structural_model": project.structural_model.model_dump(
+            mode="json", exclude={"engineer_approved", "generated_at", "validation_issues"}
+        ),
+        "member_sizing": project.member_sizing.model_dump(
+            mode="json", exclude={"engineer_approved", "generated_at", "validation_issues"}
+        ),
+        "load_generation": project.load_generation.model_dump(
+            mode="json", exclude={"engineer_approved", "generated_at", "validation_issues"}
+        ),
+        "design_inputs": {
+            "params": ad.params.model_dump(mode="json"),
+            "retaining_wall_inputs": [rw.model_dump(mode="json") for rw in ad.retaining_wall_inputs],
+            "stair_inputs": [st.model_dump(mode="json") for st in ad.stair_inputs],
+            "roof_truss_inputs": [tr.model_dump(mode="json") for tr in ad.roof_truss_inputs],
+        },
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def clear_design_approval(ad: AnalysisDesignState) -> None:
+    """Reset engineer approval flags and metadata when engineering inputs change."""
+    ad.engineer_approved = False
+    ad.approved_at = None
+    ad.approved_by = None
+    ad.approved_git_commit = None
+    ad.approved_verification_run_id = None
+    ad.approved_release_gate = None
+    ad.approved_unverified_override = False
+    ad.approved_override_reason = None
+    ad.approved_input_fingerprint = None

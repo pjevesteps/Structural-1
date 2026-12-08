@@ -17,6 +17,7 @@ from ..models import (
     RoofTrussInput,
     SoilInvestigationParams,
     StairDesignInput,
+    compute_engineering_input_fingerprint,
 )
 from .auto_resolve import AutoResolveRequest, AutoResolveResponse, run_auto_resolve
 from .foundation_suite import cluster_connected_clashes
@@ -27,7 +28,7 @@ from .rc_design import (
     run_analysis_and_design,
     run_design_from_anl,
 )
-from .retaining_wall import design_retaining_wall
+from .retaining_wall import design_retaining_wall, resolve_wall_allowable_bearing_kpa
 from .secondary_elements import design_roof_truss, design_stair, design_strap_footing
 
 router = APIRouter(
@@ -50,10 +51,10 @@ def _load_or_404(project_id: str):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-def _sync_retaining_wall_qa(project, prev_qa: float, new_qa: float) -> None:
-    """Propagate project soil qa updates to retaining walls using default 150 kPa or previous qa."""
+def _sync_retaining_wall_qa(project, new_qa: float) -> None:
+    """Propagate project soil qa updates to retaining walls configured to inherit project qa."""
     for rw in project.analysis_design.retaining_wall_inputs:
-        if abs(rw.allowable_bearing_kpa - 150.0) < 1e-6 or abs(rw.allowable_bearing_kpa - prev_qa) < 1e-6:
+        if rw.inherit_project_soil_qa:
             rw.allowable_bearing_kpa = new_qa
 
 
@@ -99,9 +100,8 @@ def run_internal_design(project_id: str, payload: RunDesignRequest | None = None
     project = _load_or_404(project_id)
     req = payload if payload is not None else RunDesignRequest()
     if req.params is not None:
-        prev_qa = float(project.analysis_design.params.soil_bearing_qa_kpa)
         new_qa = float(req.params.soil_bearing_qa_kpa)
-        _sync_retaining_wall_qa(project, prev_qa, new_qa)
+        _sync_retaining_wall_qa(project, new_qa)
     try:
         state, _ = run_analysis_and_design(project, params=req.params)
     except ValueError as exc:
@@ -238,6 +238,7 @@ def approve_design(project_id: str, body: DesignApproveRequest | None = None):
     ad.approved_release_gate = gate
     ad.approved_unverified_override = override_used
     ad.approved_override_reason = override_reason
+    ad.approved_input_fingerprint = compute_engineering_input_fingerprint(project)
     storage.save_project(project)
     return ad
 
@@ -280,10 +281,13 @@ def upsert_retaining_wall(project_id: str, payload: RetainingWallInput):
         )
         if spatial_len >= 0.5:
             normalized.total_length_m = round(spatial_len, 2)
+    if normalized.inherit_project_soil_qa:
+        normalized.allowable_bearing_kpa = resolve_wall_allowable_bearing_kpa(project, normalized)
     ad.retaining_wall_inputs = [
         x for x in ad.retaining_wall_inputs if x.wall_id != normalized.wall_id
     ] + [normalized]
     ad.retaining_wall_designs = [design_retaining_wall(project, rw) for rw in ad.retaining_wall_inputs]
+    _refresh_secondary_design_issues(project)
     storage.save_project(project)
     return ad
 
@@ -294,6 +298,7 @@ def delete_retaining_wall(project_id: str, wall_id: str):
     ad = project.analysis_design
     ad.retaining_wall_inputs = [x for x in ad.retaining_wall_inputs if x.wall_id != wall_id]
     ad.retaining_wall_designs = [x for x in ad.retaining_wall_designs if x.wall_id != wall_id]
+    _refresh_secondary_design_issues(project)
     storage.save_project(project)
     return ad
 
@@ -453,13 +458,12 @@ class MergeFootingsRequest(BaseModel):
 def put_soil_parameters(project_id: str, payload: SoilParametersRequest):
     project = _load_or_404(project_id)
     if payload.soil_investigation is not None:
-        prev_qa = float(project.analysis_design.params.soil_bearing_qa_kpa)
         new_qa = float(payload.soil_investigation.allowable_bearing_kpa)
         project.soil_investigation = payload.soil_investigation
         project.analysis_design.params.soil_bearing_qa_kpa = new_qa
         project.analysis_design.params.footing_embedment_m = payload.soil_investigation.embedment_depth_m
         project.analysis_design.params.soil_unit_weight_kn_m3 = payload.soil_investigation.soil_unit_weight_kn_m3
-        _sync_retaining_wall_qa(project, prev_qa, new_qa)
+        _sync_retaining_wall_qa(project, new_qa)
     if payload.foundation_system is not None:
         project.foundation_system = payload.foundation_system
 

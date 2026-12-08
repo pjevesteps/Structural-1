@@ -7,17 +7,30 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from .auth import (
+    SESSION_COOKIE_NAME,
     authenticate_request,
+    authenticate_request_with_method,
+    check_login_rate_limit,
+    clear_login_failures,
     clear_session_cookie,
     create_session_token,
     current_user,
+    get_client_ip,
     get_role_for_user,
     is_auth_enabled,
+    record_login_failure,
     require_roles,
     set_session_cookie,
+    validate_csrf_origin,
+    validate_production_auth_config,
     verify_credentials,
 )
-from .models import ProjectRevisionSnapshot, ProjectState
+from .models import (
+    ProjectRevisionSnapshot,
+    ProjectState,
+    clear_design_approval,
+    compute_engineering_input_fingerprint,
+)
 from .profile import EngineerProfile, load_engineer_profile, save_engineer_profile
 from .storage import (
     delete_project,
@@ -48,6 +61,7 @@ from .verification import router as verification_router
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
+    validate_production_auth_config()
     ensure_data_dirs()
     yield
 
@@ -91,11 +105,15 @@ async def _beta_auth_middleware(request: Request, call_next):
     if path == "/api/health" or path == "/api/auth" or path.startswith("/api/auth/"):
         return await call_next(request)
 
-    username = authenticate_request(request)
+    username, auth_method = authenticate_request_with_method(request)
     if not username:
         return JSONResponse(status_code=401, content={"detail": "Authentication required"})
 
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        if auth_method == "cookie":
+            csrf_ok, csrf_reason = validate_csrf_origin(request)
+            if not csrf_ok:
+                return JSONResponse(status_code=403, content={"detail": csrf_reason})
         role = get_role_for_user(username)
         if role not in ("engineer", "admin"):
             return JSONResponse(
@@ -164,9 +182,19 @@ def auth_me(request: Request):
 def auth_login(payload: LoginRequest, request: Request):
     if not is_auth_enabled():
         return {"status": "ok", "username": None, "auth_enabled": False}
+    client_ip = get_client_ip(request)
+    allowed, retry_after = check_login_rate_limit(client_ip)
+    if not allowed:
+        return JSONResponse(
+            status_code=429,
+            content={"detail": f"Too many failed login attempts. Try again in {retry_after}s."},
+            headers={"Retry-After": str(retry_after)},
+        )
     username = verify_credentials(payload.username, payload.password)
     if not username:
+        record_login_failure(client_ip)
         return JSONResponse(status_code=401, content={"detail": "Invalid username or password."})
+    clear_login_failures(client_ip)
     token = create_session_token(username)
     resp = JSONResponse(content={"status": "ok", "username": username})
     set_session_cookie(resp, request, token)
@@ -175,6 +203,10 @@ def auth_login(payload: LoginRequest, request: Request):
 
 @app.post("/api/auth/logout")
 def auth_logout(request: Request):
+    if is_auth_enabled() and request.cookies.get(SESSION_COOKIE_NAME):
+        csrf_ok, csrf_reason = validate_csrf_origin(request)
+        if not csrf_ok:
+            return JSONResponse(status_code=403, content={"detail": csrf_reason})
     resp = JSONResponse(content={"status": "ok"})
     clear_session_cookie(resp, request)
     return resp
@@ -206,7 +238,16 @@ def create_project(project: ProjectState):
     except (FileNotFoundError, ValueError):
         existing = None
 
-    if existing is not None:
+    incoming_fp = compute_engineering_input_fingerprint(project)
+    inputs_match = (
+        existing is not None
+        and compute_engineering_input_fingerprint(existing) == incoming_fp
+        and (
+            existing.analysis_design.approved_input_fingerprint is None
+            or existing.analysis_design.approved_input_fingerprint == incoming_fp
+        )
+    )
+    if inputs_match:
         project.structural_model.engineer_approved = existing.structural_model.engineer_approved
         project.member_sizing.engineer_approved = existing.member_sizing.engineer_approved
         project.load_generation.engineer_approved = existing.load_generation.engineer_approved
@@ -218,18 +259,15 @@ def create_project(project: ProjectState):
         project.analysis_design.approved_release_gate = existing.analysis_design.approved_release_gate
         project.analysis_design.approved_unverified_override = existing.analysis_design.approved_unverified_override
         project.analysis_design.approved_override_reason = existing.analysis_design.approved_override_reason
+        project.analysis_design.approved_input_fingerprint = (
+            existing.analysis_design.approved_input_fingerprint
+            or (incoming_fp if existing.analysis_design.engineer_approved else None)
+        )
     else:
         project.structural_model.engineer_approved = False
         project.member_sizing.engineer_approved = False
         project.load_generation.engineer_approved = False
-        project.analysis_design.engineer_approved = False
-        project.analysis_design.approved_at = None
-        project.analysis_design.approved_by = None
-        project.analysis_design.approved_git_commit = None
-        project.analysis_design.approved_verification_run_id = None
-        project.analysis_design.approved_release_gate = None
-        project.analysis_design.approved_unverified_override = False
-        project.analysis_design.approved_override_reason = None
+        clear_design_approval(project.analysis_design)
 
     try:
         save_project(project)

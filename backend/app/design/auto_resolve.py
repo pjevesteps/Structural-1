@@ -19,7 +19,7 @@ from .rc_design import (
     generate_column_bar_candidates,
     run_analysis_and_design,
 )
-from .retaining_wall import design_retaining_wall, resolve_wall_allowable_bearing_kpa
+from .retaining_wall import design_retaining_wall, evaluate_retaining_wall_checks
 from .smrf_joints import evaluate_smrf_joints, smrf_scwb_auto_resolve_hook
 from .solver import AnalysisResults, ColumnForceEnvelope
 
@@ -925,7 +925,6 @@ def run_auto_resolve(
 
         resized_rw = False
         if req.upsize_retaining_walls and fail_rws:
-            fc = project.member_sizing.material.fc_mpa
             rw_inp_by_id = {rw.wall_id: rw for rw in ad_state.retaining_wall_inputs}
             for rw_des in fail_rws:
                 rw_inp = rw_inp_by_id.get(rw_des.wall_id)
@@ -936,20 +935,11 @@ def run_auto_resolve(
                 old_stem = rw_inp.stem_thickness_mm
                 old_base_t = rw_inp.base_thickness_mm
 
-                # Check stem structural flexure/shear demand against capacity
-                d_stem = max(80.0, rw_inp.stem_thickness_mm - 50.0 - 8.0)
-                phi_vc_stem = 0.75 * 0.17 * math.sqrt(max(fc, 1.0)) * 1000.0 * d_stem / 1000.0
-                rn = (rw_des.stem_mu_knm_per_m * 1e6) / max(0.90 * 1000.0 * (d_stem ** 2), 1.0)
-                disc = 1.0 - (2.0 * rn) / (0.85 * max(fc, 1.0))
-                stem_struct_fail = (rw_des.stem_vu_kn_per_m > phi_vc_stem) or (disc <= 0.05)
-
-                bearing_fail = rw_des.max_toe_bearing_kpa > resolve_wall_allowable_bearing_kpa(project, rw_inp)
-                stab_fail = (
-                    (rw_des.fs_overturning < 1.5)
-                    or (rw_des.fs_sliding < 1.5)
-                    or bearing_fail
-                    or (not stem_struct_fail)
-                )
+                checks = evaluate_retaining_wall_checks(project, rw_inp)
+                ot_sl_fail = checks["ot_fail"] or checks["sl_fail"]
+                stem_struct_fail = checks["stem_struct_fail"]
+                base_struct_fail = checks["base_struct_fail"]
+                stab_fail = ot_sl_fail or checks["bearing_fail"]
 
                 if stab_fail:
                     max_base = max(6.0, 2.5 * rw_inp.retained_height_m)
@@ -959,15 +949,16 @@ def run_auto_resolve(
                     # Keep footing slab thickness proportional to overhang/stem without over-thickening stem
                     min_base_t = math.ceil(max(350.0, rw_inp.stem_thickness_mm + 50.0, 100.0 * new_base) / 50.0) * 50.0
                     if rw_inp.base_thickness_mm < min_base_t:
-                        rw_inp.base_thickness_mm = min(900.0, max(rw_inp.base_thickness_mm + 50.0, min_base_t))
+                        rw_inp.base_thickness_mm = min(1200.0, max(rw_inp.base_thickness_mm + 50.0, min_base_t))
 
                 if stem_struct_fail:
                     rw_inp.stem_thickness_mm = min(800.0, rw_inp.stem_thickness_mm + 50.0)
                     if rw_inp.base_thickness_mm < rw_inp.stem_thickness_mm + 50.0:
-                        rw_inp.base_thickness_mm = min(900.0, rw_inp.stem_thickness_mm + 50.0)
-                elif (rw_des.fs_overturning < 1.5 or rw_des.fs_sliding < 1.5) and rw_inp.base_width_m == old_b:
-                    # Base width already at cap: thicken base slab only for overturning/sliding gravity ballast
-                    rw_inp.base_thickness_mm = min(900.0, rw_inp.base_thickness_mm + 50.0)
+                        rw_inp.base_thickness_mm = min(1200.0, rw_inp.stem_thickness_mm + 50.0)
+
+                if base_struct_fail or (ot_sl_fail and rw_inp.base_width_m == old_b):
+                    # Thicken base slab on base flexure/shear/rebar failure, or as ballast when base width hit cap
+                    rw_inp.base_thickness_mm = min(1200.0, max(rw_inp.base_thickness_mm, old_base_t + 50.0))
 
                 if (
                     rw_inp.base_width_m != old_b

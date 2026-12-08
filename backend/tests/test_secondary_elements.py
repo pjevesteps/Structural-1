@@ -225,12 +225,12 @@ def test_module04_auto_size_preliminary_retaining_walls_and_preserves_spatial_fi
     ]
     storage.save_project(p)
 
-    client = TestClient(app)
-    resp = client.post(
-        f"/api/projects/{p.project_info.project_id}/sizing/auto-size",
-        json={"preserve_manual_overrides": False},
-    )
-    assert resp.status_code == 200, resp.text
+    with TestClient(app) as client:
+        resp = client.post(
+            f"/api/projects/{p.project_info.project_id}/sizing/auto-size",
+            json={"preserve_manual_overrides": False},
+        )
+        assert resp.status_code == 200, resp.text
 
     loaded = storage.load_project(p.project_info.project_id)
     assert len(loaded.analysis_design.retaining_wall_inputs) == 1
@@ -291,12 +291,12 @@ def test_auto_resolve_converges_failing_retaining_wall_to_pass(tmp_path, monkeyp
     assert res_disabled.history[0]["fail_retaining_walls"] == 0
 
     # Now test via HTTP endpoint with upsize_retaining_walls=True (default)
-    client = TestClient(app)
-    resp = client.post(
-        f"/api/projects/{p.project_info.project_id}/design/auto-resolve",
-        json={"max_iterations": 10, "upsize_retaining_walls": True},
-    )
-    assert resp.status_code == 200, resp.text
+    with TestClient(app) as client:
+        resp = client.post(
+            f"/api/projects/{p.project_info.project_id}/design/auto-resolve",
+            json={"max_iterations": 10, "upsize_retaining_walls": True},
+        )
+        assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["converged"] is True
     assert data["iterations_run"] >= 2
@@ -359,12 +359,12 @@ def test_auto_resolve_thickens_failing_slab_to_pass(tmp_path, monkeypatch):
     assert res_disabled.history[0]["fail_slabs"] == 0
 
     # HTTP Auto-Resolve with default upsize_slabs=True thickens in +25 mm steps until PASS
-    client = TestClient(app)
-    resp = client.post(
-        f"/api/projects/{p.project_info.project_id}/design/auto-resolve",
-        json={"max_iterations": 8, "upsize_slabs": True},
-    )
-    assert resp.status_code == 200, resp.text
+    with TestClient(app) as client:
+        resp = client.post(
+            f"/api/projects/{p.project_info.project_id}/design/auto-resolve",
+            json={"max_iterations": 8, "upsize_slabs": True},
+        )
+        assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["converged"] is True
     assert data["history"][0]["fail_slabs"] >= 1
@@ -427,7 +427,13 @@ def test_retaining_wall_inherits_project_soil_bearing_qa():
         surcharge_kpa=35.0,
         is_restrained_top=True,
     )
-    rw_custom = rw_default.model_copy(update={"wall_id": "RW-CUST", "allowable_bearing_kpa": 120.0})
+    rw_custom = rw_default.model_copy(
+        update={
+            "wall_id": "RW-CUST",
+            "allowable_bearing_kpa": 120.0,
+            "inherit_project_soil_qa": False,
+        }
+    )
 
     p.analysis_design.params.soil_bearing_qa_kpa = 260.0
     p.soil_investigation.allowable_bearing_kpa = 260.0
@@ -530,3 +536,125 @@ def test_auto_resolve_retaining_wall_widens_base_without_thickening_passing_stem
     assert final_inp.base_thickness_mm >= 350.0
     # Passing 300 mm stem must NOT be unnecessarily thickened on pure stability/bearing resize
     assert final_inp.stem_thickness_mm == 300.0
+
+
+def test_explicit_inherit_project_soil_qa_false_allows_150kpa_override_and_legacy_compat(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path)
+    # Legacy JSON with custom non-150 qa and no inherit_project_soil_qa field infers False
+    legacy_custom = RetainingWallInput.model_validate(
+        {"wall_id": "RW-LEG", "allowable_bearing_kpa": 120.0}
+    )
+    assert legacy_custom.inherit_project_soil_qa is False
+    legacy_default = RetainingWallInput.model_validate({"wall_id": "RW-LEG-DEF"})
+    assert legacy_default.inherit_project_soil_qa is True
+
+    p = _make_frame("RW-EXPLICIT-150")
+    res = run_auto_resolve(p, AutoResolveRequest(max_iterations=6))
+    assert res.converged is True
+
+    # Wall whose q_toe (~154.5 kPa) exceeds explicit 150 kPa override even when site qa is 260 kPa
+    rw_explicit_150 = RetainingWallInput(
+        wall_id="RW-150-OVR",
+        retained_height_m=4.6,
+        total_length_m=6.0,
+        stem_thickness_mm=450.0,
+        base_width_m=4.0,
+        toe_width_m=1.0,
+        base_thickness_mm=500.0,
+        friction_angle_deg=38.0,
+        surcharge_kpa=35.0,
+        allowable_bearing_kpa=150.0,
+        inherit_project_soil_qa=False,
+        is_restrained_top=True,
+    )
+    p.analysis_design.params.soil_bearing_qa_kpa = 260.0
+    p.soil_investigation.allowable_bearing_kpa = 260.0
+    assert resolve_wall_allowable_bearing_kpa(p, rw_explicit_150) == 150.0
+    des_ovr = design_retaining_wall(p, rw_explicit_150)
+    assert des_ovr.max_toe_bearing_kpa > 150.0
+    assert des_ovr.status == "FAIL"
+
+    p.analysis_design.retaining_wall_inputs = [rw_explicit_150]
+    p.analysis_design.retaining_wall_designs = [des_ovr]
+    storage.save_project(p)
+
+    with TestClient(app) as client:
+        put_resp = client.put(
+            f"/api/projects/{p.project_info.project_id}/design/soil-parameters",
+            json={
+                "soil_investigation": SoilInvestigationParams(allowable_bearing_kpa=300.0).model_dump(),
+                "recalculate": True,
+            },
+        )
+        assert put_resp.status_code == 200
+        ad_put = put_resp.json()
+        assert ad_put["retaining_wall_inputs"][0]["inherit_project_soil_qa"] is False
+        assert ad_put["retaining_wall_inputs"][0]["allowable_bearing_kpa"] == 150.0
+        assert ad_put["retaining_wall_designs"][0]["status"] == "FAIL"
+
+
+def test_retaining_wall_rebar_steps_diameter_and_enforces_base_checks_with_auto_resolve():
+    import math
+    import re
+    import pytest
+    from pydantic import ValidationError
+    from backend.app.design.retaining_wall import _select_rebar_callout, evaluate_retaining_wall_checks
+    from backend.app.models import SectionDefinition
+
+    # Finding C: _select_rebar_callout never clamps 16mm @ 100mm under required steel area
+    callout, as_prov, ok = _select_rebar_callout(2600.0, start_dia_mm=16, max_spacing_mm=250)
+    assert ok is True
+    assert as_prov >= 2600.0
+    m = re.match(r"^(\d+)mm @ (\d+)mm o\.c\.$", callout)
+    assert m is not None
+    dia_mm, spacing_mm = int(m.group(1)), int(m.group(2))
+    assert dia_mm >= 20
+    assert (math.pi * (dia_mm ** 2) / 4.0) * 1000.0 / spacing_mm >= 2600.0
+
+    # Extreme demand exceeding 25mm @ 100mm o.c. (4908.7 mm2/m) reports ok=False instead of silently passing
+    _, _, impossible_ok = _select_rebar_callout(6000.0, start_dia_mm=16, max_spacing_mm=250)
+    assert impossible_ok is False
+
+    # Base slab flexure/shear enforcement + Auto-Resolve base_thickness_mm recovery
+    p = _make_frame("RW-BASE-CHECK")
+    res = run_auto_resolve(p, AutoResolveRequest(max_iterations=6))
+    assert res.converged is True
+
+    # Wall with wide heel and adequate stem, but thin 200 mm base slab failing base flexure/shear
+    rw_thin_base = RetainingWallInput(
+        wall_id="RW-THIN-BASE",
+        retained_height_m=4.0,
+        total_length_m=6.0,
+        stem_thickness_mm=450.0,
+        base_width_m=3.6,
+        toe_width_m=0.8,
+        base_thickness_mm=200.0,
+        friction_angle_deg=34.0,
+        surcharge_kpa=25.0,
+        allowable_bearing_kpa=280.0,
+        inherit_project_soil_qa=False,
+        is_restrained_top=True,
+    )
+    checks = evaluate_retaining_wall_checks(p, rw_thin_base)
+    assert checks["base_struct_fail"] is True
+    assert checks["stem_struct_fail"] is False
+    init_des = design_retaining_wall(p, rw_thin_base)
+    assert init_des.status == "FAIL"
+
+    p.analysis_design.retaining_wall_inputs = [rw_thin_base]
+    p.analysis_design.retaining_wall_designs = [init_des]
+    ar = run_auto_resolve(p, AutoResolveRequest(max_iterations=10, upsize_retaining_walls=True))
+    assert ar.converged is True
+    assert ar.analysis_design.retaining_wall_designs[0].status == "PASS"
+    assert ar.analysis_design.retaining_wall_inputs[0].base_thickness_mm > 200.0
+
+    # SectionDefinition positive-dimension validation
+    for bad_dim in (0.0, -250.0, float("nan"), float("inf")):
+        with pytest.raises(ValidationError):
+            SectionDefinition(
+                section_id="BAD",
+                label="Bad Sec",
+                category="column",
+                width_mm=bad_dim,
+                depth_mm=400.0,
+            )

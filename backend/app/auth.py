@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 from contextvars import ContextVar
 import hashlib
 import hmac
@@ -7,8 +8,10 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time
 from typing import Optional
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request, Response
 
@@ -17,11 +20,30 @@ logger = logging.getLogger(__name__)
 SESSION_COOKIE_NAME = "sao_session"
 SESSION_TTL_SECONDS = 7 * 24 * 3600  # 7 days
 USERNAME_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+MIN_PRODUCTION_SECRET_LENGTH = 32
+_WEAK_SECRET_PLACEHOLDERS = {
+    "secret",
+    "changeme",
+    "change-me",
+    "change_me",
+    "dev",
+    "test",
+    "password",
+    "default",
+    "example",
+    "placeholder",
+    "123456",
+}
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000"
+)
 
 current_user: ContextVar[Optional[str]] = ContextVar("sao_current_user", default=None)
 
 _FALLBACK_SECRET: Optional[str] = None
 _FALLBACK_WARNED = False
+_LOGIN_RATE_LOCK = threading.Lock()
+_LOGIN_FAILURES: dict[str, deque[float]] = {}
 
 
 def is_valid_username(username: str | None) -> bool:
@@ -34,6 +56,39 @@ def normalize_username(raw: str | None) -> str:
 
 def is_auth_enabled() -> bool:
     return os.getenv("AUTH_ENABLED", "").strip().lower() in ("true", "1", "yes")
+
+
+def is_production_env() -> bool:
+    app_env = os.getenv("APP_ENV", "").strip().lower()
+    if app_env in ("production", "prod"):
+        return True
+    if os.getenv("RAILWAY_ENVIRONMENT", "").strip():
+        return True
+    if os.getenv("RAILWAY_ENVIRONMENT_NAME", "").strip():
+        return True
+    return False
+
+
+def validate_production_auth_config() -> None:
+    """Fail closed at startup when running in production without strict auth settings."""
+    if not is_production_env():
+        return
+    if not is_auth_enabled():
+        raise RuntimeError(
+            "Production startup blocked: AUTH_ENABLED must be set to 'true' when running in "
+            "APP_ENV=production or Railway."
+        )
+    env_secret = os.getenv("AUTH_SECRET", "").strip()
+    if (
+        not env_secret
+        or len(env_secret) < MIN_PRODUCTION_SECRET_LENGTH
+        or env_secret.lower() in _WEAK_SECRET_PLACEHOLDERS
+        or len(set(env_secret)) < 8
+    ):
+        raise RuntimeError(
+            f"Production startup blocked: AUTH_SECRET must be set to a strong persistent secret "
+            f"(at least {MIN_PRODUCTION_SECRET_LENGTH} characters with non-trivial entropy)."
+        )
 
 
 def get_auth_secret() -> bytes:
@@ -174,16 +229,154 @@ def verify_session_token(token: Optional[str], now: Optional[float] = None) -> O
     return username
 
 
-def authenticate_request(request: Request) -> Optional[str]:
+def authenticate_request_with_method(request: Request) -> tuple[Optional[str], Optional[str]]:
     # 1. Optional machine-to-machine API key (e.g. my-bots-room Building AI Agent)
     bot_key, bot_user = get_bot_api_credentials()
     header_key = (request.headers.get("x-api-key") or "").strip()
     if bot_key and header_key and hmac.compare_digest(bot_key, header_key):
-        return bot_user
+        return bot_user, "api_key"
 
     # 2. Signed HttpOnly session cookie
     cookie_token = request.cookies.get(SESSION_COOKIE_NAME)
-    return verify_session_token(cookie_token)
+    cookie_user = verify_session_token(cookie_token)
+    if cookie_user:
+        return cookie_user, "cookie"
+    return None, None
+
+
+def authenticate_request(request: Request) -> Optional[str]:
+    user, _ = authenticate_request_with_method(request)
+    return user
+
+
+def _normalize_origin(raw: str) -> Optional[str]:
+    text = (raw or "").strip()
+    if not text or text.lower() == "null":
+        return None
+    parsed = urlsplit(text)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https") or not parsed.netloc:
+        return None
+    hostname = (parsed.hostname or "").lower()
+    if not hostname:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    host_fmt = f"[{hostname}]" if ":" in hostname else hostname
+    if port is None or (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
+        return f"{scheme}://{host_fmt}"
+    return f"{scheme}://{host_fmt}:{port}"
+
+
+def get_allowed_origins(request: Request) -> set[str]:
+    allowed: set[str] = set()
+
+    # Effective origin of the request itself (honoring reverse proxy headers)
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    scheme = forwarded_proto if forwarded_proto in ("http", "https") else (request.url.scheme or "http").lower()
+    forwarded_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    host = forwarded_host or (request.headers.get("host") or "").strip() or (request.url.netloc or "")
+    if host:
+        self_origin = _normalize_origin(f"{scheme}://{host}")
+        if self_origin:
+            allowed.add(self_origin)
+
+    raw_cors = os.getenv("CORS_ORIGINS", DEFAULT_CORS_ORIGINS).strip()
+    if raw_cors and raw_cors != "*":
+        for item in raw_cors.split(","):
+            norm = _normalize_origin(item)
+            if norm:
+                allowed.add(norm)
+
+    return allowed
+
+
+def validate_csrf_origin(request: Request) -> tuple[bool, str]:
+    sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if sec_fetch_site == "cross-site":
+        return False, "Cross-site cookie mutation rejected by CSRF policy."
+
+    allowed = get_allowed_origins(request)
+    origin_hdr = request.headers.get("origin")
+    if origin_hdr is not None:
+        norm_origin = _normalize_origin(origin_hdr)
+        if not norm_origin or norm_origin not in allowed:
+            return False, "Untrusted Origin header rejected by CSRF policy."
+        return True, ""
+
+    referer_hdr = request.headers.get("referer")
+    if referer_hdr is not None:
+        norm_ref = _normalize_origin(referer_hdr)
+        if not norm_ref or norm_ref not in allowed:
+            return False, "Untrusted Referer header rejected by CSRF policy."
+        return True, ""
+
+    return True, ""
+
+
+def _rate_limit_settings() -> tuple[int, int]:
+    try:
+        max_attempts = max(1, int(os.getenv("LOGIN_RATE_LIMIT_MAX", "5")))
+    except ValueError:
+        max_attempts = 5
+    try:
+        window_sec = max(1, int(os.getenv("LOGIN_RATE_LIMIT_WINDOW_SEC", "60")))
+    except ValueError:
+        window_sec = 60
+    return max_attempts, window_sec
+
+
+def get_client_ip(request: Request) -> str:
+    xff = (request.headers.get("x-forwarded-for") or "").strip()
+    if xff:
+        first = xff.split(",")[0].strip()
+        if first:
+            return first
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+def check_login_rate_limit(client_ip: str, now: Optional[float] = None) -> tuple[bool, int]:
+    max_attempts, window_sec = _rate_limit_settings()
+    ts = now if now is not None else time.monotonic()
+    cutoff = ts - window_sec
+    with _LOGIN_RATE_LOCK:
+        dq = _LOGIN_FAILURES.get(client_ip)
+        if not dq:
+            return True, 0
+        while dq and dq[0] <= cutoff:
+            dq.popleft()
+        if not dq:
+            _LOGIN_FAILURES.pop(client_ip, None)
+            return True, 0
+        if len(dq) >= max_attempts:
+            retry_after = max(1, int(dq[0] + window_sec - ts + 0.999))
+            return False, retry_after
+        return True, 0
+
+
+def record_login_failure(client_ip: str, now: Optional[float] = None) -> None:
+    _, window_sec = _rate_limit_settings()
+    ts = now if now is not None else time.monotonic()
+    cutoff = ts - window_sec
+    with _LOGIN_RATE_LOCK:
+        dq = _LOGIN_FAILURES.setdefault(client_ip, deque())
+        while dq and dq[0] <= cutoff:
+            dq.popleft()
+        dq.append(ts)
+
+
+def clear_login_failures(client_ip: str) -> None:
+    with _LOGIN_RATE_LOCK:
+        _LOGIN_FAILURES.pop(client_ip, None)
+
+
+def reset_login_rate_limiter() -> None:
+    with _LOGIN_RATE_LOCK:
+        _LOGIN_FAILURES.clear()
 
 
 def is_secure_request(request: Request) -> bool:

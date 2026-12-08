@@ -1763,8 +1763,11 @@ def _build_state_from_results(
     slabs = design_slabs(project, params)
     prev_ad = project.analysis_design
     pinned_views = list(prev_ad.pinned_design_views)
-    rw_inputs = list(prev_ad.retaining_wall_inputs)
-    rw_designs = [design_retaining_wall(project, rw) for rw in rw_inputs]
+    rw_inputs = [rw.model_copy(deep=True) for rw in prev_ad.retaining_wall_inputs]
+    for rw in rw_inputs:
+        if rw.inherit_project_soil_qa:
+            rw.allowable_bearing_kpa = float(params.soil_bearing_qa_kpa)
+    rw_designs = [design_retaining_wall(project, rw, params=params) for rw in rw_inputs]
     st_inputs = list(prev_ad.stair_inputs)
     st_designs = [design_stair(project, st) for st in st_inputs]
     tr_inputs = list(prev_ad.roof_truss_inputs)
