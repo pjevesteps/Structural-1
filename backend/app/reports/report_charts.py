@@ -6,7 +6,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw
 
-from ..design.rc_design import split_beam_bar_layers
+from ..design.bar_callouts import bar_callout_summary, layout_beam_bar_rows, parse_bar_groups
 from ..models import BeamDesignResult, ColumnDesignResult, ProjectState
 from .render_3d_views import (
     CARD_BG,
@@ -31,10 +31,10 @@ GRID_LINE = (203, 213, 225)
 
 
 def _parse_bars(callout: str, fallback_dia: float = 16.0) -> tuple[int, float]:
-    m = re.search(r"(\d+)\s*[-xX]\s*(\d+)", str(callout or ""))
-    if m:
-        return int(m.group(1)), float(m.group(2))
-    return 2, fallback_dia
+    total_bars, max_dia, _, _, _ = bar_callout_summary(
+        callout, fallback_count=2, fallback_dia=int(round(fallback_dia))
+    )
+    return total_bars, float(max_dia)
 
 
 # =============================================================================
@@ -221,10 +221,14 @@ def render_beam_section_thumbnail_png(
         font=f_b,
     )
 
-    n_top, db_top = _parse_bars(beam.bars_top_start, 16.0)
-    n_bot, db_bot = _parse_bars(beam.bars_bot_mid, 16.0)
-    top_layers = split_beam_bar_layers(n_top, beam.width_mm, db_top, clear_cover_mm, stirrup_dia_mm)
-    bot_layers = split_beam_bar_layers(n_bot, beam.width_mm, db_bot, clear_cover_mm, stirrup_dia_mm)
+    top_grps = parse_bar_groups(beam.bars_top_start, 2, 16)
+    bot_grps = parse_bar_groups(beam.bars_bot_mid, 2, 16)
+    db_top = float(max(g.diameter_mm for g in top_grps))
+    db_bot = float(max(g.diameter_mm for g in bot_grps))
+    top_rows, s_top_clr, s_top_min, _ = layout_beam_bar_rows(top_grps, beam.width_mm, clear_cover_mm, stirrup_dia_mm)
+    bot_rows, s_bot_clr, s_bot_min, _ = layout_beam_bar_rows(bot_grps, beam.width_mm, clear_cover_mm, stirrup_dia_mm)
+    top_layers = [len(r) for r in top_rows]
+    bot_layers = [len(r) for r in bot_rows]
 
     # Scale beam rectangle neatly into left half
     avail_h = 165.0
@@ -243,12 +247,14 @@ def render_beam_section_thumbnail_png(
     sx0, sy0, sx1, sy1 = bx0 + cc_px, by0 + cc_px, bx1 - cc_px, by1 - cc_px
     draw.rectangle([(sx0, sy0), (sx1, sy1)], outline=AMBER, width=2)
 
-    # Draw bars per layer
+    # Draw bars per layer with per-bar radii (mixed corner bars visibly larger)
+    max_db = max(db_top, db_bot)
     bar_r = max(3.5, min(6.0, db_top * 0.5 * scale))
-    row_gap = max(bar_r * 2.5, (25.0 + db_top) * scale)
+    row_gap = max(bar_r * 2.5, (25.0 + max_db) * scale)
 
-    def draw_layers(layers: list[int], is_top: bool):
-        for l_idx, cnt in enumerate(layers):
+    def draw_rows(rows: list[list[int]], is_top: bool):
+        for l_idx, row_dias in enumerate(rows):
+            cnt = len(row_dias)
             y_pos = (sy0 + bar_r + 2 + l_idx * row_gap) if is_top else (sy1 - bar_r - 2 - l_idx * row_gap)
             if cnt <= 1:
                 xs = [(sx0 + sx1) * 0.5]
@@ -256,11 +262,14 @@ def render_beam_section_thumbnail_png(
                 inner_l = sx0 + bar_r + 3
                 inner_r = sx1 - bar_r - 3
                 xs = [inner_l + i * (inner_r - inner_l) / (cnt - 1) for i in range(cnt)]
-            for x_pos in xs:
-                draw.ellipse([(x_pos - bar_r, y_pos - bar_r), (x_pos + bar_r, y_pos + bar_r)], fill=OK_GREEN, outline=NAVY, width=1)
+            row_max = max(row_dias) if row_dias else int(db_top)
+            for x_pos, d_bar in zip(xs, row_dias):
+                r_b = max(3.2, min(6.5, float(d_bar) * 0.5 * scale))
+                fill_c = INDIGO if (len(set(row_dias)) > 1 and d_bar == row_max) else OK_GREEN
+                draw.ellipse([(x_pos - r_b, y_pos - r_b), (x_pos + r_b, y_pos + r_b)], fill=fill_c, outline=NAVY, width=1)
 
-    draw_layers(top_layers, is_top=True)
-    draw_layers(bot_layers, is_top=False)
+    draw_rows(top_rows, is_top=True)
+    draw_rows(bot_rows, is_top=False)
 
     # Dimensions
     draw.text((bx0 + bw * 0.5 - 22, by1 + 8), f"b = {beam.width_mm:.0f} mm", fill=NAVY, font=f_sm)
@@ -272,10 +281,10 @@ def render_beam_section_thumbnail_png(
     top_split = f"({'+'.join(map(str, top_layers))} rows)" if len(top_layers) > 1 else "(1 row)"
     bot_split = f"({'+'.join(map(str, bot_layers))} rows)" if len(bot_layers) > 1 else "(1 row)"
     info_lines = [
-        (f"Top Reinforcement (Support): {beam.bars_top_start} / {beam.bars_top_end}  {top_split}", NAVY),
-        (f"Bottom Reinforcement (Midspan): {beam.bars_bot_mid}  {bot_split}", NAVY),
-        (f"Stirrups (Support / Midspan): {beam.stirrups_support}  |  {beam.stirrups_midspan}", SLATE_DARK),
-        (f"Clear Cover: {clear_cover_mm:.0f} mm  |  NSCP Sec. 425.2 Multi-Layer Spacing Checked", SLATE_MID),
+        (f"Top Reinf. (Supp): {beam.bars_top_start} / {beam.bars_top_end}  {top_split}", NAVY),
+        (f"Bot Reinf. (Mid): {beam.bars_bot_mid}  {bot_split}", NAVY),
+        (f"Stirrups (Supp / Mid): {beam.stirrups_support}  |  {beam.stirrups_midspan}", SLATE_DARK),
+        (f"Cover: {clear_cover_mm:.0f} mm  |  NSCP 425.2 Spacing: Top {s_top_clr:.0f}>={s_top_min:.0f}mm, Bot {s_bot_clr:.0f}>={s_bot_min:.0f}mm", SLATE_MID),
         (f"Flexure DCR: {beam.flexure_dcr:.3f}  |  Shear DCR: {beam.shear_dcr:.3f}  |  Status: {beam.status}", FAIL_COLOR if beam.status == "FAIL" else OK_GREEN),
     ]
     for idx, (txt, col_rgb) in enumerate(info_lines):

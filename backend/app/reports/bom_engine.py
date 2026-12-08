@@ -84,7 +84,9 @@ def get_regional_cost_presets() -> list[dict]:
     """Return all Philippine regional cost & trade-split labor presets."""
     return [dict(v) for v in REGIONAL_COST_PRESETS.values()]
 
-_BAR_CALLOUT_RE = re.compile(r"(\d+)\s*[-xX]\s*(\d+)\s*mm", re.IGNORECASE)
+from ..design.bar_callouts import bar_callout_summary, parse_bar_groups
+
+
 _SPACING_CALLOUT_RE = re.compile(
     r"(\d+)\s*mm\s*@\s*(\d+(?:\.\d+)?)\s*mm",
     re.IGNORECASE,
@@ -95,14 +97,22 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def parse_bar_callout_groups(
+    callout: str,
+    fallback_count: int = 2,
+    fallback_dia: int = 16,
+) -> list[tuple[int, int]]:
+    """Parse uniform or mixed callouts ('4-20mm (C) + 4-16mm (S)') into [(count, diameter_mm), ...]."""
+    groups = parse_bar_groups(callout, fallback_count=fallback_count, fallback_dia=fallback_dia)
+    return [(g.count, g.diameter_mm) for g in groups]
+
+
 def parse_bar_callout(callout: str, fallback_count: int = 2, fallback_dia: int = 16) -> tuple[int, int]:
-    """Parse bar callouts such as '3-16mm' or '9-16mm @ 175mm o.c.' -> (count, diameter_mm)."""
-    if not callout:
-        return fallback_count, fallback_dia
-    m = _BAR_CALLOUT_RE.search(callout)
-    if not m:
-        return fallback_count, fallback_dia
-    return max(1, int(m.group(1))), max(8, int(m.group(2)))
+    """Parse uniform or mixed bar callouts ('3-16mm', '4-20mm (C) + 4-16mm (S)') -> (total_count, max_dia_mm)."""
+    total_bars, max_dia, _, _, _ = bar_callout_summary(
+        callout, fallback_count=fallback_count, fallback_dia=fallback_dia
+    )
+    return total_bars, max_dia
 
 
 def parse_spacing_callout(
@@ -403,23 +413,41 @@ def compute_bom_summary(
     cover_col_m = dp.clear_cover_column_mm / 1000.0
     cover_ftg_m = dp.clear_cover_footing_mm / 1000.0
 
-    # 2a. Beams
+    # 2a. Beams (splits mixed/corner bar diameters accurately across PNS 49 rows)
     for b in ad.beam_designs:
         length_m = max(b.length_m, 0.0)
         if length_m <= 0.0:
             continue
-        n_ts, d_ts = parse_bar_callout(b.bars_top_start, 2, dp.main_bar_dia_beam_mm)
-        n_te, d_te = parse_bar_callout(b.bars_top_end, 2, dp.main_bar_dia_beam_mm)
-        n_bm, d_bm = parse_bar_callout(b.bars_bot_mid, 2, dp.main_bar_dia_beam_mm)
+        ts_grps = parse_bar_callout_groups(b.bars_top_start, 2, dp.main_bar_dia_beam_mm)
+        te_grps = parse_bar_callout_groups(b.bars_top_end, 2, dp.main_bar_dia_beam_mm)
+        bm_grps = parse_bar_callout_groups(b.bars_bot_mid, 2, dp.main_bar_dia_beam_mm)
 
-        n_top_cont = min(n_ts, n_te)
-        extra_start = max(0, n_ts - n_top_cont)
-        extra_end = max(0, n_te - n_top_cont)
+        ts_by_d: dict[int, int] = {}
+        for cnt, d_mm in ts_grps:
+            ts_by_d[d_mm] = ts_by_d.get(d_mm, 0) + cnt
+        te_by_d: dict[int, int] = {}
+        for cnt, d_mm in te_grps:
+            te_by_d[d_mm] = te_by_d.get(d_mm, 0) + cnt
 
-        _add_bar(d_ts, n_top_cont * length_m)
-        _add_bar(d_ts, extra_start * (0.30 * length_m))
-        _add_bar(d_te, extra_end * (0.30 * length_m))
-        _add_bar(d_bm, n_bm * length_m)
+        all_top_dias = sorted(set(ts_by_d.keys()) | set(te_by_d.keys()))
+        if len(ts_by_d) == 1 and len(te_by_d) == 1 and ts_by_d.keys() == te_by_d.keys():
+            d_top = next(iter(ts_by_d.keys()))
+            n_ts, n_te = ts_by_d[d_top], te_by_d[d_top]
+            n_cont = min(n_ts, n_te)
+            _add_bar(d_top, n_cont * length_m)
+            _add_bar(d_top, max(0, n_ts - n_cont) * (0.30 * length_m))
+            _add_bar(d_top, max(0, n_te - n_cont) * (0.30 * length_m))
+        else:
+            for d_mm in all_top_dias:
+                n_s = ts_by_d.get(d_mm, 0)
+                n_e = te_by_d.get(d_mm, 0)
+                n_cont = min(n_s, n_e)
+                _add_bar(d_mm, n_cont * length_m)
+                _add_bar(d_mm, max(0, n_s - n_cont) * (0.30 * length_m))
+                _add_bar(d_mm, max(0, n_e - n_cont) * (0.30 * length_m))
+
+        for cnt, d_bm in bm_grps:
+            _add_bar(d_bm, cnt * length_m)
 
         # Stirrups: support confinement zones (2 * 0.25*L) + midspan (0.50*L)
         d_sup, s_sup_mm = parse_spacing_callout(b.stirrups_support, dp.stirrup_tie_dia_mm, 100.0)
@@ -433,13 +461,14 @@ def compute_bom_summary(
         _add_bar(d_sup, n_sup * stirrup_perim)
         _add_bar(d_mid, n_mid * stirrup_perim)
 
-    # 2b. Columns & Pedestals
+    # 2b. Columns & Pedestals (splits mixed corner + side bar diameters)
     for c in ad.column_designs:
         length_m = max(c.length_m, 0.0)
         if length_m <= 0.0:
             continue
-        n_main, d_main = parse_bar_callout(c.main_bars, 4, dp.main_bar_dia_col_mm)
-        _add_bar(d_main, n_main * length_m)
+        col_grps = parse_bar_callout_groups(c.main_bars, 4, dp.main_bar_dia_col_mm)
+        for n_main, d_main in col_grps:
+            _add_bar(d_main, n_main * length_m)
 
         d_conf, s_conf_mm = parse_spacing_callout(c.ties_confined, dp.stirrup_tie_dia_mm, 100.0)
         d_mid, s_mid_mm = parse_spacing_callout(c.ties_mid, dp.stirrup_tie_dia_mm, 150.0)

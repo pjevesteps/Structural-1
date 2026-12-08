@@ -9,9 +9,38 @@ function statusColor(dcr, status) {
 }
 
 function parseBars(callout, fallbackN = 4, fallbackD = 16) {
-  const m = String(callout || "").match(/(\d+)\s*[-xX]\s*(\d+)/);
-  if (!m) return { n: fallbackN, d: fallbackD };
-  return { n: Math.max(2, parseInt(m[1], 10)), d: Math.max(10, parseInt(m[2], 10)) };
+  const text = String(callout || "").trim();
+  const re = /(\d+)\s*[-xX]\s*(?:[ØøDd])?\s*(\d+(?:\.\d+)?)\s*(?:mm)?(?:\s*\(([^)]+)\))?/gi;
+  const groups = [];
+  for (const m of text.matchAll(re)) {
+    const n = Math.max(1, parseInt(m[1], 10));
+    const d = Math.max(8, Math.round(parseFloat(m[2])));
+    const role = (m[3] || "main").trim().toLowerCase();
+    groups.push({ n, d, role });
+  }
+  if (groups.length === 0) {
+    return {
+      n: fallbackN,
+      d: fallbackD,
+      dCorner: fallbackD,
+      dSide: fallbackD,
+      isMixed: false,
+      groups: [{ n: fallbackN, d: fallbackD, role: "main" }],
+    };
+  }
+  const totalN = groups.reduce((acc, g) => acc + g.n, 0);
+  const maxD = Math.max(...groups.map((g) => g.d));
+  const minD = Math.min(...groups.map((g) => g.d));
+  const dCorner = groups.find((g) => g.role === "c" || g.role === "corner")?.d ?? maxD;
+  const dSide = groups.find((g) => g.role === "s" || g.role === "side" || g.role === "i" || g.role === "inner")?.d ?? minD;
+  return {
+    n: Math.max(2, totalN),
+    d: maxD,
+    dCorner,
+    dSide,
+    isMixed: groups.length > 1 || maxD !== minD,
+    groups,
+  };
 }
 
 function project3D(pt, center, yaw, pitch, scale, width, height, panX = 0, panY = 0) {
@@ -108,14 +137,25 @@ function CrossSectionBlueprint({ entity, data }) {
     const rowPitchTop = Math.max(rDot * 2.5, (top.d + Math.max(25, top.d)) * sc);
     const rowPitchBot = Math.max(rDot * 2.5, (bot.d + Math.max(25, bot.d)) * sc);
 
-    const drawLayers = (layers, baseY, dirSign, pitch, tag) => {
+    const drawLayers = (layers, barInfo, baseY, dirSign, pitch, tag) => {
       const sx0 = x0 + cov + rDot + 1;
       const sx1 = x0 + rw - cov - rDot - 1;
+      const rCorner = Math.max(2.6, Math.min(5.2, ((barInfo.dCorner || barInfo.d) * sc) * 0.5));
+      const rInner = Math.max(2.4, Math.min(4.8, ((barInfo.dSide || barInfo.d) * sc) * 0.5));
       return layers.flatMap((cnt, lIdx) => {
         const yPos = baseY + dirSign * lIdx * pitch;
         return Array.from({ length: cnt }, (_, i) => {
           const px = cnt === 1 ? cx : sx0 + (i / (cnt - 1)) * (sx1 - sx0);
-          return <circle key={`${tag}-${lIdx}-${i}`} cx={px} cy={yPos} r={rDot} fill="#4ade80" />;
+          const isEdge = barInfo.isMixed && lIdx === 0 && (i === 0 || i === cnt - 1);
+          return (
+            <circle
+              key={`${tag}-${lIdx}-${i}`}
+              cx={px}
+              cy={yPos}
+              r={isEdge ? rCorner : rInner}
+              fill={isEdge ? "#facc15" : "#4ade80"}
+            />
+          );
         });
       });
     };
@@ -130,8 +170,8 @@ function CrossSectionBlueprint({ entity, data }) {
         {/* 135-deg seismic hook */}
         <line x1={x0 + cov} y1={y0 + cov} x2={x0 + cov + 8} y2={y0 + cov + 8} stroke="#38bdf8" strokeWidth="1.2" />
         <line x1={x0 + cov + 3} y1={y0 + cov} x2={x0 + cov + 10} y2={y0 + cov + 6} stroke="#38bdf8" strokeWidth="1.2" />
-        {drawLayers(topLayers, y0 + cov + rDot + 1.5, +1, rowPitchTop, "top")}
-        {drawLayers(botLayers, y0 + rh - cov - rDot - 1.5, -1, rowPitchBot, "bot")}
+        {drawLayers(topLayers, top, y0 + cov + rDot + 1.5, +1, rowPitchTop, "top")}
+        {drawLayers(botLayers, bot, y0 + rh - cov - rDot - 1.5, -1, rowPitchBot, "bot")}
         {/* Dimension ticks */}
         <line x1={x0} y1={y0 + rh + 14} x2={x0 + rw} y2={y0 + rh + 14} stroke="#64748b" strokeWidth="1" />
         <text x={cx} y={y0 + rh + 26} textAnchor="middle" fill="#94a3b8" fontSize="10">{bw.toFixed(0)} mm</text>
@@ -160,7 +200,8 @@ function CrossSectionBlueprint({ entity, data }) {
     const y0 = cy - rh * 0.5;
     const cov = Math.max(8, 40 * sc);
     const bars = parseBars(data.main_bars, 8, 20);
-    const rDot = Math.max(2.8, Math.min(4.6, (bars.d * sc) * 0.48));
+    const rDot = Math.max(2.8, Math.min(5.0, ((bars.dCorner || bars.d) * sc) * 0.48));
+    const rSideDot = Math.max(2.4, Math.min(4.6, ((bars.dSide || bars.d) * sc) * 0.48));
     const ix0 = x0 + cov + rDot + 1;
     const ix1 = x0 + rw - cov - rDot - 1;
     const iy0 = y0 + cov + rDot + 1;
@@ -224,9 +265,18 @@ function CrossSectionBlueprint({ entity, data }) {
         )}
         {/* 135-deg seismic hook */}
         <line x1={x0 + rw - cov} y1={y0 + cov} x2={x0 + rw - cov - 8} y2={y0 + cov + 8} stroke="#38bdf8" strokeWidth="1.2" />
-        {pts.map(([px, py], i) => (
-          <circle key={i} cx={px} cy={py} r={rDot} fill="#4ade80" />
-        ))}
+        {pts.map(([px, py], i) => {
+          const isCorner = i < 4;
+          return (
+            <circle
+              key={i}
+              cx={px}
+              cy={py}
+              r={isCorner ? rDot : rSideDot}
+              fill={bars.isMixed && isCorner ? "#facc15" : "#4ade80"}
+            />
+          );
+        })}
         <line x1={x0} y1={y0 + rh + 14} x2={x0 + rw} y2={y0 + rh + 14} stroke="#64748b" strokeWidth="1" />
         <text x={cx} y={y0 + rh + 26} textAnchor="middle" fill="#94a3b8" fontSize="10">{bw.toFixed(0)} × {bh.toFixed(0)} mm</text>
         <text x={cx} y={14} textAnchor="middle" fill="#cbd5e1" fontSize="10" fontWeight="600">

@@ -1180,7 +1180,7 @@ def build_calculation_report_pdf(
                     b.floor_level,
                     f"{b.width_mm:.0f}x{b.depth_mm:.0f}",
                     f"{b.mu_neg_start_knm:.1f}/{b.mu_pos_mid_knm:.1f}",
-                    b.bars_top_start,
+                    b.bars_top_start if b.bars_top_start == b.bars_top_end else f"{b.bars_top_start} / {b.bars_top_end}",
                     b.bars_bot_mid,
                     b.stirrups_support,
                     f"{b.governing_dcr:.2f}",
@@ -1191,7 +1191,7 @@ def build_calculation_report_pdf(
             add_table(
                 ["ID", "Sec", "Floor", "bxh", "Mu-/+", "Top", "Bot", "Stirrups", "DCR", "Status"],
                 b_rows,
-                col_weights=[7, 7, 13, 10, 12, 10, 10, 15, 7, 9],
+                col_weights=[6, 6, 10, 9, 10, 14, 14, 15, 7, 9],
                 right_cols={4, 8},
                 status_col=9,
             )
@@ -1217,7 +1217,7 @@ def build_calculation_report_pdf(
             add_table(
                 ["ID", "Sec", "Floor", "bxh", "Pu", "Mu", "Main Bars", "rho", "Ties", "DCR", "Status"],
                 c_rows,
-                col_weights=[7, 6, 12, 9, 9, 8, 10, 8, 15, 7, 9],
+                col_weights=[6, 5, 10, 8, 8, 8, 16, 7, 16, 7, 9],
                 right_cols={4, 5, 7, 9},
                 status_col=10,
             )

@@ -474,6 +474,27 @@ class SupportReactionEnvelope(BaseModel):
     governing_lrfd_combo: str = ""
 
 
+class BarGroupSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    count: int = Field(ge=1)
+    diameter_mm: int = Field(ge=8, le=40)
+    role: Literal["main", "corner", "side", "outer", "inner"] = "main"
+
+
+class BarCalloutSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    callout: str
+    groups: list[BarGroupSpec] = Field(default_factory=list)
+    total_bars: int = Field(ge=0, default=0)
+    total_area_mm2: float = Field(ge=0.0, default=0.0)
+    min_dia_mm: int = Field(ge=8, le=40, default=16)
+    max_dia_mm: int = Field(ge=8, le=40, default=16)
+    is_mixed: bool = False
+    clear_spacing_mm: float = Field(ge=0.0, default=0.0)
+    min_clear_spacing_mm: float = Field(ge=0.0, default=0.0)
+    layers: list[int] = Field(default_factory=list)
+
+
 class BeamDesignResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
     member_id: int = Field(ge=1)
@@ -493,6 +514,9 @@ class BeamDesignResult(BaseModel):
     bars_top_start: str
     bars_bot_mid: str
     bars_top_end: str
+    bars_top_start_spec: BarCalloutSpec | None = None
+    bars_bot_mid_spec: BarCalloutSpec | None = None
+    bars_top_end_spec: BarCalloutSpec | None = None
     stirrups_support: str
     stirrups_midspan: str
     flexure_dcr: float
@@ -518,6 +542,7 @@ class ColumnDesignResult(BaseModel):
     governing_combo: str
     rho_provided: float
     main_bars: str
+    main_bars_spec: BarCalloutSpec | None = None
     ties_confined: str
     ties_mid: str
     pm_dcr: float

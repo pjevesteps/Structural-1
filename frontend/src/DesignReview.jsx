@@ -1169,23 +1169,23 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
             }
           />
         </label>
-        <label className="design-param-field">
-          <span>Beam Bar (mm)</span>
+        <label className="design-param-field" title="Minimum beam bar diameter (steps up via mixed corner or larger bars before growing section size)">
+          <span>Beam Bar Min (mm)</span>
           <select
             value={String(params.main_bar_dia_beam_mm)}
             onChange={(e) =>
               setParams((p) => ({ ...p, main_bar_dia_beam_mm: parseInt(e.target.value, 10) }))
             }
           >
-            {[12, 16, 20, 25, 28].map((d) => (
+            {[12, 16, 20, 25, 28, 32].map((d) => (
               <option key={d} value={d}>
                 {d} mm
               </option>
             ))}
           </select>
         </label>
-        <label className="design-param-field">
-          <span>Col Bar (mm)</span>
+        <label className="design-param-field" title="Minimum column bar diameter (steps up via mixed corner or larger bars before growing section size)">
+          <span>Col Bar Min (mm)</span>
           <select
             value={String(params.main_bar_dia_col_mm)}
             onChange={(e) =>
@@ -1997,13 +1997,13 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                             {b.mu_neg_end_knm.toFixed(1)}
                           </td>
                           <td>{b.vu_max_kn.toFixed(1)}</td>
-                          <td>
+                          <td title={b.bars_top_start_spec ? `Clear spacing ${b.bars_top_start_spec.clear_spacing_mm} mm (min ${b.bars_top_start_spec.min_clear_spacing_mm} mm)` : undefined}>
                             <b>{b.bars_top_start}</b>
                           </td>
-                          <td>
+                          <td title={b.bars_bot_mid_spec ? `Clear spacing ${b.bars_bot_mid_spec.clear_spacing_mm} mm (min ${b.bars_bot_mid_spec.min_clear_spacing_mm} mm)` : undefined}>
                             <b>{b.bars_bot_mid}</b>
                           </td>
-                          <td>
+                          <td title={b.bars_top_end_spec ? `Clear spacing ${b.bars_top_end_spec.clear_spacing_mm} mm (min ${b.bars_top_end_spec.min_clear_spacing_mm} mm)` : undefined}>
                             <b>{b.bars_top_end}</b>
                           </td>
                           <td>
@@ -2167,7 +2167,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                           <td>
                             {c.mux_max_knm.toFixed(1)} / {c.muy_max_knm.toFixed(1)}
                           </td>
-                          <td>
+                          <td title={c.main_bars_spec ? `Clear spacing ${c.main_bars_spec.clear_spacing_mm} mm (min ${c.main_bars_spec.min_clear_spacing_mm} mm)` : undefined}>
                             <b>{c.main_bars}</b>
                           </td>
                           <td>{(c.rho_provided * 100).toFixed(2)}%</td>

@@ -4,7 +4,12 @@ import math
 from typing import Any
 
 from ..models import ProjectState
-from ..design.rc_design import split_beam_bar_layers
+from ..design.bar_callouts import (
+    bar_callout_summary,
+    layout_beam_bar_rows,
+    layout_column_perimeter_bars,
+    parse_bar_groups,
+)
 
 ENGINEERING_DISCLAIMER = (
     "Engineering Disclaimer: These computer-aided structural design calculations are generated in "
@@ -93,6 +98,7 @@ def build_obo_design_summary_rows(project: ProjectState) -> list[list[str]]:
     Grouped into A. Columns, B. Beams, C. Footings (isolated, combined, and retaining wall strip).
     """
     ad = project.analysis_design
+    dp = ad.params
     _, df, _ = resolve_effective_soil_params(project)
     rows: list[list[str]] = []
 
@@ -104,7 +110,13 @@ def build_obo_design_summary_rows(project: ProjectState) -> list[list[str]]:
             col_groups.setdefault(c.section_id, []).append(c)
         for sec_id in sorted(col_groups.keys()):
             grp = col_groups[sec_id]
-            gov = max(grp, key=lambda x: x.governing_dcr)
+            gov = max(
+                grp,
+                key=lambda x: (
+                    round(bar_callout_summary(x.main_bars, 4, dp.main_bar_dia_col_mm)[3], 1),
+                    x.governing_dcr,
+                ),
+            )
             rows.append([
                 f"{sec_id} ({len(grp)} pcs)",
                 f"{gov.width_mm / 1000.0:.2f}m x {gov.depth_mm / 1000.0:.2f}m",
@@ -119,7 +131,20 @@ def build_obo_design_summary_rows(project: ProjectState) -> list[list[str]]:
             beam_groups.setdefault(b.section_id, []).append(b)
         for sec_id in sorted(beam_groups.keys()):
             grp = beam_groups[sec_id]
-            gov = max(grp, key=lambda x: x.governing_dcr)
+            gov = max(
+                grp,
+                key=lambda x: (
+                    round(
+                        max(
+                            bar_callout_summary(x.bars_top_start, 2, dp.main_bar_dia_beam_mm)[3],
+                            bar_callout_summary(x.bars_bot_mid, 2, dp.main_bar_dia_beam_mm)[3],
+                            bar_callout_summary(x.bars_top_end, 2, dp.main_bar_dia_beam_mm)[3],
+                        ),
+                        1,
+                    ),
+                    x.governing_dcr,
+                ),
+            )
             zoned = _zoned_stirrup_callout(gov.stirrups_support, gov.stirrups_midspan)
             top_call = gov.bars_top_start if gov.bars_top_start == gov.bars_top_end else f"{gov.bars_top_start} / {gov.bars_top_end}"
             rows.append([
@@ -354,11 +379,10 @@ def _implied_capacity(demand: float, dcr: float) -> str:
 
 
 def _parse_bar_count_dia(callout: str, fallback_dia: float = 16.0) -> tuple[int, float]:
-    import re
-    m = re.search(r"(\d+)\s*[-xX]\s*(\d+)", str(callout or ""))
-    if m:
-        return int(m.group(1)), float(m.group(2))
-    return 2, fallback_dia
+    total_bars, max_dia, _, _, _ = bar_callout_summary(
+        callout, fallback_count=2, fallback_dia=int(round(fallback_dia))
+    )
+    return total_bars, float(max_dia)
 
 
 def build_member_calculation_sheets(
@@ -387,15 +411,35 @@ def build_member_calculation_sheets(
     beam_sheets: list[dict[str, Any]] = []
     for sec_id in sorted(beam_groups.keys())[:max_groups_per_type]:
         grp = beam_groups[sec_id]
-        gov = max(grp, key=lambda x: x.governing_dcr)
+        gov = max(
+            grp,
+            key=lambda x: (
+                round(
+                    max(
+                        bar_callout_summary(x.bars_top_start, 2, dp.main_bar_dia_beam_mm)[3],
+                        bar_callout_summary(x.bars_bot_mid, 2, dp.main_bar_dia_beam_mm)[3],
+                        bar_callout_summary(x.bars_top_end, 2, dp.main_bar_dia_beam_mm)[3],
+                    ),
+                    1,
+                ),
+                x.governing_dcr,
+            ),
+        )
         mu_gov = max(gov.mu_neg_start_knm, gov.mu_pos_mid_knm, gov.mu_neg_end_knm)
-        n_top, db_top = _parse_bar_count_dia(gov.bars_top_start, dp.main_bar_dia_beam_mm)
-        n_bot, db_bot = _parse_bar_count_dia(gov.bars_bot_mid, dp.main_bar_dia_beam_mm)
-        top_layers = split_beam_bar_layers(n_top, gov.width_mm, db_top, dp.clear_cover_beam_mm, dp.stirrup_tie_dia_mm)
-        bot_layers = split_beam_bar_layers(n_bot, gov.width_mm, db_bot, dp.clear_cover_beam_mm, dp.stirrup_tie_dia_mm)
+        top_grps = parse_bar_groups(gov.bars_top_start, 2, dp.main_bar_dia_beam_mm)
+        bot_grps = parse_bar_groups(gov.bars_bot_mid, 2, dp.main_bar_dia_beam_mm)
+        db_top = float(max((g.diameter_mm for g in top_grps), default=dp.main_bar_dia_beam_mm))
+        top_rows, s_top_clr, s_top_min, _ = layout_beam_bar_rows(
+            top_grps, gov.width_mm, dp.clear_cover_beam_mm, dp.stirrup_tie_dia_mm
+        )
+        bot_rows, s_bot_clr, s_bot_min, _ = layout_beam_bar_rows(
+            bot_grps, gov.width_mm, dp.clear_cover_beam_mm, dp.stirrup_tie_dia_mm
+        )
+        top_layers = [len(r) for r in top_rows]
+        bot_layers = [len(r) for r in bot_rows]
         layer_note = (
-            f"Top rows: {'+'.join(map(str, top_layers))} ({len(top_layers)} layer(s)) | "
-            f"Bot rows: {'+'.join(map(str, bot_layers))} ({len(bot_layers)} layer(s))"
+            f"Top rows: {'+'.join(map(str, top_layers))} ({len(top_layers)} layer(s), s_clr={s_top_clr:.0f}>={s_top_min:.0f}mm) | "
+            f"Bot rows: {'+'.join(map(str, bot_layers))} ({len(bot_layers)} layer(s), s_clr={s_bot_clr:.0f}>={s_bot_min:.0f}mm)"
         )
         d_eff_mm = max(50.0, gov.depth_mm - dp.clear_cover_beam_mm - dp.stirrup_tie_dia_mm - 0.5 * db_top)
         phi_mn_str = _implied_capacity(mu_gov, gov.flexure_dcr)
@@ -448,7 +492,13 @@ def build_member_calculation_sheets(
     col_sheets: list[dict[str, Any]] = []
     for sec_id in sorted(col_groups.keys())[:max_groups_per_type]:
         grp = col_groups[sec_id]
-        gov = max(grp, key=lambda x: x.governing_dcr)
+        gov = max(
+            grp,
+            key=lambda x: (
+                round(bar_callout_summary(x.main_bars, 4, dp.main_bar_dia_col_mm)[3], 1),
+                x.governing_dcr,
+            ),
+        )
         ag_mm2 = gov.width_mm * gov.depth_mm
         mu_res = math.hypot(gov.mux_max_knm, gov.muy_max_knm)
         phi_pn_str = _implied_capacity(gov.pu_max_kn, gov.pm_dcr)
@@ -470,6 +520,10 @@ def build_member_calculation_sheets(
             q_str = f"Q = {q_idx:.4f} -> {sway_label}"
         else:
             q_str = "Q <= 0.05 -> Non-Sway / Braced Check"
+        gov_col_grps = parse_bar_groups(gov.main_bars, 8, dp.main_bar_dia_col_mm)
+        _, _, _, _, c_s_clr, c_s_min, _ = layout_column_perimeter_bars(
+            gov_col_grps, gov.width_mm, gov.depth_mm, dp.clear_cover_column_mm, dp.stirrup_tie_dia_mm
+        )
         col_sheets.append(
             {
                 "title": f"Column Section {sec_id} — Governing Member M{gov.member_id} ({gov.floor_level}, 1 of {len(grp)} member(s))",
@@ -483,8 +537,8 @@ def build_member_calculation_sheets(
                     ["Design Forces (Pu / Mux / Muy)", f"Pu,max = {gov.pu_max_kn:.2f} kN (Pu,min = {gov.pu_min_kn:.2f} kN) | Mux = {gov.mux_max_knm:.2f} kN·m | Muy = {gov.muy_max_knm:.2f} kN·m | M_Res = {mu_res:.2f} kN·m", "3D DSM Envelope"],
                     [
                         "Axial-Flexural (P-M-M) Check",
-                        f"Pu = {gov.pu_max_kn:.2f} kN (Cap. @ e = {phi_pn_str} kN) | Main Bars: {gov.main_bars} (rho = {gov.rho_provided * 100:.2f}%, 1.0%-6.0% SMRF) | P-M DCR = {gov.pm_dcr:.3f}",
-                        "NSCP Sec. 410.5 / 422.4",
+                        f"Pu = {gov.pu_max_kn:.2f} kN (Cap. @ e = {phi_pn_str} kN) | Main Bars: {gov.main_bars} (rho = {gov.rho_provided * 100:.2f}%, 1.0%-6.0% SMRF, s_clr={c_s_clr:.0f}>={c_s_min:.0f}mm) | P-M DCR = {gov.pm_dcr:.3f}",
+                        "NSCP Sec. 410.5 / 422.4 / 425.2",
                     ],
                     [
                         "Transverse Shear & Confinement",

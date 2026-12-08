@@ -5,6 +5,8 @@ import math
 
 from ..models import (
     AnalysisDesignState,
+    BarCalloutSpec,
+    BarGroupSpec,
     BeamDesignResult,
     ColumnDesignResult,
     DesignCheckIssue,
@@ -19,6 +21,16 @@ from ..models import (
 from ..reports.bom_engine import parse_bar_callout, parse_spacing_callout
 from ..sizing.engine import ensure_all_members_sized
 from .anl_parser import parse_staad_anl
+from .bar_callouts import (
+    bar_area_mm2,
+    bar_callout_summary,
+    beam_min_clear_spacing_mm,
+    build_bar_callout_spec,
+    column_min_clear_spacing_mm,
+    layout_beam_bar_rows,
+    layout_column_perimeter_bars,
+    parse_bar_groups,
+)
 from .foundation_suite import (
     compute_footing_coverage_ratio,
     compute_net_bearing_kpa,
@@ -41,6 +53,13 @@ def _bar_area_mm2(dia_mm: float) -> float:
 
 BEAM_BAR_LADDER: tuple[int, ...] = (12, 16, 20, 25, 28, 32)
 COL_BAR_LADDER: tuple[int, ...] = (16, 20, 25, 28, 32)
+STIRRUP_BAR_LADDER: tuple[int, ...] = (10, 12, 16)
+
+
+def _active_bar_ladder(min_dia_mm: int, ladder: tuple[int, ...]) -> tuple[int, ...]:
+    """Return strictly non-decreasing bar diameters >= user-selected minimum `min_dia_mm`."""
+    m = int(min_dia_mm)
+    return tuple(sorted({m} | {int(d) for d in ladder if int(d) >= m}))
 
 
 def _beta1(fc_mpa: float) -> float:
@@ -208,105 +227,197 @@ def split_beam_bar_layers(
     return rows
 
 
-def _eval_beam_zone_at_dia(
+def _eval_beam_candidate(
     mu_knm: float,
     b_mm: float,
-    d_mm: float,
+    h_mm: float,
     fc: float,
     fy: float,
     beta1: float,
-    bar_dia_mm: int,
+    groups: list[BarGroupSpec],
     clear_cover_mm: float,
     stirrup_dia_mm: int,
-) -> tuple[float, int, float, list[int], bool]:
-    """Evaluate (as_req_mm2, n_bars, dcr, layers, over_reinforced) for a single bar diameter."""
-    ab = _bar_area_mm2(bar_dia_mm)
-    rho_min = max(0.25 * math.sqrt(fc) / fy, 1.4 / fy)
-    as_min = rho_min * b_mm * d_mm
+) -> tuple[float, float, BarCalloutSpec, bool, bool]:
+    """
+    Evaluate a uniform or mixed beam bar group against NSCP 2015 flexure & Sec. 425.2 spacing.
 
-    c_max = 0.375 * d_mm
+    Returns (as_req_mm2, dcr, spec, fits_nscp, over_reinforced).
+    """
+    rows, min_s_clr, req_s_min, fits_nscp = layout_beam_bar_rows(
+        groups,
+        b_mm,
+        clear_cover_mm=clear_cover_mm,
+        stirrup_dia_mm=float(stirrup_dia_mm),
+    )
+    max_d = max((g.diameter_mm for g in groups), default=16)
+    s_vert = max(25.0, float(max_d))
+
+    # Exact area-weighted centroid depth from extreme compression face
+    y_from_face = float(clear_cover_mm) + float(stirrup_dia_mm)
+    row_ys: list[float] = []
+    for r_idx, row in enumerate(rows):
+        row_max_d = float(max(row)) if row else float(max_d)
+        if r_idx == 0:
+            y_cur = y_from_face + 0.5 * row_max_d
+        else:
+            prev_max_d = float(max(rows[r_idx - 1])) if rows[r_idx - 1] else float(max_d)
+            y_cur = row_ys[-1] + 0.5 * prev_max_d + s_vert + 0.5 * row_max_d
+        row_ys.append(y_cur)
+
+    total_area = sum(g.count * bar_area_mm2(g.diameter_mm) for g in groups)
+    if rows and row_ys and total_area > 1e-6:
+        y_bar = sum(
+            y_r * sum(bar_area_mm2(d) for d in r) for y_r, r in zip(row_ys, rows)
+        ) / total_area
+    else:
+        y_bar = y_from_face + 0.5 * float(max_d)
+
+    d_eff = max(50.0, float(h_mm) - y_bar)
+    # Guard against inner layers encroaching into compression zone on shallow beams
+    if len(rows) >= 2 and row_ys:
+        top_of_inner_steel = row_ys[-1] + 0.5 * float(max(rows[-1]))
+        if top_of_inner_steel > 0.42 * float(h_mm):
+            fits_nscp = False
+
+    rho_min = max(0.25 * math.sqrt(fc) / fy, 1.4 / fy)
+    as_min = rho_min * b_mm * d_eff
+
+    c_max = 0.375 * d_eff
     a_max = beta1 * c_max
     as_max = (0.85 * fc * b_mm * a_max) / fy
-    phi_mn_max_knm = 0.90 * as_max * fy * (d_mm - 0.5 * a_max) / 1e6
+    phi_mn_max_knm = 0.90 * as_max * fy * max(d_eff - 0.5 * a_max, 10.0) / 1e6
 
-    mu = max(0.0, mu_knm)
-    rn = (mu * 1e6) / max(0.90 * b_mm * (d_mm ** 2), 1.0)
+    mu = max(0.0, float(mu_knm))
+    rn = (mu * 1e6) / max(0.90 * b_mm * (d_eff ** 2), 1.0)
     disc = 1.0 - (2.0 * rn) / (0.85 * fc)
 
-    over_reinforced = disc <= 0.0 or mu > phi_mn_max_knm
-    if over_reinforced:
+    if disc <= 0.0 or mu > phi_mn_max_knm:
         as_req = max(as_max, as_min)
-        n_bars = max(2, int(math.ceil(as_req / ab)))
+        over_reinforced = True
         dcr = mu / max(phi_mn_max_knm, 1e-6)
     else:
         rho_req = (0.85 * fc / fy) * (1.0 - math.sqrt(disc))
-        as_req = max(rho_req * b_mm * d_mm, as_min)
-        n_bars = max(2, int(math.ceil(as_req / ab)))
-        as_prov = n_bars * ab
-        a_prov = (as_prov * fy) / (0.85 * fc * b_mm)
-        phi_mn_prov = 0.90 * as_prov * fy * max(d_mm - 0.5 * a_prov, 10.0) / 1e6
+        as_req = max(rho_req * b_mm * d_eff, as_min)
+        over_reinforced = total_area > as_max + 1e-6
+        a_prov = (total_area * fy) / max(0.85 * fc * b_mm, 1.0)
+        phi_mn_prov = min(
+            phi_mn_max_knm,
+            0.90 * total_area * fy * max(d_eff - 0.5 * a_prov, 10.0) / 1e6,
+        )
         dcr = mu / max(phi_mn_prov, 1e-6)
 
-    # NSCP 2015 Sec. 425.2.1 & 425.2.2 multi-layer bar check & centroid effective depth adjustment
-    layers = split_beam_bar_layers(n_bars, b_mm, bar_dia_mm, clear_cover_mm, stirrup_dia_mm)
-    two_layers = len(layers) >= 2
-    if two_layers and not over_reinforced:
-        s_vert = max(25.0, float(bar_dia_mm))
-        pitch_v = float(bar_dia_mm) + s_vert
-        centroid_shift = sum(idx * cnt * pitch_v for idx, cnt in enumerate(layers)) / max(n_bars, 1)
-        d_eff = max(d_mm - centroid_shift, 0.5 * d_mm)
-        as_prov = n_bars * ab
-        a_prov = (as_prov * fy) / (0.85 * fc * b_mm)
-        phi_mn_prov = 0.90 * as_prov * fy * max(d_eff - 0.5 * a_prov, 10.0) / 1e6
-        if mu > phi_mn_prov:
-            rn2 = (mu * 1e6) / max(0.90 * b_mm * (d_eff ** 2), 1.0)
-            disc2 = 1.0 - (2.0 * rn2) / (0.85 * fc)
-            if disc2 > 0.0:
-                rho2 = (0.85 * fc / fy) * (1.0 - math.sqrt(disc2))
-                as_req = max(as_req, rho2 * b_mm * d_eff)
-                n_bars = max(n_bars, int(math.ceil(as_req / ab)))
-                as_prov = n_bars * ab
-                a_prov = (as_prov * fy) / (0.85 * fc * b_mm)
-                phi_mn_prov = 0.90 * as_prov * fy * max(d_eff - 0.5 * a_prov, 10.0) / 1e6
-                layers = split_beam_bar_layers(n_bars, b_mm, bar_dia_mm, clear_cover_mm, stirrup_dia_mm)
-        dcr = mu / max(phi_mn_prov, 1e-6)
-
-    return as_req, n_bars, dcr, layers, over_reinforced
+    layer_counts = [len(r) for r in rows] if rows else [sum(g.count for g in groups)]
+    spec = build_bar_callout_spec(
+        groups,
+        clear_spacing_mm=max(0.0, min_s_clr),
+        min_clear_spacing_mm=req_s_min,
+        layers=layer_counts,
+    )
+    return as_req, dcr, spec, fits_nscp, over_reinforced
 
 
 def _design_beam_flexure_zone(
     mu_knm: float,
     b_mm: float,
-    d_mm: float,
+    h_mm: float,
     fc: float,
     fy: float,
     beta1: float,
     bar_dia_mm: int,
     clear_cover_mm: float,
     stirrup_dia_mm: int,
-) -> tuple[float, str, float, bool]:
-    """Return (as_req_mm2, bar_callout, dcr, two_layers_needed)."""
-    chosen_dia = bar_dia_mm
-    as_req, n_bars, dcr, layers, over_reinforced = _eval_beam_zone_at_dia(
-        mu_knm, b_mm, d_mm, fc, fy, beta1, chosen_dia, clear_cover_mm, stirrup_dia_mm
-    )
-    if not over_reinforced and len(layers) > 2:
-        best = (as_req, n_bars, dcr, layers, chosen_dia)
-        for d_try in BEAM_BAR_LADDER:
-            if d_try <= bar_dia_mm:
-                continue
-            d_adj = max(50.0, d_mm - 0.5 * (d_try - bar_dia_mm))
-            as_t, n_t, dcr_t, lay_t, over_t = _eval_beam_zone_at_dia(
-                mu_knm, b_mm, d_adj, fc, fy, beta1, d_try, clear_cover_mm, stirrup_dia_mm
-            )
-            if not over_t and dcr_t <= 1.0 and len(lay_t) <= 2:
-                best = (as_t, n_t, dcr_t, lay_t, d_try)
-                break
-            if not over_t and dcr_t <= 1.0 and len(lay_t) < len(best[3]):
-                best = (as_t, n_t, dcr_t, lay_t, d_try)
-        as_req, n_bars, dcr, layers, chosen_dia = best
+) -> tuple[float, BarCalloutSpec, float, bool, bool]:
+    """
+    Design one beam flexure zone respecting `bar_dia_mm` as minimum bar diameter.
+    Prioritizes rebar upgrades (including mixed corner-upgraded bars within NSCP 2015
+    Sec. 425.2 spacing and <= 2 layers) before flagging section growth.
 
-    return round(as_req, 1), f"{n_bars}-{chosen_dia}mm", round(dcr, 3), len(layers) >= 2
+    Returns (as_req_mm2, spec, dcr, two_layers_needed, spacing_ok).
+    """
+    ladder = _active_bar_ladder(bar_dia_mm, BEAM_BAR_LADDER)
+    best_fallback: tuple[tuple[int, float, float], float, BarCalloutSpec, float, bool] | None = None
+
+    for idx, d_lo in enumerate(ladder):
+        d_hi = ladder[idx + 1] if (idx + 1) < len(ladder) else None
+
+        # Tier 1: Single-row uniform bars at d_lo
+        for n in range(2, 13):
+            grps = [BarGroupSpec(count=n, diameter_mm=d_lo, role="main")]
+            as_req, dcr, spec, fits, over_r = _eval_beam_candidate(
+                mu_knm, b_mm, h_mm, fc, fy, beta1, grps, clear_cover_mm, stirrup_dia_mm
+            )
+            rank = (0 if fits else 2, max(dcr, 1.0) - 1.0, spec.total_area_mm2)
+            if best_fallback is None or rank < best_fallback[0]:
+                best_fallback = (rank, as_req, spec, dcr, fits)
+            if fits and len(spec.layers) == 1 and not over_r and spec.total_area_mm2 >= as_req - 1e-6 and dcr <= 1.0:
+                return round(as_req, 1), spec, round(dcr, 3), False, True
+            if not fits and len(spec.layers) > 1:
+                break
+
+        # Tier 2: Single-row mixed corner-upgraded bars (2-d_hi corner + k-d_lo inner)
+        if d_hi is not None:
+            mixed_1r_pass: list[tuple[float, float, BarCalloutSpec, float]] = []
+            for k in range(1, 11):
+                grps = [
+                    BarGroupSpec(count=2, diameter_mm=d_hi, role="corner"),
+                    BarGroupSpec(count=k, diameter_mm=d_lo, role="inner"),
+                ]
+                as_req, dcr, spec, fits, over_r = _eval_beam_candidate(
+                    mu_knm, b_mm, h_mm, fc, fy, beta1, grps, clear_cover_mm, stirrup_dia_mm
+                )
+                rank = (0 if fits else 2, max(dcr, 1.0) - 1.0, spec.total_area_mm2)
+                if best_fallback is None or rank < best_fallback[0]:
+                    best_fallback = (rank, as_req, spec, dcr, fits)
+                if fits and len(spec.layers) == 1 and not over_r and spec.total_area_mm2 >= as_req - 1e-6 and dcr <= 1.0:
+                    mixed_1r_pass.append((spec.total_area_mm2, as_req, spec, dcr))
+                    break
+                if len(spec.layers) > 1:
+                    break
+            if mixed_1r_pass:
+                _, as_req, spec, dcr = min(mixed_1r_pass, key=lambda x: x[0])
+                return round(as_req, 1), spec, round(dcr, 3), False, True
+
+        # Tier 3: Two-row uniform bars at d_lo
+        for n in range(3, 19):
+            grps = [BarGroupSpec(count=n, diameter_mm=d_lo, role="main")]
+            as_req, dcr, spec, fits, over_r = _eval_beam_candidate(
+                mu_knm, b_mm, h_mm, fc, fy, beta1, grps, clear_cover_mm, stirrup_dia_mm
+            )
+            rank = (0 if fits else 2, max(dcr, 1.0) - 1.0, spec.total_area_mm2)
+            if best_fallback is None or rank < best_fallback[0]:
+                best_fallback = (rank, as_req, spec, dcr, fits)
+            if fits and len(spec.layers) <= 2 and not over_r and spec.total_area_mm2 >= as_req - 1e-6 and dcr <= 1.0:
+                return round(as_req, 1), spec, round(dcr, 3), len(spec.layers) >= 2, True
+            if len(spec.layers) > 2:
+                break
+
+        # Tier 4: Two-row mixed corner-upgraded bars (2 or 4 corner d_hi + k inner d_lo)
+        if d_hi is not None:
+            mixed_2r_pass: list[tuple[float, float, BarCalloutSpec, float]] = []
+            for n_c in (2, 4):
+                for k in range(1, 15):
+                    grps = [
+                        BarGroupSpec(count=n_c, diameter_mm=d_hi, role="corner"),
+                        BarGroupSpec(count=k, diameter_mm=d_lo, role="inner"),
+                    ]
+                    as_req, dcr, spec, fits, over_r = _eval_beam_candidate(
+                        mu_knm, b_mm, h_mm, fc, fy, beta1, grps, clear_cover_mm, stirrup_dia_mm
+                    )
+                    rank = (0 if fits else 2, max(dcr, 1.0) - 1.0, spec.total_area_mm2)
+                    if best_fallback is None or rank < best_fallback[0]:
+                        best_fallback = (rank, as_req, spec, dcr, fits)
+                    if fits and len(spec.layers) <= 2 and not over_r and spec.total_area_mm2 >= as_req - 1e-6 and dcr <= 1.0:
+                        mixed_2r_pass.append((spec.total_area_mm2, as_req, spec, dcr))
+                        break
+                    if len(spec.layers) > 2:
+                        break
+            if mixed_2r_pass:
+                _, as_req, spec, dcr = min(mixed_2r_pass, key=lambda x: x[0])
+                return round(as_req, 1), spec, round(dcr, 3), len(spec.layers) >= 2, True
+
+    assert best_fallback is not None
+    _, as_req, spec, dcr, fits = best_fallback
+    return round(as_req, 1), spec, round(dcr, 3), len(spec.layers) >= 2, fits
 
 
 def design_beams(
@@ -327,8 +438,7 @@ def design_beams(
     sec_by_id = {s.section_id: s for s in sizing.sections}
     asgn_by_mid = {a.member_id: a for a in sizing.member_assignments}
     db = params.main_bar_dia_beam_mm
-    ds = params.stirrup_tie_dia_mm
-    av = 2.0 * _bar_area_mm2(ds)
+    ds_min = params.stirrup_tie_dia_mm
 
     out: list[BeamDesignResult] = []
     for m in sorted(model.members, key=lambda x: x.member_id):
@@ -342,51 +452,80 @@ def design_beams(
 
         b_mm = sec.width_mm
         h_mm = sec.depth_mm
-        d_mm = max(50.0, h_mm - params.clear_cover_beam_mm - ds - 0.5 * db)
 
         notes: list[str] = []
-        as_ts, bars_ts, dcr_ts, lay_ts = _design_beam_flexure_zone(
-            env.mu_neg_start_knm, b_mm, d_mm, fc, fy, b1, db, params.clear_cover_beam_mm, ds
+        as_ts, spec_ts, dcr_ts, lay_ts, ok_sp_ts = _design_beam_flexure_zone(
+            env.mu_neg_start_knm, b_mm, h_mm, fc, fy, b1, db, params.clear_cover_beam_mm, ds_min
         )
-        as_bm, bars_bm, dcr_bm, lay_bm = _design_beam_flexure_zone(
-            env.mu_pos_mid_knm, b_mm, d_mm, fc, fy, b1, db, params.clear_cover_beam_mm, ds
+        as_bm, spec_bm, dcr_bm, lay_bm, ok_sp_bm = _design_beam_flexure_zone(
+            env.mu_pos_mid_knm, b_mm, h_mm, fc, fy, b1, db, params.clear_cover_beam_mm, ds_min
         )
-        as_te, bars_te, dcr_te, lay_te = _design_beam_flexure_zone(
-            env.mu_neg_end_knm, b_mm, d_mm, fc, fy, b1, db, params.clear_cover_beam_mm, ds
+        as_te, spec_te, dcr_te, lay_te, ok_sp_te = _design_beam_flexure_zone(
+            env.mu_neg_end_knm, b_mm, h_mm, fc, fy, b1, db, params.clear_cover_beam_mm, ds_min
         )
+        bars_ts = spec_ts.callout
+        bars_bm = spec_bm.callout
+        bars_te = spec_te.callout
         flex_dcr = max(dcr_ts, dcr_bm, dcr_te)
-        used_dias = []
-        for bcall in (bars_ts, bars_bm, bars_te):
-            _, d_used = parse_bar_callout(bcall, 2, db)
-            if d_used != db and d_used not in used_dias:
-                used_dias.append(d_used)
-        if used_dias:
+        spacing_ok = ok_sp_ts and ok_sp_bm and ok_sp_te
+
+        stepped_desc: list[str] = []
+        for sp in (spec_ts, spec_bm, spec_te):
+            if sp.max_dia_mm > db:
+                lbl = sp.callout if sp.is_mixed else f"{sp.max_dia_mm}mm"
+                if lbl not in stepped_desc:
+                    stepped_desc.append(lbl)
+        if stepped_desc:
             notes.append(
-                f"Auto-stepped beam bar diameter from {db}mm to {', '.join(f'{d}mm' for d in used_dias)} to relieve >2-layer congestion"
+                f"Auto-stepped beam bar diameter from {db}mm min to {', '.join(stepped_desc)} within NSCP 2015 clear-spacing limits"
             )
         if lay_ts or lay_bm or lay_te:
             notes.append("2 bar layers needed for clear spacing")
+        if not spacing_ok:
+            notes.append(
+                "NSCP 2015 Sec. 425.2 clear-spacing / 2-layer congestion limit exceeded; widen beam or deepen section"
+            )
         if flex_dcr > 1.0:
             notes.append("Flexural demand exceeds tension-controlled section capacity; increase depth/width")
 
-        # Shear design
-        vc_kn = 0.17 * math.sqrt(fc) * b_mm * d_mm / 1000.0
-        phi_vc = 0.75 * vc_kn
-        vs_max_kn = 0.66 * math.sqrt(fc) * b_mm * d_mm / 1000.0
-        phi_vn_max = 0.75 * (vc_kn + vs_max_kn)
-        vs_req_kn = max(0.0, (env.vu_max_kn / 0.75) - vc_kn)
+        # Shear design (step stirrup diameter up along ladder before failing concrete web if Vs <= Vs_max)
+        min_long_db = min(spec_ts.min_dia_mm, spec_bm.min_dia_mm, spec_te.min_dia_mm)
+        max_long_db = max(spec_ts.max_dia_mm, spec_bm.max_dia_mm, spec_te.max_dia_mm)
+        ds = ds_min
+        s_sup = 100
+        s_mid = 150
+        shear_dcr = 0.0
+        vs_req_kn = 0.0
+        vs_max_kn = 0.0
+        s_str = 100.0
+        for ds_try in _active_bar_ladder(ds_min, STIRRUP_BAR_LADDER):
+            av_try = 2.0 * bar_area_mm2(ds_try)
+            d_mm = max(50.0, h_mm - params.clear_cover_beam_mm - ds_try - 0.5 * max_long_db)
+            vc_kn = 0.17 * math.sqrt(fc) * b_mm * d_mm / 1000.0
+            phi_vc = 0.75 * vc_kn
+            vs_max_kn = 0.66 * math.sqrt(fc) * b_mm * d_mm / 1000.0
+            phi_vn_max = 0.75 * (vc_kn + vs_max_kn)
+            vs_req_kn = max(0.0, (env.vu_max_kn / 0.75) - vc_kn)
 
-        s_smrf = min(d_mm / 4.0, 6.0 * db, 150.0)
-        s_str = (av * fyt * d_mm) / (vs_req_kn * 1000.0) if vs_req_kn > 1e-4 else s_smrf
-        s_sup = max(50, int(math.floor(min(s_smrf, s_str) / 25.0) * 25))
-        s_mid = max(75, int(math.floor(min(d_mm / 2.0, 200.0) / 25.0) * 25))
+            s_smrf = min(d_mm / 4.0, 6.0 * min_long_db, 150.0)
+            s_str = (av_try * fyt * d_mm) / (vs_req_kn * 1000.0) if vs_req_kn > 1e-4 else s_smrf
+            s_sup_try = max(50, int(math.floor(min(s_smrf, s_str) / 25.0) * 25))
+            s_mid_try = max(75, int(math.floor(min(d_mm / 2.0, 200.0) / 25.0) * 25))
 
-        phi_vs_prov = 0.75 * (av * fyt * d_mm / s_sup) / 1000.0
-        phi_vn_prov = min(phi_vn_max, phi_vc + phi_vs_prov)
-        shear_dcr = max(
-            env.vu_max_kn / max(phi_vn_max, 1e-6),
-            env.vu_max_kn / max(phi_vn_prov, 1e-6),
-        )
+            phi_vs_prov = 0.75 * (av_try * fyt * d_mm / s_sup_try) / 1000.0
+            phi_vn_prov = min(phi_vn_max, phi_vc + phi_vs_prov)
+            shear_dcr_try = max(
+                env.vu_max_kn / max(phi_vn_max, 1e-6),
+                env.vu_max_kn / max(phi_vn_prov, 1e-6),
+            )
+            ds = ds_try
+            s_sup = s_sup_try
+            s_mid = s_mid_try
+            shear_dcr = shear_dcr_try
+            if shear_dcr <= 1.0 or vs_req_kn > vs_max_kn:
+                break
+        if ds > ds_min:
+            notes.append(f"Auto-stepped beam stirrup diameter {ds_min}mm -> {ds}mm for shear capacity")
         if vs_req_kn > vs_max_kn:
             notes.append("Shear exceeds ACI/NSCP 0.66*sqrt(fc)*b*d concrete crushing limit")
         elif s_str < 50.0:
@@ -431,12 +570,15 @@ def design_beams(
                 bars_top_start=bars_ts,
                 bars_bot_mid=bars_bm,
                 bars_top_end=bars_te,
+                bars_top_start_spec=spec_ts,
+                bars_bot_mid_spec=spec_bm,
+                bars_top_end_spec=spec_te,
                 stirrups_support=f"{ds}mm @ {s_sup}mm o.c.",
                 stirrups_midspan=f"{ds}mm @ {s_mid}mm o.c.",
                 flexure_dcr=round(flex_dcr, 3),
                 shear_dcr=round(shear_dcr, 3),
                 governing_dcr=gov_dcr,
-                status="FAIL" if (gov_dcr > 1.0 or severely_slender) else "PASS",
+                status="FAIL" if (gov_dcr > 1.0 or severely_slender or not spacing_ok) else "PASS",
                 notes=notes,
             )
         )
@@ -715,12 +857,69 @@ def auto_orient_rectangular_columns(
     return notes
 
 
+def generate_column_bar_candidates(
+    b_mm: float,
+    h_mm: float,
+    min_dia_mm: int,
+    clear_cover_mm: float = 40.0,
+    tie_dia_mm: int = 10,
+    max_rho: float = 0.04,
+) -> list[BarCalloutSpec]:
+    """
+    Generate NSCP 2015 Sec. 425.2.3 spacing-valid column bar candidates in ascending ladder order:
+    uniform base bars -> mixed corner-upgraded bars -> next ladder size -> ...
+    Never uses bars smaller than `min_dia_mm`.
+    """
+    ag = max(1.0, float(b_mm) * float(h_mm))
+    col_ladder = _active_bar_ladder(min_dia_mm, COL_BAR_LADDER)
+    is_sq = abs(float(b_mm) - float(h_mm)) <= 0.12 * max(float(b_mm), float(h_mm), 1.0)
+    counts = (4, 8, 12, 16, 20) if is_sq else (4, 6, 8, 10, 12, 14, 16, 18, 20)
+
+    specs: list[BarCalloutSpec] = []
+    seen_callouts: set[str] = set()
+    for idx, d_lo in enumerate(col_ladder):
+        d_hi = col_ladder[idx + 1] if (idx + 1) < len(col_ladder) else None
+        for n in counts:
+            # Uniform option
+            grp_u = [BarGroupSpec(count=n, diameter_mm=d_lo, role="main")]
+            area_u = n * bar_area_mm2(d_lo)
+            rho_u = area_u / ag
+            if 0.01 <= rho_u <= max_rho + 1e-6:
+                _, _, _, _, s_clr, s_min, fits = layout_column_perimeter_bars(
+                    grp_u, b_mm, h_mm, clear_cover_mm=clear_cover_mm, tie_dia_mm=float(tie_dia_mm)
+                )
+                if fits:
+                    sp = build_bar_callout_spec(grp_u, clear_spacing_mm=s_clr, min_clear_spacing_mm=s_min)
+                    if sp.callout not in seen_callouts:
+                        seen_callouts.add(sp.callout)
+                        specs.append(sp)
+
+            # Mixed corner-upgraded option (4 corner bars @ d_hi + (n-4) side bars @ d_lo)
+            if d_hi is not None and n >= 6:
+                grp_m = [
+                    BarGroupSpec(count=4, diameter_mm=d_hi, role="corner"),
+                    BarGroupSpec(count=n - 4, diameter_mm=d_lo, role="side"),
+                ]
+                area_m = 4 * bar_area_mm2(d_hi) + (n - 4) * bar_area_mm2(d_lo)
+                rho_m = area_m / ag
+                if 0.01 <= rho_m <= max_rho + 1e-6:
+                    _, _, _, _, s_clr, s_min, fits = layout_column_perimeter_bars(
+                        grp_m, b_mm, h_mm, clear_cover_mm=clear_cover_mm, tie_dia_mm=float(tie_dia_mm)
+                    )
+                    if fits:
+                        sp = build_bar_callout_spec(grp_m, clear_spacing_mm=s_clr, min_clear_spacing_mm=s_min)
+                        if sp.callout not in seen_callouts:
+                            seen_callouts.add(sp.callout)
+                            specs.append(sp)
+    return specs
+
+
 def design_columns(
     project: ProjectState,
     results: AnalysisResults,
     params: DesignParameters,
 ) -> list[ColumnDesignResult]:
-    """Design all column members for biaxial P-M interaction and SMRF shear confinement."""
+    """Design all column members for biaxial P-M interaction, NSCP 425.2.3 spacing, and SMRF shear confinement."""
     model = project.structural_model
     sizing = project.member_sizing
     mat = sizing.material
@@ -732,9 +931,7 @@ def design_columns(
     sec_by_id = {s.section_id: s for s in sizing.sections}
     asgn_by_mid = {a.member_id: a for a in sizing.member_assignments}
     db = params.main_bar_dia_col_mm
-    ds = params.stirrup_tie_dia_mm
-    ab = _bar_area_mm2(db)
-    av = 2.0 * _bar_area_mm2(ds)
+    ds_min = params.stirrup_tie_dia_mm
 
     out: list[ColumnDesignResult] = []
     for m in sorted(model.members, key=lambda x: x.member_id):
@@ -751,68 +948,66 @@ def design_columns(
         ag = b_mm * h_mm
         notes: list[str] = []
 
-        # Auto-select symmetric reinforcement count (4, 8, 12, 16) with 0.01 <= rho <= 0.04,
-        # stepping up bar diameter along COL_BAR_LADDER when P-M fails or 16 bars cannot reach rho >= 1%
-        candidates = [4, 8, 12, 16]
-        valid_cands = [n for n in candidates if 0.01 <= (n * ab) / ag <= 0.04]
-        if not valid_cands:
-            min_n = max(4, int(math.ceil((0.01 * ag) / ab / 4.0) * 4))
-            valid_cands = [min(min_n, 20)]
+        # Pass 1: 1% <= rho <= 4% practical lap-splice range (uniform base -> mixed corners -> higher bar sizes)
+        pass1_cands = generate_column_bar_candidates(
+            b_mm, h_mm, db, clear_cover_mm=params.clear_cover_column_mm, tie_dia_mm=ds_min, max_rho=0.04
+        )
+        # Pass 2: 4% < rho <= 6% NSCP SMRF upper cap
+        all_cands_6pct = generate_column_bar_candidates(
+            b_mm, h_mm, db, clear_cover_mm=params.clear_cover_column_mm, tie_dia_mm=ds_min, max_rho=0.06
+        )
+        seen_p1 = {c.callout for c in pass1_cands}
+        pass2_cands = [c for c in all_cands_6pct if c.callout not in seen_p1]
 
-        chosen_db = db
-        chosen_n = valid_cands[-1]
+        chosen_spec: BarCalloutSpec | None = None
         chosen_dcr = 999.0
         chosen_combo = env.governing_combo or "LRFD"
+        spacing_ok = True
 
-        for n_bars in valid_cands:
-            dcr, combo = _column_pm_dcr(env, b_mm, h_mm, n_bars * ab, fc, fy, b1, params)
-            chosen_n = n_bars
-            chosen_dcr = dcr
-            chosen_combo = combo
-            if dcr <= 1.0:
+        for tier_cands in (pass1_cands, pass2_cands):
+            found_pass = False
+            for cand in tier_cands:
+                params_try = params.model_copy(update={"main_bar_dia_col_mm": cand.max_dia_mm})
+                dcr_try, combo_try = _column_pm_dcr(
+                    env, b_mm, h_mm, cand.total_area_mm2, fc, fy, b1, params_try
+                )
+                if dcr_try <= 1.0:
+                    chosen_spec = cand
+                    chosen_dcr = dcr_try
+                    chosen_combo = combo_try
+                    found_pass = True
+                    break
+                if chosen_spec is None or dcr_try < chosen_dcr - 1e-6:
+                    chosen_spec = cand
+                    chosen_dcr = dcr_try
+                    chosen_combo = combo_try
+            if found_pass:
                 break
 
-        base_under_1pct = (16 * ab) / ag < 0.01
-        if chosen_dcr > 1.0 or base_under_1pct:
-            for d_try in COL_BAR_LADDER:
-                if d_try <= db:
-                    continue
-                ab_try = _bar_area_mm2(d_try)
-                params_try = params.model_copy(update={"main_bar_dia_col_mm": d_try})
-                cands_try = [n for n in candidates if 0.01 <= (n * ab_try) / ag <= 0.04]
-                if not cands_try:
-                    cands_try = [n for n in (4, 8, 12, 16, 20) if 0.01 <= (n * ab_try) / ag <= 0.06]
-                elif chosen_dcr > 1.0:
-                    extra_cands = [n for n in (4, 8, 12, 16, 20) if 0.04 < (n * ab_try) / ag <= 0.06]
-                    cands_try = cands_try + extra_cands
+        if chosen_spec is None:
+            # No 1%-6% combo satisfies NSCP Sec. 425.2.3 spacing (e.g., ultra-small column)
+            fallback_n = max(4, int(math.ceil((0.01 * ag) / bar_area_mm2(db) / 2.0) * 2))
+            fallback_grp = [BarGroupSpec(count=fallback_n, diameter_mm=db, role="main")]
+            _, _, _, _, s_clr, s_min, fits = layout_column_perimeter_bars(
+                fallback_grp, b_mm, h_mm, clear_cover_mm=params.clear_cover_column_mm, tie_dia_mm=float(ds_min)
+            )
+            chosen_spec = build_bar_callout_spec(
+                fallback_grp, clear_spacing_mm=s_clr, min_clear_spacing_mm=s_min
+            )
+            chosen_dcr, chosen_combo = _column_pm_dcr(
+                env, b_mm, h_mm, chosen_spec.total_area_mm2, fc, fy, b1, params
+            )
+            spacing_ok = fits
+            if not spacing_ok:
+                notes.append(
+                    f"NSCP 2015 Sec. 425.2.3 clear-spacing violation (s={s_clr:.1f}mm < {s_min:.1f}mm); enlarge column section"
+                )
 
-                found_pass = False
-                for n_try in cands_try:
-                    dcr_try, combo_try = _column_pm_dcr(env, b_mm, h_mm, n_try * ab_try, fc, fy, b1, params_try)
-                    if dcr_try <= 1.0:
-                        chosen_db = d_try
-                        chosen_n = n_try
-                        chosen_dcr = dcr_try
-                        chosen_combo = combo_try
-                        found_pass = True
-                        break
-                    if (
-                        base_under_1pct
-                        and 0.01 <= (n_try * ab_try) / ag <= 0.04
-                        and (chosen_n * _bar_area_mm2(chosen_db) / ag < 0.01 or dcr_try < chosen_dcr)
-                    ):
-                        chosen_db = d_try
-                        chosen_n = n_try
-                        chosen_dcr = dcr_try
-                        chosen_combo = combo_try
-                if found_pass:
-                    break
+        assert chosen_spec is not None
+        if chosen_spec.max_dia_mm > db:
+            notes.append(f"Auto-stepped column bar diameter {db}mm -> {chosen_spec.callout} for capacity/ratio")
 
-        if chosen_db != db:
-            notes.append(f"Auto-stepped column bar diameter {db}mm -> {chosen_db}mm for capacity/ratio")
-
-        chosen_ab = _bar_area_mm2(chosen_db)
-        rho_prov = round((chosen_n * chosen_ab) / ag, 4)
+        rho_prov = round(chosen_spec.total_area_mm2 / max(ag, 1.0), 4)
         if rho_prov > 0.06:
             notes.append(f"Reinforcement ratio rho={rho_prov*100:.2f}% exceeds NSCP 6% maximum")
         elif rho_prov > 0.04:
@@ -820,26 +1015,46 @@ def design_columns(
         if chosen_dcr > 1.0:
             notes.append("Biaxial P-M demand exceeds capacity at max reinforcement; increase column section")
 
-        # Shear & SMRF tie confinement (NSCP 422.5.6.1 / 422.5.7.1 axial tension reduction)
-        d_mm = max(50.0, min(b_mm, h_mm) - params.clear_cover_column_mm - ds - 0.5 * chosen_db)
+        # Shear & SMRF tie confinement (NSCP 418.7.5.3 uses 6*db_min; NSCP 422.5.6.1 / 422.5.7.1)
         nu_n = env.pu_min_kn * 1000.0
         axial_mod = (
             (1.0 + nu_n / (14.0 * ag))
             if nu_n >= 0.0
             else max(0.0, 1.0 + nu_n / (3.5 * ag))
         )
-        vc_kn = 0.17 * axial_mod * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
-        s_conf = max(50, int(math.floor(min(min(b_mm, h_mm) / 4.0, 6.0 * chosen_db, 100.0) / 25.0) * 25))
-        s_mid = max(75, int(math.floor(min(6.0 * chosen_db, 150.0) / 25.0) * 25))
-        vs_prov_kn = (av * fyt * d_mm / s_conf) / 1000.0
-        vs_max_kn = 0.66 * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
-        phi_vn = 0.75 * (vc_kn + min(vs_prov_kn, vs_max_kn))
-        shear_dcr = round(env.vu_max_kn / max(phi_vn, 1e-6), 3)
+        ds = ds_min
+        s_conf = 100
+        s_mid = 150
+        shear_dcr = 0.0
+        vs_req_kn = 0.0
+        vs_max_kn = 0.0
+        for ds_try in _active_bar_ladder(ds_min, STIRRUP_BAR_LADDER):
+            av_try = 2.0 * bar_area_mm2(ds_try)
+            d_mm = max(50.0, min(b_mm, h_mm) - params.clear_cover_column_mm - ds_try - 0.5 * chosen_spec.max_dia_mm)
+            vc_kn = 0.17 * axial_mod * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
+            s_conf_try = max(
+                50, int(math.floor(min(min(b_mm, h_mm) / 4.0, 6.0 * chosen_spec.min_dia_mm, 100.0) / 25.0) * 25)
+            )
+            s_mid_try = max(75, int(math.floor(min(6.0 * chosen_spec.min_dia_mm, 150.0) / 25.0) * 25))
+            vs_prov_kn = (av_try * fyt * d_mm / s_conf_try) / 1000.0
+            vs_max_kn = 0.66 * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
+            phi_vn = 0.75 * (vc_kn + min(vs_prov_kn, vs_max_kn))
+            shear_dcr_try = round(env.vu_max_kn / max(phi_vn, 1e-6), 3)
+            vs_req_kn = max(0.0, (env.vu_max_kn / 0.75) - vc_kn)
+            ds = ds_try
+            s_conf = s_conf_try
+            s_mid = s_mid_try
+            shear_dcr = shear_dcr_try
+            if shear_dcr <= 1.0 or vs_req_kn > vs_max_kn:
+                break
+
+        if ds > ds_min:
+            notes.append(f"Auto-stepped column tie diameter {ds_min}mm -> {ds}mm for shear capacity")
         if shear_dcr > 1.0:
             notes.append("Column shear demand exceeds confined tie shear capacity")
 
         gov_dcr = round(max(chosen_dcr, shear_dcr), 3)
-        status = "PASS" if (gov_dcr <= 1.0 and rho_prov <= 0.06) else "FAIL"
+        status = "PASS" if (gov_dcr <= 1.0 and rho_prov <= 0.06 and spacing_ok) else "FAIL"
 
         out.append(
             ColumnDesignResult(
@@ -856,7 +1071,8 @@ def design_columns(
                 vu_max_kn=round(env.vu_max_kn, 2),
                 governing_combo=chosen_combo,
                 rho_provided=rho_prov,
-                main_bars=f"{chosen_n}-{chosen_db}mm",
+                main_bars=chosen_spec.callout,
+                main_bars_spec=chosen_spec,
                 ties_confined=f"{ds}mm @ {s_conf}mm o.c.",
                 ties_mid=f"{ds}mm @ {s_mid}mm o.c.",
                 pm_dcr=chosen_dcr,
@@ -1118,27 +1334,23 @@ def override_member_design(
         ds, s_sup = parse_spacing_callout(target.stirrups_support, dp.stirrup_tie_dia_mm, 100.0)
         av = 2.0 * _bar_area_mm2(ds)
 
-        def _zone_dcr(mu_knm: float, callout: str) -> float:
-            n_b, d_b = parse_bar_callout(callout, 2, dp.main_bar_dia_beam_mm)
-            d_eff = max(50.0, h_mm - dp.clear_cover_beam_mm - ds - 0.5 * d_b)
-            as_prov = n_b * _bar_area_mm2(d_b)
-            a_prov = (as_prov * fy) / max(0.85 * fc * b_mm, 1.0)
-            c_max = 0.375 * d_eff
-            a_max = b1 * c_max
-            as_max = (0.85 * fc * b_mm * a_max) / fy
-            phi_mn_max = 0.90 * as_max * fy * max(d_eff - 0.5 * a_max, 10.0) / 1e6
-            phi_mn_prov = min(
-                phi_mn_max,
-                0.90 * as_prov * fy * max(d_eff - 0.5 * a_prov, 10.0) / 1e6,
+        def _zone_eval(mu_knm: float, callout: str) -> tuple[float, BarCalloutSpec, bool]:
+            grps = parse_bar_groups(callout, fallback_count=2, fallback_dia=dp.main_bar_dia_beam_mm)
+            _, dcr_z, sp_z, fits_z, _ = _eval_beam_candidate(
+                mu_knm, b_mm, h_mm, fc, fy, b1, grps, dp.clear_cover_beam_mm, ds
             )
-            return max(0.0, mu_knm) / max(phi_mn_prov, 1e-6)
+            return dcr_z, sp_z, fits_z
 
-        flex_dcr = max(
-            _zone_dcr(target.mu_neg_start_knm, target.bars_top_start),
-            _zone_dcr(target.mu_pos_mid_knm, target.bars_bot_mid),
-            _zone_dcr(target.mu_neg_end_knm, target.bars_top_end),
-        )
-        d_shear = max(50.0, h_mm - dp.clear_cover_beam_mm - ds - 0.5 * dp.main_bar_dia_beam_mm)
+        dcr_ts, sp_ts, fits_ts = _zone_eval(target.mu_neg_start_knm, target.bars_top_start)
+        dcr_bm, sp_bm, fits_bm = _zone_eval(target.mu_pos_mid_knm, target.bars_bot_mid)
+        dcr_te, sp_te, fits_te = _zone_eval(target.mu_neg_end_knm, target.bars_top_end)
+        target.bars_top_start_spec = sp_ts
+        target.bars_bot_mid_spec = sp_bm
+        target.bars_top_end_spec = sp_te
+        flex_dcr = max(dcr_ts, dcr_bm, dcr_te)
+        spacing_ok = fits_ts and fits_bm and fits_te
+        max_long_db = max(sp_ts.max_dia_mm, sp_bm.max_dia_mm, sp_te.max_dia_mm)
+        d_shear = max(50.0, h_mm - dp.clear_cover_beam_mm - ds - 0.5 * max_long_db)
         vc_kn = 0.17 * math.sqrt(fc) * b_mm * d_shear / 1000.0
         vs_max_kn = 0.66 * math.sqrt(fc) * b_mm * d_shear / 1000.0
         phi_vn_max = 0.75 * (vc_kn + vs_max_kn)
@@ -1151,7 +1363,7 @@ def override_member_design(
         target.flexure_dcr = round(flex_dcr, 3)
         target.shear_dcr = round(shear_dcr, 3)
         target.governing_dcr = round(max(flex_dcr, shear_dcr), 3)
-        target.status = "PASS" if target.governing_dcr <= 1.0 else "FAIL"
+        target.status = "PASS" if (target.governing_dcr <= 1.0 and spacing_ok) else "FAIL"
 
     elif req.target_type == "column":
         target = next((c for c in ad.column_designs if c.member_id == num_id), None)
@@ -1172,9 +1384,16 @@ def override_member_design(
         b_mm = target.width_mm
         h_mm = target.depth_mm
         ag = b_mm * h_mm
-        n_bars, d_bar = parse_bar_callout(target.main_bars, 8, dp.main_bar_dia_col_mm)
+        grps = parse_bar_groups(target.main_bars, fallback_count=8, fallback_dia=dp.main_bar_dia_col_mm)
         ds, s_conf = parse_spacing_callout(target.ties_confined, dp.stirrup_tie_dia_mm, 100.0)
-        ast_mm2 = n_bars * _bar_area_mm2(d_bar)
+        _, _, _, _, s_clr, s_min, spacing_ok = layout_column_perimeter_bars(
+            grps, b_mm, h_mm, clear_cover_mm=dp.clear_cover_column_mm, tie_dia_mm=float(ds)
+        )
+        col_spec = build_bar_callout_spec(grps, clear_spacing_mm=s_clr, min_clear_spacing_mm=s_min)
+        col_spec.callout = target.main_bars
+        target.main_bars_spec = col_spec
+        d_bar = col_spec.max_dia_mm
+        ast_mm2 = col_spec.total_area_mm2
         target.rho_provided = round(ast_mm2 / max(ag, 1.0), 4)
 
         worst_pm = 0.0
@@ -1209,7 +1428,7 @@ def override_member_design(
         target.pm_dcr = round(worst_pm, 3)
         target.shear_dcr = round(shear_dcr, 3)
         target.governing_dcr = round(max(target.pm_dcr, target.shear_dcr), 3)
-        target.status = "PASS" if (target.governing_dcr <= 1.0 and target.rho_provided <= 0.06) else "FAIL"
+        target.status = "PASS" if (target.governing_dcr <= 1.0 and target.rho_provided <= 0.06 and spacing_ok) else "FAIL"
 
     elif req.target_type == "footing":
         target = next(

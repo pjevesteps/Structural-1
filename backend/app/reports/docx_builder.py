@@ -1069,7 +1069,7 @@ def build_calculation_report_docx(
                     b.floor_level,
                     f"{b.width_mm:.0f}×{b.depth_mm:.0f}",
                     f"{b.mu_neg_start_knm:.1f}/{b.mu_pos_mid_knm:.1f}",
-                    b.bars_top_start,
+                    b.bars_top_start if b.bars_top_start == b.bars_top_end else f"{b.bars_top_start} / {b.bars_top_end}",
                     b.bars_bot_mid,
                     b.stirrups_support,
                     f"{b.governing_dcr:.2f}",

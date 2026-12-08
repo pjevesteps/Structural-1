@@ -11,12 +11,11 @@ from ..models import (
     ProjectState,
     SmrfJointCheckResult,
 )
-
-_BAR_RE = re.compile(r"(\d+)\s*-\s*(\d+(?:\.\d+)?)\s*mm", re.IGNORECASE)
+from .bar_callouts import bar_area_mm2, bar_callout_summary
 
 
 def _bar_area_mm2(dia_mm: float) -> float:
-    return math.pi * (dia_mm ** 2) / 4.0
+    return bar_area_mm2(dia_mm)
 
 
 def _beta1(fc_mpa: float) -> float:
@@ -24,13 +23,13 @@ def _beta1(fc_mpa: float) -> float:
 
 
 def parse_bar_callout_area_mm2(callout: str, fallback_dia_mm: float = 16.0) -> tuple[float, float]:
-    """Parse a rebar callout like '4-16mm' or '8-20mm' into (As_mm2, dia_mm)."""
-    m = _BAR_RE.search(callout or "")
-    if not m:
-        return 2.0 * _bar_area_mm2(fallback_dia_mm), fallback_dia_mm
-    count = max(1, int(m.group(1)))
-    dia = max(8.0, float(m.group(2)))
-    return count * _bar_area_mm2(dia), dia
+    """Parse uniform or mixed rebar callouts ('4-16mm', '4-20mm (C) + 4-16mm (S)') into (As_mm2, max_dia_mm)."""
+    _, max_dia, _, total_area, _ = bar_callout_summary(
+        callout or "",
+        fallback_count=2,
+        fallback_dia=int(round(fallback_dia_mm)),
+    )
+    return total_area, float(max_dia)
 
 
 def nominal_beam_moment_knm(

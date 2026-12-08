@@ -16,17 +16,33 @@ export function parseRebarCallout(raw, fallback = {}) {
   let spacingMm = fbSpacing;
   let midSpacingMm = Math.min(250, fbSpacing * 1.5);
 
-  const countDiaMatch = text.match(/(\d+)\s*[-xX]\s*(?:[ØøDd])?\s*(\d+(?:\.\d+)?)/);
-  if (countDiaMatch) {
-    const c = parseInt(countDiaMatch[1], 10);
-    const d = parseFloat(countDiaMatch[2]);
-    if (Number.isFinite(c) && c >= 1) count = Math.min(c, 24);
-    if (Number.isFinite(d) && d >= 6) diaMm = Math.min(d, 40);
+  const groupMatches = Array.from(
+    text.matchAll(/(\d+)\s*[-xX]\s*(?:[ØøDd])?\s*(\d+(?:\.\d+)?)\s*(?:mm)?(?:\s*\([^)]+\))?/gi)
+  );
+  if (groupMatches.length > 0 && !text.includes("@")) {
+    let totalCount = 0;
+    let maxDia = 0;
+    for (const gm of groupMatches) {
+      const c = parseInt(gm[1], 10);
+      const d = parseFloat(gm[2]);
+      if (Number.isFinite(c) && c >= 1) totalCount += c;
+      if (Number.isFinite(d) && d >= 6) maxDia = Math.max(maxDia, d);
+    }
+    if (totalCount >= 1) count = Math.min(totalCount, 32);
+    if (maxDia >= 6) diaMm = Math.min(maxDia, 40);
   } else {
-    const diaOnly = text.match(/(?:[ØøDd]\s*|)(\d+(?:\.\d+)?)\s*(?:mm)?\s*@/i);
-    if (diaOnly) {
-      const d = parseFloat(diaOnly[1]);
-      if (Number.isFinite(d) && d >= 6) diaMm = Math.min(d, 32);
+    const countDiaMatch = text.match(/(\d+)\s*[-xX]\s*(?:[ØøDd])?\s*(\d+(?:\.\d+)?)/);
+    if (countDiaMatch) {
+      const c = parseInt(countDiaMatch[1], 10);
+      const d = parseFloat(countDiaMatch[2]);
+      if (Number.isFinite(c) && c >= 1) count = Math.min(c, 24);
+      if (Number.isFinite(d) && d >= 6) diaMm = Math.min(d, 40);
+    } else {
+      const diaOnly = text.match(/(?:[ØøDd]\s*|)(\d+(?:\.\d+)?)\s*(?:mm)?\s*@/i);
+      if (diaOnly) {
+        const d = parseFloat(diaOnly[1]);
+        if (Number.isFinite(d) && d >= 6) diaMm = Math.min(d, 32);
+      }
     }
   }
 

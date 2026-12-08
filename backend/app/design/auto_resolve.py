@@ -6,11 +6,22 @@ from typing import Callable
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..loads.engine import generate_loads
-from ..models import AnalysisDesignState, ProjectState
+from ..models import AnalysisDesignState, ColumnDesignResult, ProjectState
 from ..sizing.validator import validate_member_sizing
-from .rc_design import run_analysis_and_design
+from .bar_callouts import bar_area_mm2, parse_bar_groups
+from .rc_design import (
+    STIRRUP_BAR_LADDER,
+    _active_bar_ladder,
+    _beta1,
+    _collect_design_issues,
+    _column_pm_dcr,
+    _uniaxial_column_moment_capacity,
+    generate_column_bar_candidates,
+    run_analysis_and_design,
+)
 from .retaining_wall import design_retaining_wall
-from .smrf_joints import smrf_scwb_auto_resolve_hook
+from .smrf_joints import evaluate_smrf_joints, smrf_scwb_auto_resolve_hook
+from .solver import AnalysisResults, ColumnForceEnvelope
 
 
 class AutoResolveRequest(BaseModel):
@@ -111,6 +122,268 @@ def sanitize_member_section_roles(project: ProjectState) -> list[str]:
     return notes
 
 
+def _recompute_column_metrics_with_spec(
+    c: ColumnDesignResult,
+    spec,
+    project: ProjectState,
+    ad_state: AnalysisDesignState,
+    results: AnalysisResults | None,
+) -> bool:
+    """Apply `spec` to `c` and recompute P-M, ties, and shear DCR. Return True if still PASS."""
+    dp = ad_state.params
+    mat = project.member_sizing.material
+    fc = mat.fc_mpa
+    fy = mat.fy_main_mpa
+    fyt = mat.fy_tie_mpa
+    b1 = _beta1(fc)
+    b_mm = c.width_mm
+    h_mm = c.depth_mm
+    ag = max(1.0, b_mm * h_mm)
+
+    if results is not None and c.member_id in results.column_envelopes:
+        env = results.column_envelopes[c.member_id]
+        params_try = dp.model_copy(update={"main_bar_dia_col_mm": spec.max_dia_mm})
+        pm_dcr, combo = _column_pm_dcr(env, b_mm, h_mm, spec.total_area_mm2, fc, fy, b1, params_try)
+    else:
+        worst_pm = 0.0
+        for pu_val in (c.pu_max_kn, c.pu_min_kn):
+            phi_pn_max, phi_pt, phi_mnx = _uniaxial_column_moment_capacity(
+                pu_val,
+                b_mm,
+                h_mm,
+                spec.total_area_mm2,
+                fc,
+                fy,
+                b1,
+                dp.clear_cover_column_mm,
+                dp.stirrup_tie_dia_mm,
+                spec.max_dia_mm,
+            )
+            _, _, phi_mny = _uniaxial_column_moment_capacity(
+                pu_val,
+                h_mm,
+                b_mm,
+                spec.total_area_mm2,
+                fc,
+                fy,
+                b1,
+                dp.clear_cover_column_mm,
+                dp.stirrup_tie_dia_mm,
+                spec.max_dia_mm,
+            )
+            if pu_val > phi_pn_max:
+                dcr = pu_val / max(phi_pn_max, 1e-6)
+            elif pu_val < phi_pt:
+                dcr = abs(pu_val / min(phi_pt, -1e-6))
+            else:
+                rx = abs(c.mux_max_knm) / max(phi_mnx, 1e-6)
+                ry = abs(c.muy_max_knm) / max(phi_mny, 1e-6)
+                biaxial = ((rx ** 1.5) + (ry ** 1.5)) ** (1.0 / 1.5)
+                axial = max(0.0, pu_val / max(phi_pn_max, 1e-6))
+                dcr = max(biaxial, axial)
+            worst_pm = max(worst_pm, dcr)
+        pm_dcr = round(worst_pm, 3)
+        combo = c.governing_combo
+
+    nu_n = c.pu_min_kn * 1000.0
+    axial_mod = (1.0 + nu_n / (14.0 * ag)) if nu_n >= 0.0 else max(0.0, 1.0 + nu_n / (3.5 * ag))
+    ds = dp.stirrup_tie_dia_mm
+    s_conf = 100
+    s_mid = 150
+    shear_dcr = c.shear_dcr
+    for ds_try in _active_bar_ladder(dp.stirrup_tie_dia_mm, STIRRUP_BAR_LADDER):
+        av_try = 2.0 * bar_area_mm2(ds_try)
+        d_mm = max(50.0, min(b_mm, h_mm) - dp.clear_cover_column_mm - ds_try - 0.5 * spec.max_dia_mm)
+        vc_kn = 0.17 * axial_mod * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
+        s_conf_try = max(
+            50, int(math.floor(min(min(b_mm, h_mm) / 4.0, 6.0 * spec.min_dia_mm, 100.0) / 25.0) * 25)
+        )
+        s_mid_try = max(75, int(math.floor(min(6.0 * spec.min_dia_mm, 150.0) / 25.0) * 25))
+        vs_prov_kn = (av_try * fyt * d_mm / s_conf_try) / 1000.0
+        vs_max_kn = 0.66 * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
+        phi_vn = 0.75 * (vc_kn + min(vs_prov_kn, vs_max_kn))
+        shear_dcr_try = round(c.vu_max_kn / max(phi_vn, 1e-6), 3)
+        vs_req_kn = max(0.0, (c.vu_max_kn / 0.75) - vc_kn)
+        ds = ds_try
+        s_conf = s_conf_try
+        s_mid = s_mid_try
+        shear_dcr = shear_dcr_try
+        if shear_dcr <= 1.0 or vs_req_kn > vs_max_kn:
+            break
+
+    rho_prov = round(spec.total_area_mm2 / ag, 4)
+    gov_dcr = round(max(pm_dcr, shear_dcr), 3)
+    status = "PASS" if (gov_dcr <= 1.0 and rho_prov <= 0.06) else "FAIL"
+
+    c.main_bars = spec.callout
+    c.main_bars_spec = spec
+    c.rho_provided = rho_prov
+    c.governing_combo = combo
+    c.ties_confined = f"{ds}mm @ {s_conf}mm o.c."
+    c.ties_mid = f"{ds}mm @ {s_mid}mm o.c."
+    c.pm_dcr = pm_dcr
+    c.shear_dcr = shear_dcr
+    c.governing_dcr = gov_dcr
+    c.status = status
+    return status == "PASS"
+
+
+def try_upgrade_columns_for_scwb(
+    project: ProjectState,
+    ad_state: AnalysisDesignState,
+    results: AnalysisResults | None = None,
+    respect_locked_sections: bool = True,
+    max_rho: float = 0.04,
+) -> list[str]:
+    """
+    Rebar-first SMRF SCWB remediation: upgrade longitudinal reinforcement (including mixed
+    corner-bar layouts within NSCP 2015 Sec. 425.2.3 spacing and <= `max_rho`) on columns
+    framing into SCWB-failing joints BEFORE resorting to +50 mm concrete section growth.
+    """
+    node_y = {n.node_id: n.y_m for n in project.structural_model.nodes}
+    nodes_with_col_above: set[int] = set()
+    cols_by_node: dict[int, list[int]] = {}
+    for m in project.structural_model.members:
+        if m.member_type != "column":
+            continue
+        cols_by_node.setdefault(m.start_node, []).append(m.member_id)
+        cols_by_node.setdefault(m.end_node, []).append(m.member_id)
+        ya = node_y.get(m.start_node)
+        yb = node_y.get(m.end_node)
+        if ya is not None and yb is not None:
+            if yb > ya + 1e-4:
+                nodes_with_col_above.add(m.start_node)
+            elif ya > yb + 1e-4:
+                nodes_with_col_above.add(m.end_node)
+
+    failing_joints = [
+        j
+        for j in ad_state.smrf_joint_checks
+        if j.scwb_status == "FAIL"
+        and j.joint_shear_status == "PASS"
+        and j.joint_node_id in nodes_with_col_above
+    ]
+    if not failing_joints:
+        return []
+
+    dp = ad_state.params
+    col_by_mid = {c.member_id: c for c in ad_state.column_designs}
+    asgn_by_mid = {a.member_id: a for a in project.member_sizing.member_assignments}
+    locked_secs = _locked_section_ids(project) if respect_locked_sections else set()
+
+    # Build ascending-area upgrade queues for eligible columns
+    upgrade_queues: dict[int, list] = {}
+    initial_bars: dict[int, str] = {}
+    for j in failing_joints:
+        for mid in cols_by_node.get(j.joint_node_id, []):
+            if mid in upgrade_queues:
+                continue
+            c = col_by_mid.get(mid)
+            asgn = asgn_by_mid.get(mid)
+            if c is None or c.status != "PASS":
+                continue
+            if respect_locked_sections and (
+                c.section_id in locked_secs or (asgn is not None and asgn.manual_override)
+            ):
+                continue
+            cur_area = (
+                c.main_bars_spec.total_area_mm2
+                if c.main_bars_spec is not None
+                else sum(
+                    g.count * bar_area_mm2(g.diameter_mm)
+                    for g in parse_bar_groups(c.main_bars, fallback_count=4, fallback_dia=dp.main_bar_dia_col_mm)
+                )
+            )
+            cands = generate_column_bar_candidates(
+                c.width_mm,
+                c.depth_mm,
+                dp.main_bar_dia_col_mm,
+                clear_cover_mm=dp.clear_cover_column_mm,
+                tie_dia_mm=dp.stirrup_tie_dia_mm,
+                max_rho=max_rho,
+            )
+            higher = sorted(
+                (sp for sp in cands if sp.total_area_mm2 > cur_area + 1.0),
+                key=lambda sp: (sp.total_area_mm2, sp.max_dia_mm, sp.total_bars),
+            )
+            if higher:
+                upgrade_queues[mid] = higher
+                initial_bars[mid] = c.main_bars
+
+    if not upgrade_queues:
+        return []
+
+    upgraded_mids: set[int] = set()
+    # Step columns one rebar increment at a time until SCWB passes or candidates are exhausted
+    for j in sorted(failing_joints, key=lambda x: x.scwb_ratio):
+        inc_mids = [mid for mid in cols_by_node.get(j.joint_node_id, []) if mid in upgrade_queues]
+        if not inc_mids:
+            continue
+        while True:
+            cur_j = next(
+                (x for x in ad_state.smrf_joint_checks if x.joint_node_id == j.joint_node_id),
+                None,
+            )
+            if cur_j is None or cur_j.scwb_status == "PASS":
+                break
+            progressed = False
+            for mid in inc_mids:
+                queue = upgrade_queues.get(mid) or []
+                c = col_by_mid[mid]
+                while queue:
+                    cand = queue.pop(0)
+                    snapshot = c.model_copy(deep=True)
+                    if _recompute_column_metrics_with_spec(c, cand, project, ad_state, results):
+                        upgraded_mids.add(mid)
+                        progressed = True
+                        break
+                    # Restore if candidate somehow pushed DCR > 1.0
+                    c.main_bars = snapshot.main_bars
+                    c.main_bars_spec = snapshot.main_bars_spec
+                    c.rho_provided = snapshot.rho_provided
+                    c.governing_combo = snapshot.governing_combo
+                    c.ties_confined = snapshot.ties_confined
+                    c.ties_mid = snapshot.ties_mid
+                    c.pm_dcr = snapshot.pm_dcr
+                    c.shear_dcr = snapshot.shear_dcr
+                    c.governing_dcr = snapshot.governing_dcr
+                    c.status = snapshot.status
+            if not progressed:
+                break
+            ad_state.smrf_joint_checks = evaluate_smrf_joints(
+                project, ad_state.beam_designs, ad_state.column_designs, dp
+            )
+
+    if not upgraded_mids:
+        return []
+
+    ad_state.smrf_joint_checks = evaluate_smrf_joints(
+        project, ad_state.beam_designs, ad_state.column_designs, dp
+    )
+    ad_state.validation_issues = _collect_design_issues(
+        ad_state.story_drifts,
+        ad_state.support_reactions,
+        ad_state.beam_designs,
+        ad_state.column_designs,
+        ad_state.footing_designs,
+        ad_state.smrf_joint_checks,
+        project=project,
+        results=results,
+    )
+
+    notes: list[str] = []
+    for mid in sorted(upgraded_mids):
+        c = col_by_mid[mid]
+        old_bars = initial_bars.get(mid, "")
+        note = (
+            f"Rebar-first SCWB upgrade on column M{c.member_id} ({c.section_id}): "
+            f"{old_bars} -> {c.main_bars} (rho={c.rho_provided * 100:.2f}%) before concrete resize"
+        )
+        c.notes.append(note)
+        notes.append(note)
+    return notes
+
+
 def run_auto_resolve(
     project: ProjectState,
     req: AutoResolveRequest,
@@ -140,14 +413,16 @@ def run_auto_resolve(
     max_col_dim = 900.0 if n_above_grade <= 6 else 1200.0
 
     need_frame_rerun = True
+    last_results: AnalysisResults | None = None
     for iteration in range(1, req.max_iterations + 1):
         orient_iter_notes: list[str] = []
+        scwb_rebar_notes: list[str] = []
         if need_frame_rerun:
             before_betas = {
                 a.member_id: float(a.beta_angle_deg)
                 for a in project.member_sizing.member_assignments
             }
-            ad_state, _ = run_analysis_and_design(
+            ad_state, last_results = run_analysis_and_design(
                 project,
                 respect_locked_beta=req.respect_locked_sections,
             )
@@ -158,6 +433,14 @@ def run_auto_resolve(
                     orient_iter_notes.append(
                         f"Auto-oriented column M{a.member_id} ({a.section_id}): beta {old_b:.0f}° -> {a.beta_angle_deg:.0f}°"
                     )
+            if req.enforce_scwb:
+                scwb_rebar_notes = try_upgrade_columns_for_scwb(
+                    project,
+                    ad_state,
+                    results=last_results,
+                    respect_locked_sections=req.respect_locked_sections,
+                    max_rho=0.04,
+                )
         else:
             ad_state = project.analysis_design
 
@@ -214,6 +497,7 @@ def run_auto_resolve(
 
         iter_actions = list(role_guard_notes) if iteration == 1 else []
         iter_actions.extend(orient_iter_notes)
+        iter_actions.extend(scwb_rebar_notes)
         iter_actions.extend(hook_notes)
         iter_entry = {
             "iteration": iteration,
@@ -247,7 +531,7 @@ def run_auto_resolve(
         if req.upsize_beams:
             for b in fail_beams:
                 beam_secs_to_bump.add(b.section_id)
-                if b.shear_dcr > 1.0:
+                if b.shear_dcr > 1.0 or any("clear-spacing" in n.lower() for n in (b.notes or [])):
                     shear_beam_secs.add(b.section_id)
 
         if req.upsize_columns:

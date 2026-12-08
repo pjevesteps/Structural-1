@@ -19,6 +19,12 @@ from ..models import (
     CadSheetSummary,
     ProjectState,
 )
+from ..design.bar_callouts import (
+    bar_callout_summary,
+    layout_beam_bar_rows,
+    layout_column_perimeter_bars,
+    parse_bar_groups,
+)
 from ..profile import EngineerProfile, resolve_signatory
 from ..reports.bom_engine import parse_bar_callout
 
@@ -1347,6 +1353,7 @@ def _draw_schedule_item(msp, project: ProjectState, key: str, box: tuple[float, 
     w = x1 - x0
     h = y1 - y0
     ad = project.analysis_design
+    dp = ad.params
 
     if key == "schedule_footings":
         gov_ftg: dict[str, tuple[float, list[str]]] = {}
@@ -1395,11 +1402,13 @@ def _draw_schedule_item(msp, project: ProjectState, key: str, box: tuple[float, 
         )
     elif key == "schedule_columns":
         asgn_by_mid = {a.member_id: a for a in project.member_sizing.member_assignments}
-        gov_col: dict[str, tuple[float, list[str]]] = {}
+        gov_col: dict[str, tuple[tuple[float, float], list[str]]] = {}
         for c in ad.column_designs:
             dcr = float(getattr(c, "governing_dcr", 0.0) or 0.0)
+            _, _, _, col_area, _ = bar_callout_summary(c.main_bars, 4, dp.main_bar_dia_col_mm)
+            rank_key = (round(col_area, 1), dcr)
             prev = gov_col.get(c.section_id)
-            if prev is None or dcr > prev[0]:
+            if prev is None or rank_key > prev[0]:
                 if abs(c.width_mm - c.depth_mm) > 1e-3:
                     asgn = asgn_by_mid.get(c.member_id)
                     beta = float(asgn.beta_angle_deg) if asgn else 0.0
@@ -1410,7 +1419,7 @@ def _draw_schedule_item(msp, project: ProjectState, key: str, box: tuple[float, 
                 else:
                     size_str = f"{c.width_mm:.0f}x{c.depth_mm:.0f}"
                 gov_col[c.section_id] = (
-                    dcr,
+                    rank_key,
                     [
                         c.section_id,
                         size_str,
@@ -1423,16 +1432,20 @@ def _draw_schedule_item(msp, project: ProjectState, key: str, box: tuple[float, 
         _draw_cad_table(
             msp, x0, y1, w, h, k, "SCHEDULE OF COLUMNS & PEDESTALS",
             ["MARK", "SIZE (mm)", "MAIN BARS", "CONFINED TIES", "MID TIES"],
-            rows, [12, 18, 18, 26, 26],
+            rows, [10, 17, 25, 24, 24],
         )
     elif key == "schedule_beams":
-        gov_beam: dict[str, tuple[float, list[str]]] = {}
+        gov_beam: dict[str, tuple[tuple[float, float], list[str]]] = {}
         for b in ad.beam_designs:
             dcr = float(getattr(b, "governing_dcr", 0.0) or 0.0)
+            as_ts = bar_callout_summary(b.bars_top_start, 2, dp.main_bar_dia_beam_mm)[3]
+            as_bm = bar_callout_summary(b.bars_bot_mid, 2, dp.main_bar_dia_beam_mm)[3]
+            as_te = bar_callout_summary(b.bars_top_end, 2, dp.main_bar_dia_beam_mm)[3]
+            rank_key = (round(max(as_ts, as_bm, as_te), 1), dcr)
             prev = gov_beam.get(b.section_id)
-            if prev is None or dcr > prev[0]:
+            if prev is None or rank_key > prev[0]:
                 gov_beam[b.section_id] = (
-                    dcr,
+                    rank_key,
                     [
                         b.section_id,
                         f"{b.width_mm:.0f}x{b.depth_mm:.0f}",
@@ -1446,7 +1459,7 @@ def _draw_schedule_item(msp, project: ProjectState, key: str, box: tuple[float, 
         _draw_cad_table(
             msp, x0, y1, w, h, k, "SCHEDULE OF BEAMS & TIE BEAMS",
             ["MARK", "SIZE (mm)", "TOP START", "BOT MID", "TOP END", "STIRRUPS (SUP)"],
-            rows, [10, 14, 16, 16, 16, 28],
+            rows, [9, 13, 19, 19, 19, 21],
         )
         return
 
@@ -1499,7 +1512,10 @@ def _draw_detail_item(
     hk = 2.6 * k
 
     if key == "detail_column_section":
-        rep_col = ad.column_designs[0] if ad.column_designs else None
+        rep_col = next(
+            (c for c in ad.column_designs if "+" in (c.main_bars or "")),
+            ad.column_designs[0] if ad.column_designs else None,
+        )
         rep_asgn = next(
             (a for a in project.member_sizing.member_assignments if rep_col and a.member_id == rep_col.member_id),
             None,
@@ -1508,7 +1524,11 @@ def _draw_detail_item(
         rep_rot = abs((rep_beta % 180.0) - 90.0) < 45.0
         cb_mm = (rep_col.width_mm if rep_rot else rep_col.depth_mm) if rep_col else 400.0
         ch_mm = (rep_col.depth_mm if rep_rot else rep_col.width_mm) if rep_col else 400.0
-        n_cbars, d_cbar = parse_bar_callout(rep_col.main_bars if rep_col else "8-20mm", 8, dp.main_bar_dia_col_mm)
+        col_callout = rep_col.main_bars if rep_col else "8-20mm"
+        col_grps = parse_bar_groups(col_callout, 8, dp.main_bar_dia_col_mm)
+        nx, ny, d_corner, d_side, _, _, _ = layout_column_perimeter_bars(
+            col_grps, cb_mm, ch_mm, dp.clear_cover_column_mm, dp.stirrup_tie_dia_mm
+        )
 
         c_scale = min(mm_per_mm_real, (min(w, h) * 0.44) / max(cb_mm, ch_mm, 200.0))
         cw_d, ch_d = cb_mm * c_scale, ch_mm * c_scale
@@ -1521,42 +1541,49 @@ def _draw_detail_item(
         msp.add_line((tx1, ty1), (tx1 - hk, ty1 - hk * 0.6), dxfattribs={"layer": "S-REBAR"})
         msp.add_line((tx1, ty1), (tx1 - hk * 0.6, ty1 - hk), dxfattribs={"layer": "S-REBAR"})
 
-        bar_r = max(0.85 * k, (d_cbar * 0.5) * c_scale)
-        bx0, bx1 = tx0 + bar_r, tx1 - bar_r
-        by0, by1 = ty0 + bar_r, ty1 - bar_r
-        pairs = max(0, (n_cbars - 4) // 2)
-        is_sq = abs(cb_mm - ch_mm) <= 0.12 * max(cb_mm, ch_mm, 1.0)
-        nx = (pairs + 1) // 2 if is_sq else round(pairs * (cb_mm / max(cb_mm + ch_mm, 1.0)))
-        ny = pairs - nx
-        if pairs >= 2 and nx == 0:
-            nx, ny = 1, pairs - 1
-        if pairs >= 2 and ny == 0:
-            ny, nx = 1, pairs - 1
-        pts = [(bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1)]
+        bar_r_corner = max(0.85 * k, (d_corner * 0.5) * c_scale)
+        bar_r_side = max(0.75 * k, (d_side * 0.5) * c_scale)
+        bx0, bx1 = tx0 + bar_r_corner, tx1 - bar_r_corner
+        by0, by1 = ty0 + bar_r_corner, ty1 - bar_r_corner
+        corner_pts = [(bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1)]
+        side_pts: list[tuple[float, float]] = []
         for i in range(1, nx + 1):
             px = bx0 + (i * (bx1 - bx0)) / (nx + 1)
-            pts.extend([(px, by0), (px, by1)])
+            side_pts.extend([(px, by0), (px, by1)])
         for j in range(1, ny + 1):
             py = by0 + (j * (by1 - by0)) / (ny + 1)
-            pts.extend([(bx0, py), (bx1, py)])
-        for bx, by in pts:
-            msp.add_circle((bx, by), radius=bar_r, dxfattribs={"layer": "S-REBAR"})
+            side_pts.extend([(bx0, py), (bx1, py)])
+        for bx, by in corner_pts:
+            msp.add_circle((bx, by), radius=bar_r_corner, dxfattribs={"layer": "S-REBAR"})
+        for bx, by in side_pts:
+            msp.add_circle((bx, by), radius=bar_r_side, dxfattribs={"layer": "S-REBAR"})
 
         msp.add_line((cx - cw_d / 2, cy - ch_d / 2 - 4 * k), (cx + cw_d / 2, cy - ch_d / 2 - 4 * k), dxfattribs={"layer": "S-DIM"})
         _add_text(msp, f"{cb_mm:.0f}mm", cx, cy - ch_d / 2 - 5.8 * k, 1.75 * k, "S-DIM", TextEntityAlignment.TOP_CENTER)
         msp.add_line((cx - cw_d / 2 - 4 * k, cy - ch_d / 2), (cx - cw_d / 2 - 4 * k, cy + ch_d / 2), dxfattribs={"layer": "S-DIM"})
         _add_text(msp, f"{ch_mm:.0f}mm", cx - cw_d / 2 - 5.8 * k, cy, 1.75 * k, "S-DIM", TextEntityAlignment.BOTTOM_CENTER, rotation=90.0)
-        _add_text(msp, f"MAIN: {rep_col.main_bars if rep_col else '8-20mm'}", cx, cy + ch_d / 2 + 4.8 * k, 1.75 * k, "S-REBAR", TextEntityAlignment.BOTTOM_CENTER)
-        _add_text(msp, f"TIES: {rep_col.ties_confined if rep_col else '10mm @ 100mm o.c.'}", cx, cy + ch_d / 2 + 2.0 * k, 1.65 * k, "S-TEXT", TextEntityAlignment.BOTTOM_CENTER)
+        _add_text(msp, f"MAIN: {col_callout}", cx, cy + ch_d / 2 + 4.8 * k, 1.65 * k, "S-REBAR", TextEntityAlignment.BOTTOM_CENTER)
+        _add_text(msp, f"TIES: {rep_col.ties_confined if rep_col else '10mm @ 100mm o.c.'}", cx, cy + ch_d / 2 + 2.0 * k, 1.6 * k, "S-TEXT", TextEntityAlignment.BOTTOM_CENTER)
         _add_text(msp, f"TYPICAL RC COLUMN SECTION (1:{detail_scale})", cx, y0 + 3.5 * k, 2.1 * k, "S-TITLEBLK", TextEntityAlignment.MIDDLE_CENTER)
         return
 
     if key == "detail_beam_section":
-        rep_bm = ad.beam_designs[0] if ad.beam_designs else None
+        rep_bm = next(
+            (
+                b
+                for b in ad.beam_designs
+                if "+" in (b.bars_top_start or "") or "+" in (b.bars_bot_mid or "")
+            ),
+            ad.beam_designs[0] if ad.beam_designs else None,
+        )
         bb_mm = rep_bm.width_mm if rep_bm else 300.0
         bh_mm = rep_bm.depth_mm if rep_bm else 500.0
-        n_top, d_top = parse_bar_callout(rep_bm.bars_top_start if rep_bm else "3-16mm", 3, dp.main_bar_dia_beam_mm)
-        n_bot, _ = parse_bar_callout(rep_bm.bars_bot_mid if rep_bm else "3-16mm", 3, dp.main_bar_dia_beam_mm)
+        top_callout = rep_bm.bars_top_start if rep_bm else "3-16mm"
+        bot_callout = rep_bm.bars_bot_mid if rep_bm else "3-16mm"
+        top_grps = parse_bar_groups(top_callout, 3, dp.main_bar_dia_beam_mm)
+        bot_grps = parse_bar_groups(bot_callout, 3, dp.main_bar_dia_beam_mm)
+        d_top = max(g.diameter_mm for g in top_grps)
+        d_bot = max(g.diameter_mm for g in bot_grps)
 
         b_scale = min(mm_per_mm_real, (min(w, h) * 0.44) / max(bb_mm, bh_mm, 200.0))
         bw_d, bh_d = bb_mm * b_scale, bh_mm * b_scale
@@ -1568,33 +1595,35 @@ def _draw_detail_item(
         _add_rect(msp, stx0, sty0, stx1, sty1, "S-REBAR")
         msp.add_line((stx1, sty1), (stx1 - hk, sty1 - hk * 0.6), dxfattribs={"layer": "S-REBAR"})
 
-        from ..design.rc_design import split_beam_bar_layers
-
         br = max(0.8 * k, (d_top * 0.5) * b_scale)
-        n_bot, d_bot = parse_bar_callout(rep_bm.bars_bot_mid if rep_bm else "3-16mm", 3, dp.main_bar_dia_beam_mm)
-        top_layers = split_beam_bar_layers(n_top, bb_mm, d_top, dp.clear_cover_beam_mm, dp.stirrup_tie_dia_mm)
-        bot_layers = split_beam_bar_layers(n_bot, bb_mm, d_bot, dp.clear_cover_beam_mm, dp.stirrup_tie_dia_mm)
+        br_bot = max(0.8 * k, (d_bot * 0.5) * b_scale)
+        top_rows, _, _, _ = layout_beam_bar_rows(top_grps, bb_mm, dp.clear_cover_beam_mm, dp.stirrup_tie_dia_mm)
+        bot_rows, _, _, _ = layout_beam_bar_rows(bot_grps, bb_mm, dp.clear_cover_beam_mm, dp.stirrup_tie_dia_mm)
         row_pitch_top = max(2.6 * br, (d_top + max(25.0, d_top)) * b_scale)
-        row_pitch_bot = max(2.6 * br, (d_bot + max(25.0, d_bot)) * b_scale)
-        for l_idx, row_n in enumerate(top_layers):
+        row_pitch_bot = max(2.6 * br_bot, (d_bot + max(25.0, d_bot)) * b_scale)
+        for l_idx, row_dias in enumerate(top_rows):
             ry = (sty1 - br) - l_idx * row_pitch_top
-            for i in range(row_n):
-                frac = i / max(row_n - 1, 1)
+            row_n = len(row_dias)
+            for i, d_bar in enumerate(row_dias):
+                frac = 0.5 if row_n == 1 else i / max(row_n - 1, 1)
                 rx = (stx0 + br) + frac * max((stx1 - br) - (stx0 + br), 0.1)
-                msp.add_circle((rx, ry), radius=br, dxfattribs={"layer": "S-REBAR"})
-        for l_idx, row_n in enumerate(bot_layers):
-            ry = (sty0 + br) + l_idx * row_pitch_bot
-            for i in range(row_n):
-                frac = i / max(row_n - 1, 1)
-                rx = (stx0 + br) + frac * max((stx1 - br) - (stx0 + br), 0.1)
-                msp.add_circle((rx, ry), radius=br, dxfattribs={"layer": "S-REBAR"})
+                r_bar = max(0.75 * k, (d_bar * 0.5) * b_scale)
+                msp.add_circle((rx, ry), radius=r_bar, dxfattribs={"layer": "S-REBAR"})
+        for l_idx, row_dias in enumerate(bot_rows):
+            ry = (sty0 + br_bot) + l_idx * row_pitch_bot
+            row_n = len(row_dias)
+            for i, d_bar in enumerate(row_dias):
+                frac = 0.5 if row_n == 1 else i / max(row_n - 1, 1)
+                rx = (stx0 + br_bot) + frac * max((stx1 - br_bot) - (stx0 + br_bot), 0.1)
+                r_bar = max(0.75 * k, (d_bar * 0.5) * b_scale)
+                msp.add_circle((rx, ry), radius=r_bar, dxfattribs={"layer": "S-REBAR"})
 
         msp.add_line((cx - bw_d / 2, cy - bh_d / 2 - 4 * k), (cx + bw_d / 2, cy - bh_d / 2 - 4 * k), dxfattribs={"layer": "S-DIM"})
         _add_text(msp, f"{bb_mm:.0f}mm", cx, cy - bh_d / 2 - 5.8 * k, 1.75 * k, "S-DIM", TextEntityAlignment.TOP_CENTER)
         msp.add_line((cx - bw_d / 2 - 4 * k, cy - bh_d / 2), (cx - bw_d / 2 - 4 * k, cy + bh_d / 2), dxfattribs={"layer": "S-DIM"})
         _add_text(msp, f"{bh_mm:.0f}mm", cx - bw_d / 2 - 5.8 * k, cy, 1.75 * k, "S-DIM", TextEntityAlignment.BOTTOM_CENTER, rotation=90.0)
-        _add_text(msp, f"TOP: {rep_bm.bars_top_start if rep_bm else '3-16mm'} | BOT: {rep_bm.bars_bot_mid if rep_bm else '3-16mm'}", cx, cy + bh_d / 2 + 4.8 * k, 1.7 * k, "S-REBAR", TextEntityAlignment.BOTTOM_CENTER)
-        _add_text(msp, f"STIRRUPS: {rep_bm.stirrups_support if rep_bm else '10mm @ 100mm o.c.'}", cx, cy + bh_d / 2 + 2.0 * k, 1.65 * k, "S-TEXT", TextEntityAlignment.BOTTOM_CENTER)
+        _add_text(msp, f"TOP: {top_callout} | BOT: {bot_callout}", cx, cy + bh_d / 2 + 4.8 * k, 1.55 * k, "S-REBAR", TextEntityAlignment.BOTTOM_CENTER)
+        _add_text(msp, f"STIRRUPS: {rep_bm.stirrups_support if rep_bm else '10mm @ 100mm o.c.'}", cx, cy + bh_d / 2 + 2.0 * k, 1.6 * k, "S-TEXT", TextEntityAlignment.BOTTOM_CENTER)
         _add_text(msp, f"TYPICAL RC BEAM SECTION (1:{detail_scale})", cx, y0 + 3.5 * k, 2.1 * k, "S-TITLEBLK", TextEntityAlignment.MIDDLE_CENTER)
         return
 
