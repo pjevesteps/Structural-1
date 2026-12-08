@@ -159,6 +159,10 @@ test.describe.serial("Structural AI Office — Full Browser E2E (Modules 01 to 0
     await openProjectModule(page, "3D Geometry");
     await expect(page.getByText("MODULE 03 · STRUCTURAL GEOMETRY GENERATION")).toBeVisible();
 
+    const tieRuleCheckbox = page.getByLabel("Support-level tie/strap beams");
+    await expect(tieRuleCheckbox).toBeVisible();
+    await expect(tieRuleCheckbox).not.toBeChecked();
+
     await page.getByRole("button", { name: "Generate 3D Frame" }).click();
 
     // Verify non-zero Nodes, Columns, Beams and 0 Errors

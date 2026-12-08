@@ -352,6 +352,9 @@ def generate_structural_model(
     opts = options if options is not None else GeometryGenerationOptions()
     tol = opts.snap_tolerance_m
     levels = sorted(project.levels, key=lambda lv: lv.elevation_m)
+    prior_node_xz: dict[int, tuple[float, float]] = {
+        n.node_id: (n.x_m, n.z_m) for n in project.structural_model.nodes
+    }
     saved_manual_beams = [mb.model_copy(deep=True) for mb in project.structural_model.manual_beams]
     saved_omitted_beams = [ob.model_copy(deep=True) for ob in project.structural_model.omitted_beams]
     saved_slab_panels = [sp.model_copy(deep=True) for sp in project.structural_model.slab_panels]
@@ -1418,6 +1421,59 @@ def generate_structural_model(
                     length_m=drop_m,
                     manual_override=False,
                     is_pedestal=True,
+                )
+            )
+
+    # 5b. Preserve explicit strap-footing tie beams between designated supports
+    # (even when include_base_tie_beams=False)
+    strap_designs = project.analysis_design.strap_footing_designs
+    if strap_designs and nodes:
+        final_node_by_id = {n.node_id: n for n in nodes}
+        support_nodes = [n for n in nodes if n.is_support]
+        strap_xz_tol = max(tol, 0.25)
+
+        def _resolve_support_node(target_nid: int) -> AnalyticalNode | None:
+            direct = final_node_by_id.get(target_nid)
+            if direct is not None and direct.is_support:
+                return direct
+            prev_xz = prior_node_xz.get(target_nid)
+            if prev_xz is not None:
+                px, pz = prev_xz
+                cand = min(
+                    (n for n in support_nodes if hypot(n.x_m - px, n.z_m - pz) <= strap_xz_tol),
+                    key=lambda n: hypot(n.x_m - px, n.z_m - pz),
+                    default=None,
+                )
+                if cand is not None:
+                    return cand
+            return None
+
+        for sf in strap_designs:
+            na = _resolve_support_node(sf.exterior_node_id)
+            nb = _resolve_support_node(sf.interior_node_id)
+            if na is None or nb is None or na.node_id == nb.node_id:
+                continue
+            pair = (min(na.node_id, nb.node_id), max(na.node_id, nb.node_id))
+            if pair in seen_member_pairs:
+                continue
+            dist_strap = round(
+                sqrt((nb.x_m - na.x_m) ** 2 + (nb.y_m - na.y_m) ** 2 + (nb.z_m - na.z_m) ** 2),
+                4,
+            )
+            if dist_strap < 0.05:
+                continue
+            seen_member_pairs.add(pair)
+            members.append(
+                AnalyticalMember(
+                    member_id=len(members) + 1,
+                    start_node=na.node_id,
+                    end_node=nb.node_id,
+                    member_type="tie_beam",
+                    floor_level=na.floor_level,
+                    grid_ref=sf.strap_id,
+                    length_m=dist_strap,
+                    manual_override=True,
+                    auto_generated=False,
                 )
             )
 

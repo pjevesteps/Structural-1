@@ -1,7 +1,13 @@
 import math
 from pathlib import Path
 import re
-from .models import BeamDistributedLoad, ProjectState
+from .models import (
+    AnalyticalMember,
+    AnalyticalNode,
+    BeamDistributedLoad,
+    ProjectState,
+    StrapFootingDesign,
+)
 from .geometry import build_node_map
 
 _SOIL_STYP = {"SA": 1, "SB": 2, "SC": 3, "SD": 4, "SE": 5}
@@ -141,9 +147,60 @@ def _format_member_loads_block(
     return out
 
 
-def _append_phase5_loads(lines: list[str], project: ProjectState) -> None:
+def _explicit_strap_support_map(
+    project: ProjectState,
+    node_by_id: dict[int, AnalyticalNode],
+) -> dict[tuple[int, int], StrapFootingDesign]:
+    """Map sorted support node-ID pairs to any explicit StrapFootingDesign linking them."""
+    strap_designs = project.analysis_design.strap_footing_designs
+    if not strap_designs:
+        return {}
+    support_nodes = [n for n in node_by_id.values() if n.is_support]
+
+    def _resolve_sup(nid: int) -> AnalyticalNode | None:
+        cand = node_by_id.get(nid)
+        if cand is not None and cand.is_support:
+            return cand
+        if cand is not None and support_nodes:
+            near = min(
+                (n for n in support_nodes if math.hypot(n.x_m - cand.x_m, n.z_m - cand.z_m) <= 0.25),
+                key=lambda n: math.hypot(n.x_m - cand.x_m, n.z_m - cand.z_m),
+                default=None,
+            )
+            if near is not None:
+                return near
+        return None
+
+    out: dict[tuple[int, int], StrapFootingDesign] = {}
+    for sf in strap_designs:
+        na = _resolve_sup(sf.exterior_node_id)
+        nb = _resolve_sup(sf.interior_node_id)
+        if na is None or nb is None or na.node_id == nb.node_id:
+            continue
+        pair = (min(na.node_id, nb.node_id), max(na.node_id, nb.node_id))
+        out[pair] = sf
+    return out
+
+
+def _is_support_level_beam(m: AnalyticalMember, node_by_id: dict[int, AnalyticalNode]) -> bool:
+    """Return True if a non-column member connects two support nodes at foundation elevation."""
+    if m.member_type == "column":
+        return False
+    na = node_by_id.get(m.start_node)
+    nb = node_by_id.get(m.end_node)
+    if na is None or nb is None:
+        return False
+    return bool(na.is_support and nb.is_support and abs(na.y_m - nb.y_m) <= 0.15)
+
+
+def _append_phase5_loads(
+    lines: list[str],
+    project: ProjectState,
+    export_members: list[AnalyticalMember] | None = None,
+) -> None:
     """Append Phase 5 NSCP 2015 reference mass loads, diaphragms, UBC/explicit seismic, wind, gravity, and combos."""
     model = project.structural_model
+    members_to_use = export_members if export_members is not None else model.members
     lg = project.load_generation
     seis = lg.seismic
     seis_sum = lg.seismic_summary
@@ -153,12 +210,12 @@ def _append_phase5_loads(lines: list[str], project: ProjectState) -> None:
     levels = sorted(project.levels, key=lambda lv: lv.elevation_m)
     base_elev = levels[0].elevation_m if levels else min(n.y_m for n in model.nodes)
     elevated_levels = [lv for lv in levels if lv.elevation_m > base_elev + 1e-4]
-    valid_mids = {m.member_id for m in model.members}
+    valid_mids = {m.member_id for m in members_to_use}
 
     # Exact Euclidean length computed from 3-decimal STAAD JOINT COORDINATES
     node_3dp = {n.node_id: (round(n.x_m, 3), round(n.y_m, 3), round(n.z_m, 3)) for n in model.nodes}
     member_len_3dp: dict[int, float] = {}
-    for m in model.members:
+    for m in members_to_use:
         pa = node_3dp.get(m.start_node)
         pb = node_3dp.get(m.end_node)
         if pa and pb:
@@ -379,10 +436,10 @@ def _append_phase5_loads(lines: list[str], project: ProjectState) -> None:
         mat = project.member_sizing.material
         beam_ids = sorted(
             m.member_id
-            for m in model.members
+            for m in members_to_use
             if m.member_type in ("primary_beam", "secondary_beam", "tie_beam", "trimmer_beam", "cantilever_beam", "edge_beam")
         )
-        col_ids = sorted(m.member_id for m in model.members if m.member_type == "column")
+        col_ids = sorted(m.member_id for m in members_to_use if m.member_type == "column")
         max_bar_m = max(ad_params.main_bar_dia_beam_mm, ad_params.main_bar_dia_col_mm) / 1000.0
         min_bar_m = min(ad_params.main_bar_dia_beam_mm, ad_params.main_bar_dia_col_mm) / 1000.0
 
@@ -424,37 +481,94 @@ def write_staad_preview(project: ProjectState, destination: Path):
     has_loads = bool(has_sizing and lg.generated_at is not None)
 
     if model.nodes and model.members:
+        node_by_id = {n.node_id: n for n in model.nodes}
+        strap_map = _explicit_strap_support_map(project, node_by_id)
+        allow_auto_base_ties = bool(model.options.include_base_tie_beams)
+
+        export_members: list[AnalyticalMember] = []
+        for m in model.members:
+            pair = (min(m.start_node, m.end_node), max(m.start_node, m.end_node))
+            if (
+                not allow_auto_base_ties
+                and _is_support_level_beam(m, node_by_id)
+                and pair not in strap_map
+                and not m.manual_override
+            ):
+                continue
+            export_members.append(m)
+
+        exported_pairs = {(min(m.start_node, m.end_node), max(m.start_node, m.end_node)) for m in export_members}
+        next_mid = max((m.member_id for m in export_members), default=0) + 1
+        synth_strap_specs: dict[int, StrapFootingDesign] = {}
+        for pair, sf in sorted(strap_map.items()):
+            if pair in exported_pairs:
+                continue
+            na, nb = node_by_id[pair[0]], node_by_id[pair[1]]
+            dist_strap = round(
+                math.sqrt((nb.x_m - na.x_m) ** 2 + (nb.y_m - na.y_m) ** 2 + (nb.z_m - na.z_m) ** 2),
+                4,
+            )
+            if dist_strap < 0.05:
+                continue
+            export_members.append(
+                AnalyticalMember(
+                    member_id=next_mid,
+                    start_node=pair[0],
+                    end_node=pair[1],
+                    member_type="tie_beam",
+                    floor_level=na.floor_level,
+                    grid_ref=sf.strap_id,
+                    length_m=dist_strap,
+                    manual_override=True,
+                )
+            )
+            synth_strap_specs[next_mid] = sf
+            exported_pairs.add(pair)
+            next_mid += 1
+
         lines = ["STAAD SPACE", "UNIT METER KN", "JOINT COORDINATES"]
         for n in sorted(model.nodes, key=lambda x: x.node_id):
             lines.append(f"{n.node_id} {n.x_m:.3f} {n.y_m:.3f} {n.z_m:.3f};")
 
         lines.append("MEMBER INCIDENCES")
-        for m in sorted(model.members, key=lambda x: x.member_id):
+        for m in sorted(export_members, key=lambda x: x.member_id):
             lines.append(f"{m.member_id} {m.start_node} {m.end_node};")
 
         # Member groups
-        col_ids = sorted(m.member_id for m in model.members if m.member_type == "column")
+        strap_member_ids = sorted(
+            m.member_id
+            for m in export_members
+            if (min(m.start_node, m.end_node), max(m.start_node, m.end_node)) in strap_map
+        )
+        strap_member_set = set(strap_member_ids)
+        col_ids = sorted(m.member_id for m in export_members if m.member_type == "column")
         beam_ids = sorted(
             m.member_id
-            for m in model.members
+            for m in export_members
             if m.member_type in ("primary_beam", "secondary_beam", "trimmer_beam", "cantilever_beam", "edge_beam")
         )
-        tie_ids = sorted(m.member_id for m in model.members if m.member_type == "tie_beam")
+        tie_ids = sorted(
+            m.member_id
+            for m in export_members
+            if m.member_type == "tie_beam" and m.member_id not in strap_member_set
+        )
 
         level_groups: dict[str, list[int]] = {}
-        for m in sorted(model.members, key=lambda x: x.member_id):
+        for m in sorted(export_members, key=lambda x: x.member_id):
             if m.floor_level:
                 level_groups.setdefault(m.floor_level, []).append(m.member_id)
 
         sec_by_id = {s.section_id: s for s in sizing.sections}
-        valid_mids = {m.member_id for m in model.members}
+        valid_mids = {m.member_id for m in export_members}
         section_member_map: dict[str, list[int]] = {}
+        assigned_mids: set[int] = set()
         if has_sizing:
             for asgn in sorted(sizing.member_assignments, key=lambda a: a.member_id):
                 if asgn.member_id in valid_mids and asgn.section_id in sec_by_id:
                     section_member_map.setdefault(asgn.section_id, []).append(asgn.member_id)
+                    assigned_mids.add(asgn.member_id)
 
-        if col_ids or beam_ids or tie_ids or level_groups or section_member_map:
+        if col_ids or beam_ids or tie_ids or strap_member_ids or level_groups or section_member_map:
             lines.append("START GROUP DEFINITION")
             lines.append("MEMBER")
             if col_ids:
@@ -463,6 +577,8 @@ def write_staad_preview(project: ProjectState, destination: Path):
                 lines.extend(_wrap_staad_ids(beam_ids, prefix="_BEAMS"))
             if tie_ids:
                 lines.extend(_wrap_staad_ids(tie_ids, prefix="_TIE_BEAMS"))
+            if strap_member_ids:
+                lines.extend(_wrap_staad_ids(strap_member_ids, prefix="_STRAP_BEAMS"))
             for lvl_name, mids in level_groups.items():
                 lines.extend(_wrap_staad_ids(mids, prefix=_safe_group_name("_LVL_", lvl_name)))
             if has_sizing:
@@ -501,6 +617,15 @@ def write_staad_preview(project: ProjectState, destination: Path):
                         suffix=f"PRIS YD {yd_m:.3f} ZD {zd_m:.3f}",
                     )
                 )
+            for m in export_members:
+                if m.member_id in strap_member_set and m.member_id not in assigned_mids:
+                    pair = (min(m.start_node, m.end_node), max(m.start_node, m.end_node))
+                    sf = synth_strap_specs.get(m.member_id) or strap_map.get(pair)
+                    if sf is not None:
+                        lines.append(f"* Explicit Strap Beam {sf.strap_id}: {sf.strap_b_mm:.0f}x{sf.strap_h_mm:.0f} mm")
+                        lines.append(
+                            f"{m.member_id} PRIS YD {sf.strap_h_mm / 1000.0:.3f} ZD {sf.strap_b_mm / 1000.0:.3f}"
+                        )
 
             lines.append("CONSTANTS")
             lines.append(f"MATERIAL {mat_name} ALL")
@@ -582,7 +707,7 @@ def write_staad_preview(project: ProjectState, destination: Path):
 
         # Phase 5: NSCP 2015 Diaphragms, Loads, Combinations & Analysis
         if has_loads:
-            _append_phase5_loads(lines, project)
+            _append_phase5_loads(lines, project, export_members=export_members)
 
         lines += ["FINISH", ""]
         content = "\n".join(lines)
@@ -609,7 +734,7 @@ def write_staad_preview(project: ProjectState, destination: Path):
         return {
             "path": str(destination),
             "nodes": len(model.nodes),
-            "members": len(model.members),
+            "members": len(export_members),
             "supports": len(fixed_ids) + len(pinned_ids),
             "source": source,
             "std_preview": content,
@@ -618,6 +743,8 @@ def write_staad_preview(project: ProjectState, destination: Path):
 
     # Phase 1 fallback when structural_model is empty
     levels, node_map, joints = build_node_map(project)
+    base_lvl_id = levels[0].id if levels else None
+    allow_base_ties_fallback = bool(project.structural_model.options.include_base_tie_beams)
     lines = ["STAAD SPACE", "UNIT METER KN", "JOINT COORDINATES"]
     lines += [j + ";" for j in joints]
     lines.append("MEMBER INCIDENCES")
@@ -628,6 +755,8 @@ def write_staad_preview(project: ProjectState, destination: Path):
             member_id += 1
             count += 1
     for beam in project.beams:
+        if not allow_base_ties_fallback and base_lvl_id is not None and beam.level == base_lvl_id:
+            continue
         lines.append(f"{member_id} {node_map[(beam.start_col, beam.level)]} {node_map[(beam.end_col, beam.level)]};")
         member_id += 1
         count += 1

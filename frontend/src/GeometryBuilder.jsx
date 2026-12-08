@@ -60,7 +60,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
 
   // Generation options
   const [supportType, setSupportType] = useState("FIXED");
-  const [includeBaseTies, setIncludeBaseTies] = useState(true);
+  const [includeBaseTies, setIncludeBaseTies] = useState(false);
   const [skipOpenings, setSkipOpenings] = useState(true);
   const [includeRoofSlab, setIncludeRoofSlab] = useState(false);
   const [snapTol, setSnapTol] = useState("0.05");
@@ -234,7 +234,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
       const sm = data.structural_model;
       if (sm?.options) {
         setSupportType(sm.options.default_support_type || "FIXED");
-        setIncludeBaseTies(sm.options.include_base_tie_beams ?? true);
+        setIncludeBaseTies(sm.options.include_base_tie_beams ?? false);
         setSkipOpenings(sm.options.skip_beams_through_openings ?? true);
         setIncludeRoofSlab(sm.options.include_roof_slab ?? false);
         setSnapTol(String(sm.options.snap_tolerance_m ?? 0.05));
@@ -1526,14 +1526,6 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
           <label className="pdf-check-chip">
             <input
               type="checkbox"
-              checked={includeBaseTies}
-              onChange={(e) => setIncludeBaseTies(e.target.checked)}
-            />
-            <span>Include Base Tie Beams</span>
-          </label>
-          <label className="pdf-check-chip">
-            <input
-              type="checkbox"
               checked={skipOpenings}
               onChange={(e) => setSkipOpenings(e.target.checked)}
             />
@@ -1603,6 +1595,17 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
           <small className="pdf-hint" style={{ fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.4px" }}>
             Geometry Rules:
           </small>
+          <label
+            className="pdf-check-chip"
+            title="Generate foundation/support-level tie or strap beams connecting base column supports (leave unchecked unless required; explicit strap footings remain connected)"
+          >
+            <input
+              type="checkbox"
+              checked={includeBaseTies}
+              onChange={(e) => setIncludeBaseTies(e.target.checked)}
+            />
+            <span>Support-level tie/strap beams</span>
+          </label>
           <label className="pdf-check-chip" title="Detect and classify upper-floor overhanging cantilever beams">
             <input
               type="checkbox"

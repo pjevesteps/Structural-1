@@ -27,7 +27,9 @@ from backend.app.models import (
     ProjectState,
     SizingOptions,
     SlabPanel,
+    StrapFootingDesign,
 )
+from backend.app.pdf_importer.staad_importer import build_exact_staad_bundle, parse_staad_std
 from backend.app.sizing.engine import auto_size_members
 from backend.app.staad import build_staad_text
 
@@ -382,3 +384,191 @@ def test_06_staad_std_export_member_release_and_floor_diaphragm():
 
     assert "FLOOR DIAPHRAGM" in std_text
     assert "DIA 1 TYPE RIG HEI 3.600" in std_text
+
+
+def test_07_support_level_tie_beams_default_false_enabled_true_and_explicit_strap():
+    """
+    Verify default-unchecked support-level tie/strap beam rule:
+      - GeometryGenerationOptions().include_base_tie_beams defaults to False.
+      - Default generation (footing_depth_m=0.0 and 1.5) creates 0 support-to-support beams,
+        preserving strict ProjectState (extra='forbid') round-trip validation.
+      - Opt-in include_base_tie_beams=True generates all 4 base tie beams as before.
+      - Explicit StrapFootingDesign creates ONLY the strap tie beam connecting those supports
+        even when include_base_tie_beams=False (with or without pedestal drop).
+    """
+    default_opts = GeometryGenerationOptions()
+    assert default_opts.include_base_tie_beams is False
+
+    # 1a. Default False with footing_depth_m=0.0
+    proj_def = _make_base_portal("TIE-DEF-0")
+    sm_def = generate_structural_model(proj_def)
+    assert sm_def.options.include_base_tie_beams is False
+    assert [m for m in sm_def.members if m.member_type == "tie_beam"] == []
+    assert [m for m in sm_def.members if m.floor_level == "GF" and m.member_type != "column"] == []
+    assert [m for m in sm_def.members if m.floor_level == "2F" and m.member_type == "primary_beam"]
+    proj_def.structural_model = sm_def
+    ProjectState.model_validate(proj_def.model_dump())
+
+    # 1b. Default False with footing_depth_m=1.5 (pedestal drop)
+    proj_ped = _make_base_portal("TIE-DEF-PED")
+    sm_ped = generate_structural_model(proj_ped, GeometryGenerationOptions(footing_depth_m=1.5))
+    sup_ids_ped = {n.node_id for n in sm_ped.nodes if n.is_support}
+    assert len(sup_ids_ped) == 4
+    assert [
+        m
+        for m in sm_ped.members
+        if m.member_type != "column" and m.start_node in sup_ids_ped and m.end_node in sup_ids_ped
+    ] == []
+    assert [m for m in sm_ped.members if m.member_type == "tie_beam"] == []
+
+    # 2. Enabled True -> generates 4 GF base tie beams as before
+    proj_on = _make_base_portal("TIE-ON")
+    sm_on = generate_structural_model(proj_on, GeometryGenerationOptions(include_base_tie_beams=True))
+    ties_on = [m for m in sm_on.members if m.member_type == "tie_beam" and m.floor_level == "GF"]
+    assert len(ties_on) == 4
+
+    # 3a. Default False + explicit StrapFootingDesign at footing_depth_m=0.0
+    proj_strap = _make_base_portal("TIE-STRAP-0")
+    sm_init = generate_structural_model(proj_strap)
+    sup_nodes_0 = sorted((n for n in sm_init.nodes if n.is_support), key=lambda n: (n.z_m, n.x_m))
+    n_ext, n_int = sup_nodes_0[0], sup_nodes_0[1]
+    proj_strap.analysis_design.strap_footing_designs = [
+        StrapFootingDesign(
+            strap_id="SF-1",
+            exterior_node_id=n_ext.node_id,
+            interior_node_id=n_int.node_id,
+            eccentricity_m=0.6,
+            ext_pad_b_m=1.4,
+            ext_pad_l_m=1.8,
+            int_pad_b_m=2.0,
+            int_pad_l_m=2.0,
+            strap_b_mm=350.0,
+            strap_h_mm=600.0,
+            strap_top_bars="4-20mm",
+            strap_bot_bars="3-20mm",
+            strap_stirrups="10mm @ 150mm o.c.",
+            status="PASS",
+        )
+    ]
+    proj_strap.structural_model = generate_structural_model(proj_strap, GeometryGenerationOptions())
+    strap_ties = [m for m in proj_strap.structural_model.members if m.member_type == "tie_beam"]
+    assert len(strap_ties) == 1
+    assert strap_ties[0].grid_ref == "SF-1"
+    assert strap_ties[0].manual_override is True
+    assert {strap_ties[0].start_node, strap_ties[0].end_node} == {n_ext.node_id, n_int.node_id}
+
+    # 3b. Re-generating with footing_depth_m=1.5 remaps the strap onto the new FTG_GF support nodes
+    sm_strap_ped = generate_structural_model(proj_strap, GeometryGenerationOptions(footing_depth_m=1.5))
+    ped_sup_nodes = sorted((n for n in sm_strap_ped.nodes if n.is_support), key=lambda n: (n.z_m, n.x_m))
+    strap_ped_ties = [m for m in sm_strap_ped.members if m.member_type == "tie_beam"]
+    assert len(strap_ped_ties) == 1
+    assert {strap_ped_ties[0].start_node, strap_ped_ties[0].end_node} == {
+        ped_sup_nodes[0].node_id,
+        ped_sup_nodes[1].node_id,
+    }
+
+
+def test_08_staad_std_roundtrip_support_tie_beams_and_explicit_strap():
+    """
+    Verify .std export/import round-trip respects include_base_tie_beams default False,
+    preserves True when enabled, and preserves only explicit strap-footing beams when False.
+    """
+    # 1. Default False (no strap) -> no support-to-support beams in .std or re-imported bundle
+    proj_off = _make_base_portal("STD-TIE-OFF")
+    proj_off.structural_model = generate_structural_model(proj_off)
+    proj_off.member_sizing = auto_size_members(proj_off)
+    std_off = build_staad_text(proj_off)
+    assert "_TIE_BEAMS" not in std_off
+    assert "_STRAP_BEAMS" not in std_off
+
+    parsed_off = parse_staad_std(std_off)
+    sup_off = set(parsed_off.supports.keys())
+    assert len(sup_off) == 4
+    sup_beams_off = [
+        mid for mid, (n1, n2) in parsed_off.members.items() if n1 in sup_off and n2 in sup_off
+    ]
+    assert sup_beams_off == []
+    bundle_off = build_exact_staad_bundle(parsed_off, "off.std")
+    assert bundle_off["structural_model"].options.include_base_tie_beams is False
+    assert [m for m in bundle_off["structural_model"].members if m.member_type == "tie_beam"] == []
+
+    # 2. Enabled True -> 4 support tie beams in .std and round-trip preserves include_base_tie_beams=True
+    proj_on = _make_base_portal("STD-TIE-ON")
+    proj_on.structural_model = generate_structural_model(
+        proj_on, GeometryGenerationOptions(include_base_tie_beams=True)
+    )
+    proj_on.member_sizing = auto_size_members(proj_on)
+    std_on = build_staad_text(proj_on)
+    assert "_TIE_BEAMS" in std_on
+
+    parsed_on = parse_staad_std(std_on)
+    sup_on = set(parsed_on.supports.keys())
+    sup_beams_on = [
+        mid for mid, (n1, n2) in parsed_on.members.items() if n1 in sup_on and n2 in sup_on
+    ]
+    assert len(sup_beams_on) == 4
+    bundle_on = build_exact_staad_bundle(parsed_on, "on.std")
+    assert bundle_on["structural_model"].options.include_base_tie_beams is True
+    assert len([m for m in bundle_on["structural_model"].members if m.member_type == "tie_beam"]) == 4
+
+    # 3. Default False + StrapFootingDesign added after geometry generation -> exported & re-imported cleanly
+    proj_strap = _make_base_portal("STD-STRAP")
+    proj_strap.structural_model = generate_structural_model(proj_strap)
+    proj_strap.member_sizing = auto_size_members(proj_strap)
+    sup_nodes = sorted((n for n in proj_strap.structural_model.nodes if n.is_support), key=lambda n: (n.z_m, n.x_m))
+    n1, n2 = sup_nodes[0], sup_nodes[1]
+    proj_strap.analysis_design.strap_footing_designs = [
+        StrapFootingDesign(
+            strap_id="SF-STD",
+            exterior_node_id=n1.node_id,
+            interior_node_id=n2.node_id,
+            eccentricity_m=0.55,
+            ext_pad_b_m=1.4,
+            ext_pad_l_m=1.8,
+            int_pad_b_m=2.0,
+            int_pad_l_m=2.0,
+            strap_b_mm=350.0,
+            strap_h_mm=650.0,
+            strap_top_bars="4-20mm",
+            strap_bot_bars="3-20mm",
+            strap_stirrups="10mm @ 150mm o.c.",
+            status="PASS",
+        )
+    ]
+    std_strap = build_staad_text(proj_strap)
+    assert "_STRAP_BEAMS" in std_strap
+    assert "_TIE_BEAMS" not in std_strap
+    assert "PRIS YD 0.650 ZD 0.350" in std_strap
+
+    parsed_strap = parse_staad_std(std_strap)
+    sup_strap = set(parsed_strap.supports.keys())
+    sup_incidences = [
+        (mid, pair)
+        for mid, (a, b) in parsed_strap.members.items()
+        if a in sup_strap and b in sup_strap
+        for pair in [(min(a, b), max(a, b))]
+    ]
+    assert len(sup_incidences) == 1
+    assert sup_incidences[0][1] == (min(n1.node_id, n2.node_id), max(n1.node_id, n2.node_id))
+
+    bundle_strap = build_exact_staad_bundle(parsed_strap, "strap.std")
+    assert bundle_strap["structural_model"].options.include_base_tie_beams is False
+    ties_rt = [m for m in bundle_strap["structural_model"].members if m.member_type == "tie_beam"]
+    assert len(ties_rt) == 1
+    assert {ties_rt[0].start_node, ties_rt[0].end_node} == {n1.node_id, n2.node_id}
+
+    # 4. Explicit import suppression: include_base_tie_beams=False keeps only explicit_strap_pairs
+    sup_pair_filter = {(min(n1.node_id, n2.node_id), max(n1.node_id, n2.node_id))}
+    bundle_filtered = build_exact_staad_bundle(
+        parsed_on,
+        "filtered.std",
+        include_base_tie_beams=False,
+        explicit_strap_pairs=sup_pair_filter,
+    )
+    assert bundle_filtered["structural_model"].options.include_base_tie_beams is False
+    ties_filtered = [m for m in bundle_filtered["structural_model"].members if m.member_type == "tie_beam"]
+    assert len(ties_filtered) == 1
+    assert (
+        min(ties_filtered[0].start_node, ties_filtered[0].end_node),
+        max(ties_filtered[0].start_node, ties_filtered[0].end_node),
+    ) in sup_pair_filter

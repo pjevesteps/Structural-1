@@ -559,6 +559,8 @@ def _assign_floor_level_labels(elevs: list[float]) -> list[Level]:
 def build_exact_staad_bundle(
     parsed: ParsedStaadModel,
     filename: str = "model.std",
+    include_base_tie_beams: bool | None = None,
+    explicit_strap_pairs: set[tuple[int, int]] | None = None,
 ) -> dict:
     """
     Build exact 1:1 Project geometry + Module 03 StructuralModelState + Module 04 MemberSizingState
@@ -645,6 +647,16 @@ def build_exact_staad_bundle(
     gf_elev = next((lv.elevation_m for lv in floor_levels if lv.id == "GF"), base_elev)
     analytical_members: list[AnalyticalMember] = []
     level_beam_edges: dict[str, set[tuple[int, int]]] = {lv.id: set() for lv in floor_levels}
+    strap_group_mids: set[int] = {
+        mid
+        for gname, mids in parsed.groups.items()
+        if gname.upper() == "_STRAP_BEAMS" or "STRAP" in gname.upper()
+        for mid in mids
+    }
+    strap_pairs: set[tuple[int, int]] = {
+        (min(int(a), int(b)), max(int(a), int(b)))
+        for a, b in (explicit_strap_pairs or set())
+    }
 
     for mid in sorted(parsed.members.keys()):
         n1_id, n2_id = parsed.members[mid]
@@ -684,11 +696,21 @@ def build_exact_staad_bundle(
             lv = _level_for_y(avg_y)
             fl_id = lv.id
             gref = f"{na.grid_ref}-{nb.grid_ref}".strip("-") if (na.grid_ref or nb.grid_ref) else f"M{mid}"
+            pair = (min(na.node_id, nb.node_id), max(na.node_id, nb.node_id))
+            is_support_beam = bool(na.is_support and nb.is_support and abs(na.y_m - nb.y_m) <= 0.15)
+            is_explicit_strap = (mid in strap_group_mids) or (pair in strap_pairs)
+            if is_support_beam and not is_explicit_strap and include_base_tie_beams is False:
+                continue
+
             # Classify beam type
             a_is_free = (na.node_id not in col_node_ids) and (horiz_degree.get(na.node_id, 0) <= 1)
             b_is_free = (nb.node_id not in col_node_ids) and (horiz_degree.get(nb.node_id, 0) <= 1)
-            if abs(avg_y - gf_elev) <= 0.15 and (
-                len(floor_levels) > 1 and abs(gf_elev - base_elev) <= 0.15 or any(lv2.elevation_m < -0.15 for lv2 in floor_levels)
+            if is_support_beam or (
+                abs(avg_y - gf_elev) <= 0.15
+                and (
+                    len(floor_levels) > 1 and abs(gf_elev - base_elev) <= 0.15
+                    or any(lv2.elevation_m < -0.15 for lv2 in floor_levels)
+                )
             ):
                 mtype = "tie_beam"
             elif a_is_free or b_is_free:
@@ -698,7 +720,6 @@ def build_exact_staad_bundle(
             else:
                 mtype = "secondary_beam"
 
-            pair = (min(na.node_id, nb.node_id), max(na.node_id, nb.node_id))
             if na.floor_level == nb.floor_level and fl_id in level_beam_edges:
                 level_beam_edges[fl_id].add(pair)
 
@@ -711,7 +732,7 @@ def build_exact_staad_bundle(
                     floor_level=fl_id,
                     grid_ref=gref,
                     length_m=length_m,
-                    manual_override=False,
+                    manual_override=is_explicit_strap,
                     is_pedestal=False,
                 )
             )
@@ -775,12 +796,22 @@ def build_exact_staad_bundle(
                     )
                 )
 
+    has_non_strap_tie = any(
+        m.member_type == "tie_beam"
+        and m.member_id not in strap_group_mids
+        and (min(m.start_node, m.end_node), max(m.start_node, m.end_node)) not in strap_pairs
+        for m in analytical_members
+    )
+    opt_include_base_ties = (
+        bool(include_base_tie_beams) if include_base_tie_beams is not None else has_non_strap_tie
+    )
+
     structural_model = StructuralModelState(
         generated_at=_utc_now(),
         options=GeometryGenerationOptions(
             snap_tolerance_m=0.05,
             default_support_type="FIXED",
-            include_base_tie_beams=any(m.member_type == "tie_beam" for m in analytical_members),
+            include_base_tie_beams=opt_include_base_ties,
             auto_detect_slab_panels=True,
         ),
         nodes=analytical_nodes,

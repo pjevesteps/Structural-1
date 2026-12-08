@@ -129,7 +129,7 @@ class GeometryGenerationOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
     snap_tolerance_m: float = Field(default=0.05, gt=0.0, le=0.5)
     default_support_type: Literal["FIXED", "PINNED"] = "FIXED"
-    include_base_tie_beams: bool = True
+    include_base_tie_beams: bool = False
     max_beam_span_m: float = Field(default=12.0, gt=0)
     skip_beams_through_openings: bool = True
     auto_detect_slab_panels: bool = True
