@@ -72,6 +72,8 @@ def compute_story_drifts(
 ) -> list[StoryDriftResult]:
     """
     NSCP 2015 Section 208.6.4 story drift & Table 208-9 soft-story irregularity check.
+      - Uses signed displacements paired along physical vertical column lines:
+        Delta_{i,j} = |u_{i,j} - u_{i-1,j}| before checking Delta_max > 1.2 * Delta_avg
       - delta_m = 0.7 * R * delta_s (Eq. 208-21)
       - allowable = 0.025 * h (T < 0.7 s) else 0.020 * h
     """
@@ -99,20 +101,53 @@ def compute_story_drifts(
     disp_x_map = results.seismic_displacements_mm.get("EX+", {})
     disp_z_map = results.seismic_displacements_mm.get("EZ+", {})
 
-    # Baseline elastic displacement at seismic base_elev (0.0 when base is fixed supports;
-    # non-zero when base is GF above a below-grade FTG pedestal so 2F drift is disp(2F) - disp(GF)).
+    node_by_id = {n.node_id: n for n in model.nodes}
+    # Map upper column node_id -> direct lower column node_id for vertical drift pairing
+    column_below: dict[int, int] = {}
+    for m in model.members:
+        if m.member_type != "column":
+            continue
+        na = node_by_id.get(m.start_node)
+        nb = node_by_id.get(m.end_node)
+        if na is None or nb is None:
+            continue
+        if na.y_m > nb.y_m + 1e-4:
+            column_below[na.node_id] = nb.node_id
+        elif nb.y_m > na.y_m + 1e-4:
+            column_below[nb.node_id] = na.node_id
+
+    def _find_prev_line_node(curr_node, prev_nodes: list, prev_by_id: dict):
+        cur_id = curr_node.node_id
+        seen: set[int] = set()
+        probe = cur_id
+        while probe in column_below and probe not in seen:
+            seen.add(probe)
+            below_id = column_below[probe]
+            if below_id in prev_by_id:
+                return prev_by_id[below_id]
+            probe = below_id
+        best_pn = None
+        best_dist = 0.15
+        for pn in prev_nodes:
+            dist = math.hypot(curr_node.x_m - pn.x_m, curr_node.z_m - pn.z_m)
+            if dist <= best_dist:
+                best_dist = dist
+                best_pn = pn
+        return best_pn
+
     base_nodes = [
         n
         for n in model.nodes
         if not n.floor_level.startswith("FTG_") and abs(n.y_m - base_elev) <= 0.15
     ]
-    base_dx_vals = [abs(disp_x_map[n.node_id][0]) for n in base_nodes if n.node_id in disp_x_map]
-    base_dz_vals = [abs(disp_z_map[n.node_id][2]) for n in base_nodes if n.node_id in disp_z_map]
+    base_sx = [disp_x_map[n.node_id][0] for n in base_nodes if n.node_id in disp_x_map]
+    base_sz = [disp_z_map[n.node_id][2] for n in base_nodes if n.node_id in disp_z_map]
 
     raw_rows: list[dict] = []
     prev_elev = base_elev
-    prev_dx = (sum(base_dx_vals) / len(base_dx_vals)) if base_dx_vals else 0.0
-    prev_dz = (sum(base_dz_vals) / len(base_dz_vals)) if base_dz_vals else 0.0
+    prev_nodes = base_nodes
+    prev_avg_sx = (sum(base_sx) / len(base_sx)) if base_sx else 0.0
+    prev_avg_sz = (sum(base_sz) / len(base_sz)) if base_sz else 0.0
 
     for lv in elevated:
         h_m = max(lv.elevation_m - prev_elev, 0.1)
@@ -124,18 +159,65 @@ def compute_story_drifts(
         free_nodes = [n for n in lvl_nodes if not n.is_support and n.support_type == "NONE"]
         use_nodes = free_nodes if free_nodes else lvl_nodes
 
-        dx_vals = [abs(disp_x_map[n.node_id][0]) for n in use_nodes if n.node_id in disp_x_map]
-        dz_vals = [abs(disp_z_map[n.node_id][2]) for n in use_nodes if n.node_id in disp_z_map]
-        avg_dx = sum(dx_vals) / len(dx_vals) if dx_vals else prev_dx
-        avg_dz = sum(dz_vals) / len(dz_vals) if dz_vals else prev_dz
-        max_dx = max(dx_vals) if dx_vals else avg_dx
-        max_dz = max(dz_vals) if dz_vals else avg_dz
-        # NSCP 2015 Sec. 208.6.4: use extreme corner drift when torsional irregularity exists (Delta_max > 1.2*Delta_avg)
-        gov_dx = max_dx if (len(dx_vals) >= 4 and avg_dx > 1e-6 and max_dx > 1.20 * avg_dx) else avg_dx
-        gov_dz = max_dz if (len(dz_vals) >= 4 and avg_dz > 1e-6 and max_dz > 1.20 * avg_dz) else avg_dz
+        prev_by_id = {pn.node_id: pn for pn in prev_nodes}
+        signed_x_vals: list[float] = []
+        signed_z_vals: list[float] = []
+        paired_dx: list[tuple[float, float]] = []  # (|u_i - u_{i-1}|, |u_i|)
+        paired_dz: list[tuple[float, float]] = []
 
-        ds_x = abs(gov_dx - prev_dx)
-        ds_z = abs(gov_dz - prev_dz)
+        for cn in use_nodes:
+            pn = _find_prev_line_node(cn, prev_nodes, prev_by_id)
+            if cn.node_id in disp_x_map:
+                ux_c = float(disp_x_map[cn.node_id][0])
+                signed_x_vals.append(ux_c)
+                if pn is not None and pn.node_id in disp_x_map:
+                    ux_p = float(disp_x_map[pn.node_id][0])
+                    paired_dx.append((abs(ux_c - ux_p), abs(ux_c)))
+            if cn.node_id in disp_z_map:
+                uz_c = float(disp_z_map[cn.node_id][2])
+                signed_z_vals.append(uz_c)
+                if pn is not None and pn.node_id in disp_z_map:
+                    uz_p = float(disp_z_map[pn.node_id][2])
+                    paired_dz.append((abs(uz_c - uz_p), abs(uz_c)))
+
+        if not paired_dx and signed_x_vals:
+            paired_dx = [(abs(ux - prev_avg_sx), abs(ux)) for ux in signed_x_vals]
+        if not paired_dz and signed_z_vals:
+            paired_dz = [(abs(uz - prev_avg_sz), abs(uz)) for uz in signed_z_vals]
+
+        avg_sx = (sum(signed_x_vals) / len(signed_x_vals)) if signed_x_vals else prev_avg_sx
+        avg_sz = (sum(signed_z_vals) / len(signed_z_vals)) if signed_z_vals else prev_avg_sz
+
+        if paired_dx:
+            ds_x_list = [d for d, _ in paired_dx]
+            avg_ds_x = sum(ds_x_list) / len(ds_x_list)
+            idx_max_x = max(range(len(paired_dx)), key=lambda i: paired_dx[i][0])
+            max_ds_x, disp_at_max_x = paired_dx[idx_max_x]
+            if len(ds_x_list) >= 4 and avg_ds_x > 1e-6 and max_ds_x > 1.20 * avg_ds_x:
+                ds_x = max_ds_x
+                gov_dx = disp_at_max_x
+            else:
+                ds_x = avg_ds_x
+                gov_dx = abs(avg_sx)
+        else:
+            ds_x = 0.0
+            gov_dx = abs(avg_sx)
+
+        if paired_dz:
+            ds_z_list = [d for d, _ in paired_dz]
+            avg_ds_z = sum(ds_z_list) / len(ds_z_list)
+            idx_max_z = max(range(len(paired_dz)), key=lambda i: paired_dz[i][0])
+            max_ds_z, disp_at_max_z = paired_dz[idx_max_z]
+            if len(ds_z_list) >= 4 and avg_ds_z > 1e-6 and max_ds_z > 1.20 * avg_ds_z:
+                ds_z = max_ds_z
+                gov_dz = disp_at_max_z
+            else:
+                ds_z = avg_ds_z
+                gov_dz = abs(avg_sz)
+        else:
+            ds_z = 0.0
+            gov_dz = abs(avg_sz)
+
         dm_x = 0.7 * seis.r_factor_x * ds_x
         dm_z = 0.7 * seis.r_factor_z * ds_z
         allow_mm = drift_limit_factor * h_m * 1000.0
@@ -167,8 +249,9 @@ def compute_story_drifts(
             }
         )
         prev_elev = lv.elevation_m
-        prev_dx = gov_dx
-        prev_dz = gov_dz
+        prev_nodes = use_nodes if use_nodes else prev_nodes
+        prev_avg_sx = avg_sx
+        prev_avg_sz = avg_sz
 
     # Soft-story irregularity check (NSCP 2015 Table 208-9)
     n_st = len(raw_rows)
@@ -1626,6 +1709,35 @@ def _collect_design_issues(
             )
         )
 
+    # Surface DSM solver stability / conditioning diagnostics explicitly
+    if results is not None:
+        st_status = getattr(results, "solver_stability_status", "STABLE")
+        st_diag = getattr(results, "solver_diagnostics", {}) or {}
+        if st_status in ("MECHANISM_DETECTED", "UNSTABLE"):
+            issues.append(
+                DesignCheckIssue(
+                    severity="error",
+                    code="SOLVER_MECHANISM_DETECTED",
+                    message=(
+                        f"DSM solver detected structural instability ({st_status}): "
+                        f"used_reg={st_diag.get('used_tikhonov_reg')}, "
+                        f"pruned_translational_dofs={st_diag.get('pruned_translational_dofs', 0)}. "
+                        "Inspect supports, member connectivity, and end releases before approving."
+                    ),
+                )
+            )
+        elif st_status == "ILL_CONDITIONED":
+            issues.append(
+                DesignCheckIssue(
+                    severity="warning",
+                    code="SOLVER_ILL_CONDITIONED",
+                    message=(
+                        f"DSM stiffness matrix is numerically ill-conditioned "
+                        f"(min_pivot={st_diag.get('min_pivot')}). Verify weak-axis framing and supports."
+                    ),
+                )
+            )
+
     # NSCP 2015 Sec. 208.5.3.2: Dynamic RSA modal mass participation must reach >= 90% in each axis
     if results is not None and results.response_spectrum_summary is not None:
         rsa = results.response_spectrum_summary
@@ -1856,6 +1968,8 @@ def _build_state_from_results(
         roof_truss_designs=tr_designs,
         validation_issues=issues,
         engineer_approved=False,
+        solver_stability_status=getattr(results, "solver_stability_status", None),
+        solver_diagnostics=dict(getattr(results, "solver_diagnostics", {}) or {}),
     )
 
 

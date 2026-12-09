@@ -943,6 +943,14 @@ class AnalysisDesignState(BaseModel):
     approved_unverified_override: bool = False
     approved_override_reason: str | None = None
     approved_input_fingerprint: str | None = None
+    solver_stability_status: Literal[
+        "STABLE",
+        "STABILIZED_ROTATIONAL_DOF",
+        "ILL_CONDITIONED",
+        "MECHANISM_DETECTED",
+        "UNSTABLE",
+    ] | None = None
+    solver_diagnostics: dict[str, Any] = Field(default_factory=dict)
 
 
 class EngineerSignatory(BaseModel):

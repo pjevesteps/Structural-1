@@ -50,6 +50,17 @@ def cqc_correlation(omega_i: float, omega_j: float, zeta: float = 0.05) -> float
     return float(num / max(den, 1e-12))
 
 
+def cqc_combine_matrix(
+    modal_resp: np.ndarray,
+    rho: np.ndarray,
+    scale: float = 1.0,
+) -> np.ndarray:
+    """Combine modal response array (..., n_modes) using CQC correlation matrix rho (n_modes, n_modes)."""
+    arr = np.asarray(modal_resp, dtype=float)
+    val2 = np.einsum("...i,ij,...j->...", arr, rho, arr)
+    return float(scale) * np.sqrt(np.maximum(val2, 0.0))
+
+
 def solve_condensed_modal_rsa(
     k_cond_kn_m: np.ndarray,
     weights_kn: list[float],
@@ -83,6 +94,8 @@ def solve_condensed_modal_rsa(
         }
 
     # Symmetrize condensed stiffness matrix & build lumped mass vector (tonnes = kN / g)
+    if not (np.all(np.isfinite(k_cond_kn_m)) and np.all(np.isfinite(weights_kn))):
+        raise ValueError(f"Non-finite stiffness or mass entries in {direction}-direction modal system.")
     K_s = 0.5 * (k_cond_kn_m + k_cond_kn_m.T)
     m_vec = np.array([max(float(w), 1e-3) / G_ACCEL for w in weights_kn], dtype=float)
     total_mass = float(np.sum(m_vec))
@@ -94,15 +107,26 @@ def solve_condensed_modal_rsa(
 
     # Sort ascending by eigenvalue (lowest frequency / longest period = Mode 1)
     order = np.argsort(eigvals)
-    eigvals = np.maximum(eigvals[order], 1e-6)
+    eigvals = eigvals[order]
     eigvecs = eigvecs[:, order]
+    if not np.all(np.isfinite(eigvals)):
+        raise ValueError(f"Non-finite modal eigenvalues encountered in {direction}-direction.")
+    max_eig = float(np.max(eigvals))
+    min_eig = float(eigvals[0])
+    min_tol = max(1e-6, max_eig * 1e-12)
+    if max_eig <= 0.0 or min_eig <= min_tol:
+        raise ValueError(
+            f"Condensed stiffness matrix in {direction}-direction is not positive-definite "
+            f"(min eigenvalue={min_eig:.3e}, max={max_eig:.3e}); check structural stability/supports."
+        )
 
     omegas = np.sqrt(eigvals)
     ones = np.ones(n, dtype=float)
 
     modes: list[ModalModeResult] = []
-    # modal_story_shears[mode_idx, story_idx] (kN)
+    # modal_story_shears[mode_idx, story_idx] (kN), modal_story_forces[mode_idx, story_idx] (kN)
     modal_story_shears = np.zeros((n, n), dtype=float)
+    modal_story_forces = np.zeros((n, n), dtype=float)
     cum_mass_pct = 0.0
 
     for m_idx in range(n):
@@ -128,6 +152,7 @@ def solve_condensed_modal_rsa(
 
         # Modal lateral forces at each story (kN) = gamma_m * m_k * phi_k * Sa_d
         f_modal = gamma_m * m_vec * phi * sa_design_ms2
+        modal_story_forces[m_idx, :] = f_modal
         # Cumulative story shear from top down
         v_modal = np.cumsum(f_modal[::-1])[::-1]
         modal_story_shears[m_idx, :] = v_modal
@@ -180,10 +205,13 @@ def solve_condensed_modal_rsa(
         "modes": modes,
         "v_unscaled_kn": round(v_unscaled, 2),
         "scale_factor": round(scale_factor, 4),
+        "raw_scale_factor": float(scale_factor),
         "v_scaled_kn": round(v_scaled, 2),
         "min_scale_ratio": min_ratio,
         "story_shears_kn": {floor_levels[k]: round(float(scaled_shears[k]), 2) for k in range(n)},
         "story_forces_kn": story_forces_kn,
+        "modal_story_forces_kn": modal_story_forces,
+        "cqc_rho": rho,
         "total_mass_pct": round(cum_mass_pct, 2),
     }
 
@@ -245,7 +273,8 @@ def compute_response_spectrum_summary(
     seismic_params,
     is_irregular: bool = False,
     precomputed_unit_disps: tuple[np.ndarray, np.ndarray, list[list[int]], list[list[int]], list] | None = None,
-) -> tuple[ResponseSpectrumSummary | None, dict[str, tuple[float, float]]]:
+    return_modal_payload: bool = False,
+):
     """
     Build exact Guyan-condensed lateral flexibility matrices [F_x], [F_z] using the already-assembled
     3D DSM stiffness matrix K_ff, invert to [K_x], [K_z], and run NSCP 2015 CQC Response Spectrum
@@ -259,7 +288,7 @@ def compute_response_spectrum_summary(
     else:
         bundle = build_rsa_unit_loads(free_dofs, nodes, node_idx, seismic_summary)
         if bundle is None:
-            return None, {}
+            return (None, {}, None) if return_modal_payload else (None, {})
         rhs_x, rhs_z, floor_node_dofs_x, floor_node_dofs_z, stories = bundle
         n_s = len(stories)
         try:
@@ -272,8 +301,8 @@ def compute_response_spectrum_summary(
                 u_xz = np.linalg.solve(k_ff, rhs_xz)
             u_unit_x = u_xz[:, :n_s]
             u_unit_z = u_xz[:, n_s:]
-        except np.linalg.LinAlgError:
-            return None, {}
+        except np.linalg.LinAlgError as exc:
+            raise ValueError(f"Failed to solve RSA unit lateral flexibility vectors: {exc}") from exc
 
     # Flexibility matrices F_x[i, j] = average floor-i X displacement under unit 1 kN at floor j
     flex_x = np.zeros((n_s, n_s), dtype=float)
@@ -283,11 +312,23 @@ def compute_response_spectrum_summary(
             flex_x[i, j] = float(np.mean(u_unit_x[floor_node_dofs_x[i], j]))
             flex_z[i, j] = float(np.mean(u_unit_z[floor_node_dofs_z[i], j]))
 
+    fx_sym = 0.5 * (flex_x + flex_x.T)
+    fz_sym = 0.5 * (flex_z + flex_z.T)
+    if not (np.all(np.isfinite(fx_sym)) and np.all(np.isfinite(fz_sym))):
+        raise ValueError("Non-finite condensed lateral flexibility matrix in RSA.")
+    ex_f = np.linalg.eigvalsh(fx_sym)
+    ez_f = np.linalg.eigvalsh(fz_sym)
+    if (
+        float(np.min(ex_f)) <= max(1e-12, float(np.max(ex_f)) * 1e-12)
+        or float(np.min(ez_f)) <= max(1e-12, float(np.max(ez_f)) * 1e-12)
+    ):
+        raise ValueError("Condensed lateral flexibility matrix is not positive-definite in RSA.")
+
     try:
-        k_cond_x = np.linalg.inv(0.5 * (flex_x + flex_x.T))
-        k_cond_z = np.linalg.inv(0.5 * (flex_z + flex_z.T))
-    except np.linalg.LinAlgError:
-        return None, {}
+        k_cond_x = np.linalg.inv(fx_sym)
+        k_cond_z = np.linalg.inv(fz_sym)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError(f"Singular condensed lateral flexibility matrix in RSA: {exc}") from exc
 
     weights = [st.weight_kn for st in stories]
     fl_names = [st.floor_level for st in stories]
@@ -336,4 +377,19 @@ def compute_response_spectrum_summary(
         fl_names[k]: (res_x["story_forces_kn"][k], res_z["story_forces_kn"][k])
         for k in range(n_s)
     }
+    if return_modal_payload:
+        modal_payload = {
+            "floor_levels": fl_names,
+            "X": {
+                "modal_story_forces_kn": res_x["modal_story_forces_kn"],
+                "cqc_rho": res_x["cqc_rho"],
+                "scale_factor": res_x["raw_scale_factor"],
+            },
+            "Z": {
+                "modal_story_forces_kn": res_z["modal_story_forces_kn"],
+                "cqc_rho": res_z["cqc_rho"],
+                "scale_factor": res_z["raw_scale_factor"],
+            },
+        }
+        return summary, dyn_forces, modal_payload
     return summary, dyn_forces

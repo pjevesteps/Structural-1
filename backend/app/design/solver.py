@@ -12,6 +12,7 @@ except ImportError:
     spla = None
     _HAS_SCIPY = False
 
+from typing import Any
 from ..models import (
     AnalyticalMember,
     AnalyticalNode,
@@ -20,7 +21,11 @@ from ..models import (
     ResponseSpectrumSummary,
     SupportReactionEnvelope,
 )
-from .response_spectrum import build_rsa_unit_loads, compute_response_spectrum_summary
+from .response_spectrum import (
+    build_rsa_unit_loads,
+    compute_response_spectrum_summary,
+    cqc_combine_matrix,
+)
 from ..sizing.engine import ensure_all_members_sized
 
 PRIMARY_CASES = [
@@ -118,6 +123,9 @@ class AnalysisResults:
     response_spectrum_summary: ResponseSpectrumSummary | None = None
     # NSCP 2015 Eq. 208-18 Torsional amplification factors Ax applied per floor in 3D DSM solve
     torsional_ax_by_floor: dict[str, dict[str, float]] = field(default_factory=dict)
+    # DSM solver stability status & diagnostics
+    solver_stability_status: str = "STABLE"
+    solver_diagnostics: dict[str, Any] = field(default_factory=dict)
 
 
 def _rotation_matrix_3x3(
@@ -187,6 +195,7 @@ class _StiffnessFactorizer:
     """
     Factorize active-DOF stiffness K_act once (sparse CSC SuperLU when SciPy is installed,
     with a dense NumPy fallback) and reuse the factors across multiple RHS solves.
+    Tracks numerical conditioning and regularization diagnostics so mechanisms are never silent.
     """
 
     def __init__(
@@ -202,6 +211,10 @@ class _StiffnessFactorizer:
         self.is_sparse = bool(_HAS_SCIPY and scipy_sp.issparse(K_ff))
         self.max_diag = max_diag
         self.used_reg = False
+        self.reg_magnitude = 0.0
+        self.min_pivot: float | None = None
+        self.rot_stabilize_count = len(rot_stabilize_pos or [])
+        self.has_nonfinite = False
         self.lu = None
         self.K_act = None
         self.K_reg = None
@@ -221,6 +234,7 @@ class _StiffnessFactorizer:
                 lu = spla.splu(K_act)
                 u_diag = np.abs(lu.U.diagonal())
                 min_pivot = float(np.min(u_diag)) if len(u_diag) else 0.0
+                self.min_pivot = min_pivot
                 if not np.isfinite(min_pivot) or min_pivot < max(1e-9, max_diag * 1e-14):
                     raise RuntimeError(f"Near-singular pivot {min_pivot}")
                 self.K_act = K_act
@@ -231,6 +245,7 @@ class _StiffnessFactorizer:
                 self.K_reg = K_reg
                 self.lu = spla.splu(K_reg)
                 self.used_reg = True
+                self.reg_magnitude = float(reg_shift)
         else:
             K_act = K_ff[np.ix_(active_idx, active_idx)]
             if rot_stabilize_pos:
@@ -254,6 +269,7 @@ class _StiffnessFactorizer:
                 self.K_reg = K_reg
                 self.lu = spla.splu(K_reg)
                 self.used_reg = True
+                self.reg_magnitude = float(reg_shift)
                 u_act = self.lu.solve(rhs_act)
         else:
             if self.used_reg and self.K_reg is not None:
@@ -265,16 +281,194 @@ class _StiffnessFactorizer:
                 try:
                     u_act = np.linalg.solve(self.K_act, rhs_act)
                 except np.linalg.LinAlgError:
+                    reg_shift = max(1e-6, self.max_diag * 1e-10)
                     K_reg = self.K_act.copy()
-                    K_reg.flat[:: self.n_act + 1] += max(1e-6, self.max_diag * 1e-10)
+                    K_reg.flat[:: self.n_act + 1] += reg_shift
                     self.K_reg = K_reg
                     self.used_reg = True
+                    self.reg_magnitude = float(reg_shift)
                     try:
                         u_act = np.linalg.solve(K_reg, rhs_act)
                     except np.linalg.LinAlgError:
                         u_act, *_ = np.linalg.lstsq(K_reg, rhs_act, rcond=None)
+        if not np.all(np.isfinite(u_act)):
+            self.has_nonfinite = True
         U_out[self.active_idx, :] = u_act
         return U_out
+
+
+def _recover_elem_local_forces(
+    ec: dict,
+    U_mat: np.ndarray,
+    f_fe_mat: np.ndarray | None = None,
+    include_pdelta: bool = False,
+) -> np.ndarray:
+    """Recover local 12-DOF member end forces for any nodal displacement matrix U_mat."""
+    u_g = U_mat[ec["dofs"], :]
+    u_loc = ec["T"] @ u_g
+    f_fe = (
+        f_fe_mat
+        if f_fe_mat is not None
+        else np.zeros((12, U_mat.shape[1]), dtype=float)
+    )
+    if ec["released"]:
+        kept = ec["kept"]
+        rel = ec["released"]
+        u_loc_full = u_loc.copy()
+        u_loc_full[rel, :] = -ec["k_rr_inv"] @ (f_fe[rel, :] + ec["k_rk"] @ u_loc[kept, :])
+        f_loc = ec["k_loc"] @ u_loc_full + f_fe
+        u_eff = u_loc_full
+    else:
+        f_loc = ec["k_loc"] @ u_loc + f_fe
+        u_eff = u_loc
+    if include_pdelta and ec.get("kg_loc") is not None:
+        f_loc = f_loc + ec["kg_loc"] @ u_eff
+    return f_loc
+
+
+def _eval_wy_load_moment_matrix(
+    xs: np.ndarray,
+    wy_segs: dict[str, list[tuple[float, float, float, float]]],
+    sag_load_keys: tuple[str, ...],
+    n_prim: int,
+    primary_idx: dict[str, int],
+) -> np.ndarray:
+    """Compute span sagging moment contribution (len(xs), n_prim) from piecewise linear wy segments."""
+    m_load_prim = np.zeros((len(xs), n_prim), dtype=float)
+    for g_key in sag_load_keys:
+        segs = wy_segs.get(g_key, ())
+        if not segs:
+            continue
+        g_col = primary_idx[g_key]
+        m_case = m_load_prim[:, g_col]
+        for d1, d2, wy1, wy2 in segs:
+            if d2 <= d1:
+                continue
+            mask = xs > d1
+            if not np.any(mask):
+                continue
+            xm = xs[mask]
+            x_hi = np.minimum(xm, d2)
+            seg_len = x_hi - d1
+            t_hi = seg_len / (d2 - d1)
+            w_hi = wy1 + t_hi * (wy2 - wy1)
+            area_rect = wy1 * seg_len
+            arm_rect = xm - (d1 + 0.5 * seg_len)
+            area_tri = 0.5 * (w_hi - wy1) * seg_len
+            arm_tri = xm - (d1 + (2.0 / 3.0) * seg_len)
+            m_case[mask] += area_rect * arm_rect + area_tri * arm_tri
+    return m_load_prim
+
+
+def _compute_beam_exact_extrema(
+    length: float,
+    wy_segs: dict[str, list[tuple[float, float, float, float]]],
+    fb_ns: np.ndarray,
+    C_ns: np.ndarray,
+    sag_load_keys: tuple[str, ...],
+    n_prim: int,
+    primary_idx: dict[str, int],
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Compute exact analytical positive bending moment M+(x) and peak shear |V(x)| across all
+    load-segment breakpoints, zero-shear roots V(x)=0, and zero-load roots w(x)=0 per combo.
+    """
+    n_design = fb_ns.shape[1]
+    if n_design == 0 or length <= 1e-9:
+        return np.zeros(n_design, dtype=float), np.zeros(n_design, dtype=float)
+
+    raw_pts = [0.0, float(length)]
+    for g_key in sag_load_keys:
+        for d1, d2, _, _ in wy_segs.get(g_key, ()):
+            c1 = max(0.0, min(float(length), float(d1)))
+            c2 = max(0.0, min(float(length), float(d2)))
+            if c2 > c1 + 1e-9:
+                raw_pts.extend((c1, c2))
+    raw_pts.sort()
+    bps = [raw_pts[0]]
+    for pt in raw_pts[1:]:
+        if pt - bps[-1] > 1e-9:
+            bps.append(pt)
+    if bps[-1] < length - 1e-9:
+        bps.append(float(length))
+
+    n_seg = len(bps) - 1
+    wa_prim = np.zeros((n_seg, n_prim), dtype=float)
+    wb_prim = np.zeros((n_seg, n_prim), dtype=float)
+    for r in range(n_seg):
+        xa, xb = bps[r], bps[r + 1]
+        xmid = 0.5 * (xa + xb)
+        for g_key in sag_load_keys:
+            segs = wy_segs.get(g_key, ())
+            if not segs:
+                continue
+            g_col = primary_idx[g_key]
+            for d1, d2, wy1, wy2 in segs:
+                if d2 <= d1 + 1e-9:
+                    continue
+                if d1 <= xmid <= d2:
+                    span_seg = d2 - d1
+                    wa_prim[r, g_col] += wy1 + ((xa - d1) / span_seg) * (wy2 - wy1)
+                    wb_prim[r, g_col] += wy1 + ((xb - d1) / span_seg) * (wy2 - wy1)
+
+    Wa_all = wa_prim @ C_ns  # (n_seg, n_design)
+    Wb_all = wb_prim @ C_ns  # (n_seg, n_design)
+
+    mu_pos = np.maximum(0.0, np.maximum(-fb_ns[5, :], -fb_ns[5, :] + fb_ns[1, :] * length))
+    vu_max = np.maximum(np.abs(fb_ns[1, :]), np.abs(fb_ns[7, :]))
+
+    for j in range(n_design):
+        v_cur = float(fb_ns[1, j])
+        m_cur = float(-fb_ns[5, j])
+        best_m = max(0.0, m_cur)
+        best_v = max(abs(v_cur), float(vu_max[j]))
+        for r in range(n_seg):
+            db = bps[r + 1] - bps[r]
+            if db <= 1e-12:
+                continue
+            wa = float(Wa_all[r, j])
+            wb = float(Wb_all[r, j])
+            alpha = (wb - wa) / db
+
+            # Check zero-shear roots V(u) = v_cur + wa*u + 0.5*alpha*u^2 = 0 on (0, db)
+            roots_u: list[float] = []
+            if abs(alpha) <= 1e-12:
+                if abs(wa) > 1e-12:
+                    u0 = -v_cur / wa
+                    if 0.0 < u0 < db:
+                        roots_u.append(u0)
+            else:
+                a_q = 0.5 * alpha
+                disc = wa * wa - 4.0 * a_q * v_cur
+                if disc >= 0.0:
+                    sq = math.sqrt(disc)
+                    for u0 in ((-wa - sq) / (2.0 * a_q), (-wa + sq) / (2.0 * a_q)):
+                        if 0.0 < u0 < db:
+                            roots_u.append(u0)
+            for u0 in roots_u:
+                m_u = m_cur + v_cur * u0 + 0.5 * wa * (u0 ** 2) + (alpha * (u0 ** 3)) / 6.0
+                if m_u > best_m:
+                    best_m = m_u
+
+            # Interior shear extremum occurs where w(u) = wa + alpha*u = 0
+            if abs(alpha) > 1e-12:
+                uw = -wa / alpha
+                if 0.0 < uw < db:
+                    v_uw = v_cur + wa * uw + 0.5 * alpha * (uw ** 2)
+                    if abs(v_uw) > best_v:
+                        best_v = abs(v_uw)
+
+            v_cur = v_cur + 0.5 * (wa + wb) * db
+            m_cur = m_cur + (v_cur - 0.5 * (wa + wb) * db) * db + 0.5 * wa * (db ** 2) + (alpha * (db ** 3)) / 6.0
+            if m_cur > best_m:
+                best_m = m_cur
+            if abs(v_cur) > best_v:
+                best_v = abs(v_cur)
+
+        mu_pos[j] = best_m
+        vu_max[j] = best_v
+
+    return mu_pos, vu_max
 
 
 def _solve_k_system(
@@ -762,6 +956,94 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
                 F_glob[base_dof + 2, PRIMARY_IDX["EZ+"]] += fz_per + dfz_tor
                 F_glob[base_dof + 2, PRIMARY_IDX["EZ-"]] -= fz_per - dfz_tor
 
+    def _build_modal_rhs_matrix(
+        floor_levels: list[str],
+        modal_story_forces_kn: np.ndarray,
+        direction: str,
+        ax_map: dict[str, tuple[float, float]] | None = None,
+    ) -> np.ndarray:
+        """Build full-DOF modal RHS matrix (n_dof, n_modes) with 5% accidental torsion."""
+        n_modes, n_st = modal_story_forces_kn.shape
+        rhs_mod = np.zeros((n_dof, n_modes), dtype=float)
+        if lg.seismic_summary is None:
+            return rhs_mod
+        lvl_idx = {fl: idx for idx, fl in enumerate(floor_levels)}
+        for st in lg.seismic_summary.stories:
+            k_st = lvl_idx.get(st.floor_level)
+            if k_st is None or k_st >= n_st:
+                continue
+            ax_x, ax_z = ax_map.get(st.floor_level, (1.0, 1.0)) if ax_map else (1.0, 1.0)
+            lvl_nodes = [
+                n
+                for n in nodes
+                if not n.floor_level.startswith("FTG_") and abs(n.y_m - st.elevation_m) <= 0.15
+            ]
+            free_nodes = [n for n in lvl_nodes if not n.is_support and n.support_type == "NONE"]
+            target_nodes = free_nodes if free_nodes else lvl_nodes
+            if not target_nodes:
+                continue
+            n_t = len(target_nodes)
+            zc = sum(n.z_m for n in target_nodes) / n_t
+            xc = sum(n.x_m for n in target_nodes) / n_t
+            lz_span = max(n.z_m for n in target_nodes) - min(n.z_m for n in target_nodes)
+            lx_span = max(n.x_m for n in target_nodes) - min(n.x_m for n in target_nodes)
+            sum_dz2 = sum((n.z_m - zc) ** 2 for n in target_nodes)
+            sum_dx2 = sum((n.x_m - xc) ** 2 for n in target_nodes)
+            f_modes_k = modal_story_forces_kn[:, k_st]
+            if direction == "X":
+                f_per = f_modes_k / n_t
+                m_ta = ax_x * 0.05 * lz_span * f_modes_k
+                for nd in target_nodes:
+                    base_dof = node_idx[nd.node_id] * 6
+                    if base_dof + 0 not in restrained_set:
+                        dfx_tor = (m_ta * (nd.z_m - zc) / sum_dz2) if sum_dz2 > 1e-6 else 0.0
+                        rhs_mod[base_dof + 0, :] += f_per + dfx_tor
+            else:
+                f_per = f_modes_k / n_t
+                m_ta = ax_z * 0.05 * lx_span * f_modes_k
+                for nd in target_nodes:
+                    base_dof = node_idx[nd.node_id] * 6
+                    if base_dof + 2 not in restrained_set:
+                        dfz_tor = (m_ta * (nd.x_m - xc) / sum_dx2) if sum_dx2 > 1e-6 else 0.0
+                        rhs_mod[base_dof + 2, :] += f_per + dfz_tor
+        return rhs_mod
+
+    def _solve_rsa_modal_system(
+        payload: dict,
+        ax_map: dict[str, tuple[float, float]] | None = None,
+        solve_fn=None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Solve per-mode 3D frame displacements (U_modes_x, U_modes_z) and return modal RHS/U matrices."""
+        fl_names = payload["floor_levels"]
+        F_mx = _build_modal_rhs_matrix(fl_names, payload["X"]["modal_story_forces_kn"], "X", ax_map=ax_map)
+        F_mz = _build_modal_rhs_matrix(fl_names, payload["Z"]["modal_story_forces_kn"], "Z", ax_map=ax_map)
+        n_mx = F_mx.shape[1]
+        rhs_f = np.hstack([F_mx[free_dofs, :], F_mz[free_dofs, :]])
+        u_f_mod = solve_fn(rhs_f) if solve_fn is not None else solver_fac.solve(rhs_f)
+        U_mx = np.zeros((n_dof, F_mx.shape[1]), dtype=float)
+        U_mz = np.zeros((n_dof, F_mz.shape[1]), dtype=float)
+        U_mx[free_dofs, :] = u_f_mod[:, :n_mx]
+        U_mz[free_dofs, :] = u_f_mod[:, n_mx:]
+        return U_mx, U_mz, F_mx, F_mz
+
+    def _update_u_glob_from_rsa(
+        U_mx: np.ndarray,
+        U_mz: np.ndarray,
+        payload: dict,
+    ) -> None:
+        rho_x = payload["X"]["cqc_rho"]
+        scale_x = float(payload["X"]["scale_factor"])
+        rho_z = payload["Z"]["cqc_rho"]
+        scale_z = float(payload["Z"]["scale_factor"])
+        ux_cqc = cqc_combine_matrix(U_mx, rho_x, scale=scale_x)
+        uz_cqc = cqc_combine_matrix(U_mz, rho_z, scale=scale_z)
+        sgn_x = np.where(U_mx[:, 0] < 0.0, -1.0, 1.0) if U_mx.shape[1] > 0 else 1.0
+        sgn_z = np.where(U_mz[:, 0] < 0.0, -1.0, 1.0) if U_mz.shape[1] > 0 else 1.0
+        U_glob[:, PRIMARY_IDX["EX+"]] = ux_cqc * sgn_x
+        U_glob[:, PRIMARY_IDX["EX-"]] = -U_glob[:, PRIMARY_IDX["EX+"]]
+        U_glob[:, PRIMARY_IDX["EZ+"]] = uz_cqc * sgn_z
+        U_glob[:, PRIMARY_IDX["EZ-"]] = -U_glob[:, PRIMARY_IDX["EZ+"]]
+
     # Apply Nodal Seismic Story Forces (EX+, EX-, EZ+, EZ-) — Pass 1 with Ax = 1.0
     active_seismic_forces: dict[str, tuple[float, float]] = {}
     if lg.seismic_summary is not None:
@@ -912,6 +1194,12 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
 
     # NSCP 2015 Sec. 208.5.3 Dynamic Modal & Response Spectrum Analysis (CQC)
     rsa_summary: ResponseSpectrumSummary | None = None
+    rsa_modal_payload: dict | None = None
+    rsa_modal_active = False
+    U_modes_x: np.ndarray | None = None
+    U_modes_z: np.ndarray | None = None
+    F_modes_x: np.ndarray | None = None
+    F_modes_z: np.ndarray | None = None
     is_vert_irregular = False
     precomputed_rsa: tuple[np.ndarray, np.ndarray, list[list[int]], list[list[int]], list] | None = None
     has_seismic_stories = bool(lg.seismic_summary is not None and lg.seismic_summary.stories)
@@ -950,7 +1238,7 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
             U_f = solver_fac.solve(F_f)
 
         try:
-            rsa_summary, dyn_forces = compute_response_spectrum_summary(
+            res_rsa = compute_response_spectrum_summary(
                 K_ff,
                 free_dofs,
                 n_dof,
@@ -960,8 +1248,14 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
                 lg.seismic,
                 is_irregular=is_vert_irregular,
                 precomputed_unit_disps=precomputed_rsa,
+                return_modal_payload=True,
             )
-            # When Dynamic RSA is enabled, drive EX+/EX-/EZ+/EZ- with CQC-scaled dynamic story forces
+            if len(res_rsa) == 3:
+                rsa_summary, dyn_forces, rsa_modal_payload = res_rsa
+            else:
+                rsa_summary, dyn_forces = res_rsa
+                rsa_modal_payload = None
+
             if lg.seismic.use_response_spectrum:
                 if not dyn_forces or rsa_summary is None:
                     raise ValueError(
@@ -970,26 +1264,33 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
                 active_seismic_forces = dict(dyn_forces)
                 _apply_seismic_story_forces(active_seismic_forces)
                 F_f = F_glob[free_dofs, :]
-                lat_rsa = [PRIMARY_IDX["EX+"], PRIMARY_IDX["EX-"], PRIMARY_IDX["EZ+"], PRIMARY_IDX["EZ-"]]
-                U_f[:, lat_rsa] = solver_fac.solve(F_f[:, lat_rsa])
+                if rsa_modal_payload is not None:
+                    U_modes_x, U_modes_z, F_modes_x, F_modes_z = _solve_rsa_modal_system(rsa_modal_payload)
+                    rsa_modal_active = True
+                else:
+                    lat_rsa = [PRIMARY_IDX["EX+"], PRIMARY_IDX["EX-"], PRIMARY_IDX["EZ+"], PRIMARY_IDX["EZ-"]]
+                    U_f[:, lat_rsa] = solver_fac.solve(F_f[:, lat_rsa])
         except Exception as exc:
             if lg.seismic.use_response_spectrum:
                 raise ValueError(
                     f"Dynamic Response Spectrum Analysis (NSCP Sec. 208.5.3) failed: {exc}"
                 ) from exc
             rsa_summary = None
+            rsa_modal_payload = None
     else:
         U_f = solver_fac.solve(F_f)
 
     U_glob = np.zeros((n_dof, n_prim), dtype=float)
     U_glob[free_dofs, :] = U_f
+    if rsa_modal_active and rsa_modal_payload is not None and U_modes_x is not None and U_modes_z is not None:
+        _update_u_glob_from_rsa(U_modes_x, U_modes_z, rsa_modal_payload)
 
     # NSCP 2015 Sec. 208.5.6 Eq. 208-18: Torsional Amplification Factor Ax
     # Check Delta_max / Delta_avg per diaphragm; if > 1.20, amplify M_ta by Ax = min(3.0, (ratio/1.2)^2)
     # and re-solve EX+/EX-/EZ+/EZ- BEFORE P-Delta so member demands & drifts reflect true amplified torsion.
+    ax_map: dict[str, tuple[float, float]] = {}
     torsional_ax_by_floor: dict[str, dict[str, float]] = {}
     if lg.seismic_summary is not None and lg.seismic_summary.stories:
-        ax_map: dict[str, tuple[float, float]] = {}
         needs_ax_resolve = False
         for st in lg.seismic_summary.stories:
             lvl_nodes = [
@@ -1025,7 +1326,7 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
             # NSCP 2015 Sec. 208.5.3.5: Torsional irregularity requires 100% static base-shear
             # scaling for Dynamic RSA (instead of 90% regular scaling).
             if lg.seismic.use_response_spectrum and not is_vert_irregular:
-                rsa_summary, dyn_forces_irr = compute_response_spectrum_summary(
+                res_irr = compute_response_spectrum_summary(
                     K_ff,
                     free_dofs,
                     n_dof,
@@ -1035,21 +1336,32 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
                     lg.seismic,
                     is_irregular=True,
                     precomputed_unit_disps=precomputed_rsa,
+                    return_modal_payload=True,
                 )
+                if len(res_irr) == 3:
+                    rsa_summary, dyn_forces_irr, rsa_modal_payload = res_irr
+                else:
+                    rsa_summary, dyn_forces_irr = res_irr
                 if dyn_forces_irr:
                     active_seismic_forces = dict(dyn_forces_irr)
             _apply_seismic_story_forces(active_seismic_forces, ax_map=ax_map)
             F_f = F_glob[free_dofs, :]
-            lat_indices = [
-                PRIMARY_IDX["EX+"],
-                PRIMARY_IDX["EX-"],
-                PRIMARY_IDX["EZ+"],
-                PRIMARY_IDX["EZ-"],
-            ]
-            u_lat_ax = solver_fac.solve(F_f[:, lat_indices])
-            if np.all(np.isfinite(u_lat_ax)):
-                for col_pos, p_idx in enumerate(lat_indices):
-                    U_glob[free_dofs, p_idx] = u_lat_ax[:, col_pos]
+            if rsa_modal_active and rsa_modal_payload is not None:
+                U_modes_x, U_modes_z, F_modes_x, F_modes_z = _solve_rsa_modal_system(
+                    rsa_modal_payload, ax_map=ax_map
+                )
+                _update_u_glob_from_rsa(U_modes_x, U_modes_z, rsa_modal_payload)
+            else:
+                lat_indices = [
+                    PRIMARY_IDX["EX+"],
+                    PRIMARY_IDX["EX-"],
+                    PRIMARY_IDX["EZ+"],
+                    PRIMARY_IDX["EZ-"],
+                ]
+                u_lat_ax = solver_fac.solve(F_f[:, lat_indices])
+                if np.all(np.isfinite(u_lat_ax)):
+                    for col_pos, p_idx in enumerate(lat_indices):
+                        U_glob[free_dofs, p_idx] = u_lat_ax[:, col_pos]
 
     # Optional P-Delta second-order geometric stiffness [K + K_G] (NSCP 2015 Sec. 208.10.3 / 406.6.4.4)
     pdelta_applied = False
@@ -1150,12 +1462,19 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
                             "Upsize columns or reduce gravity load / story height."
                         ) from exc
 
+                pd_rhs = np.ascontiguousarray(F_f[active_idx, :][:, lat_indices_pd], dtype=float)
+                if rsa_modal_active and F_modes_x is not None and F_modes_z is not None:
+                    n_mx_pd = F_modes_x.shape[1]
+                    pd_rhs = np.hstack([
+                        pd_rhs,
+                        np.ascontiguousarray(F_modes_x[free_dofs, :][active_idx, :], dtype=float),
+                        np.ascontiguousarray(F_modes_z[free_dofs, :][active_idx, :], dtype=float),
+                    ])
                 try:
-                    u_act_pd = spla.splu(K_eff_act).solve(
-                        np.ascontiguousarray(F_f[active_idx, :][:, lat_indices_pd], dtype=float)
-                    )
+                    pd_sol = spla.splu(K_eff_act).solve(pd_rhs)
                 except RuntimeError as exc:
                     raise ValueError(f"P-Delta second-order solve failed: {exc}") from exc
+                u_act_pd = pd_sol[:, : len(lat_indices_pd)]
             else:
                 K_eff = K_ff + K_geo[np.ix_(free_dofs, free_dofs)]
                 K_eff_act = K_eff[np.ix_(active_idx, active_idx)]
@@ -1173,10 +1492,19 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
                         "(effective stiffness [K + K_G] is not positive-definite). "
                         "Upsize columns or reduce gravity load / story height."
                     ) from exc
+                pd_rhs = F_f[active_idx, :][:, lat_indices_pd]
+                if rsa_modal_active and F_modes_x is not None and F_modes_z is not None:
+                    n_mx_pd = F_modes_x.shape[1]
+                    pd_rhs = np.hstack([
+                        pd_rhs,
+                        F_modes_x[free_dofs, :][active_idx, :],
+                        F_modes_z[free_dofs, :][active_idx, :],
+                    ])
                 try:
-                    u_act_pd = np.linalg.solve(K_eff_act, F_f[active_idx, :][:, lat_indices_pd])
+                    pd_sol = np.linalg.solve(K_eff_act, pd_rhs)
                 except np.linalg.LinAlgError as exc:
                     raise ValueError(f"P-Delta second-order solve failed: {exc}") from exc
+                u_act_pd = pd_sol[:, : len(lat_indices_pd)]
 
             if not np.all(np.isfinite(u_act_pd)):
                 raise ValueError("P-Delta second-order solve produced non-finite displacements.")
@@ -1184,12 +1512,59 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
             u_lat_pd[active_idx, :] = u_act_pd
             for col_pos, p_idx in enumerate(lat_indices_pd):
                 U_glob[free_dofs, p_idx] = u_lat_pd[:, col_pos]
+            if rsa_modal_active and rsa_modal_payload is not None and F_modes_x is not None and F_modes_z is not None:
+                n_mx_pd = F_modes_x.shape[1]
+                n_mz_pd = F_modes_z.shape[1]
+                u_f_mx = np.zeros((len(free_dofs), n_mx_pd), dtype=float)
+                u_f_mz = np.zeros((len(free_dofs), n_mz_pd), dtype=float)
+                u_f_mx[active_idx, :] = pd_sol[:, len(lat_indices_pd) : len(lat_indices_pd) + n_mx_pd]
+                u_f_mz[active_idx, :] = pd_sol[:, len(lat_indices_pd) + n_mx_pd :]
+                U_modes_x = np.zeros((n_dof, n_mx_pd), dtype=float)
+                U_modes_z = np.zeros((n_dof, n_mz_pd), dtype=float)
+                U_modes_x[free_dofs, :] = u_f_mx
+                U_modes_z[free_dofs, :] = u_f_mz
+                _update_u_glob_from_rsa(U_modes_x, U_modes_z, rsa_modal_payload)
             pdelta_applied = True
+
+    # DSM solver stability classification & conditioning diagnostics
+    active_set = set(active_idx.tolist())
+    pruned_trans_count = sum(
+        1 for pos, dof in enumerate(free_dofs)
+        if pos not in active_set and (dof % 6) in (0, 1, 2)
+    )
+    ill_cond_thresh = max(1e-8, max_diag * (1e-12 if rot_stabilize_pos else 1e-11))
+    if solver_fac.has_nonfinite or not np.all(np.isfinite(U_glob)):
+        solver_stability_status = "UNSTABLE"
+    elif solver_fac.used_reg or pruned_trans_count > 0:
+        solver_stability_status = "MECHANISM_DETECTED"
+    elif solver_fac.min_pivot is not None and solver_fac.min_pivot < ill_cond_thresh:
+        solver_stability_status = "ILL_CONDITIONED"
+    elif rot_stabilize_pos:
+        solver_stability_status = "STABILIZED_ROTATIONAL_DOF"
+    else:
+        solver_stability_status = "STABLE"
+    solver_diagnostics = {
+        "status": solver_stability_status,
+        "used_tikhonov_reg": bool(solver_fac.used_reg),
+        "reg_magnitude": float(solver_fac.reg_magnitude),
+        "rot_stabilized_dofs": int(solver_fac.rot_stabilize_count),
+        "pruned_translational_dofs": int(pruned_trans_count),
+        "min_pivot": float(solver_fac.min_pivot) if solver_fac.min_pivot is not None else None,
+        "max_diag": float(max_diag),
+    }
 
     # Support reactions: R = K * U - F (+ K_G * U_lat for second-order P-Delta equilibrium)
     R_glob = K_glob @ U_glob - F_glob
     if pdelta_applied and K_geo is not None:
         R_glob[:, lat_indices_pd] += K_geo @ U_glob[:, lat_indices_pd]
+    R_modes_x: np.ndarray | None = None
+    R_modes_z: np.ndarray | None = None
+    if rsa_modal_active and U_modes_x is not None and U_modes_z is not None and F_modes_x is not None and F_modes_z is not None:
+        R_modes_x = K_glob @ U_modes_x - F_modes_x
+        R_modes_z = K_glob @ U_modes_z - F_modes_z
+        if pdelta_applied and K_geo is not None:
+            R_modes_x += K_geo @ U_modes_x
+            R_modes_z += K_geo @ U_modes_z
 
     # Primary vertical equilibrium diagnostics
     prim_vert_rxn: dict[str, float] = {}
@@ -1214,34 +1589,38 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
     # For P-Delta lateral cases, include consistent geometric stiffness contribution [k_G] * u_loc
     # so recovered column shears/moments satisfy exact second-order nodal & support equilibrium.
     member_prim_forces: dict[int, np.ndarray] = {}
+    member_modal_forces: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     for ec in elem_cache:
-        u_g = U_glob[ec["dofs"], :]
-        u_loc = ec["T"] @ u_g
-        if ec["released"]:
-            kept = ec["kept"]
-            rel = ec["released"]
-            u_loc_full = u_loc.copy()
-            u_loc_full[rel, :] = -ec["k_rr_inv"] @ (
-                ec["f_fe_raw"][rel, :] + ec["k_rk"] @ u_loc[kept, :]
-            )
-            f_loc = ec["k_loc"] @ u_loc_full + ec["f_fe_raw"]
-            u_eff = u_loc_full
-        else:
-            f_loc = ec["k_loc"] @ u_loc + ec["f_fe_raw"]
-            u_eff = u_loc
+        f_loc = _recover_elem_local_forces(ec, U_glob, ec["f_fe_raw"], include_pdelta=False)
         if pdelta_applied and ec.get("kg_loc") is not None:
-            f_loc[:, lat_indices_pd] += ec["kg_loc"] @ u_eff[:, lat_indices_pd]
+            u_loc_pd = ec["T"] @ U_glob[ec["dofs"], :]
+            if ec["released"]:
+                kept = ec["kept"]
+                rel = ec["released"]
+                u_eff_pd = u_loc_pd.copy()
+                u_eff_pd[rel, :] = -ec["k_rr_inv"] @ (
+                    ec["f_fe_raw"][rel, :] + ec["k_rk"] @ u_loc_pd[kept, :]
+                )
+            else:
+                u_eff_pd = u_loc_pd
+            f_loc[:, lat_indices_pd] += ec["kg_loc"] @ u_eff_pd[:, lat_indices_pd]
         member_prim_forces[ec["member"].member_id] = f_loc
+        if rsa_modal_active and U_modes_x is not None and U_modes_z is not None:
+            f_mx = _recover_elem_local_forces(ec, U_modes_x, include_pdelta=pdelta_applied)
+            f_mz = _recover_elem_local_forces(ec, U_modes_z, include_pdelta=pdelta_applied)
+            member_modal_forces[ec["member"].member_id] = (f_mx, f_mz)
 
     combos = lg.combinations
     lrfd_combos = [c for c in combos if c.design_basis == "LRFD"]
     asd_combos = [c for c in combos if c.design_basis == "ASD"]
 
-    def _build_combo_matrix(combo_list) -> np.ndarray:
+    def _build_combo_matrix(combo_list, zero_seismic: bool = False) -> np.ndarray:
         mat = np.zeros((n_prim, len(combo_list)), dtype=float)
         for j, c in enumerate(combo_list):
             for k, fac in c.factors.items():
                 if k in PRIMARY_IDX:
+                    if zero_seismic and k in ("EX+", "EX-", "EZ+", "EZ-"):
+                        continue
                     mat[PRIMARY_IDX[k], j] = fac
         return mat
 
@@ -1252,48 +1631,103 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
     C_asd = _build_combo_matrix(asd_list)
     C_lrfd = _build_combo_matrix(lrfd_list)
     C_design = _build_combo_matrix(design_combos)
+    C_asd_ns = _build_combo_matrix(asd_list, zero_seismic=True)
+    C_lrfd_ns = _build_combo_matrix(lrfd_list, zero_seismic=True)
+    C_design_ns = _build_combo_matrix(design_combos, zero_seismic=True)
     asd_names = [c.name for c in asd_list]
     lrfd_names = [c.name for c in lrfd_list]
     design_names = [c.name for c in design_combos]
     n_design = len(design_combos)
 
-    # --- Support Reaction Envelopes (Vectorized) ---
+    if rsa_modal_active and rsa_modal_payload is not None:
+        rho_x = rsa_modal_payload["X"]["cqc_rho"]
+        scale_x = float(rsa_modal_payload["X"]["scale_factor"])
+        rho_z = rsa_modal_payload["Z"]["cqc_rho"]
+        scale_z = float(rsa_modal_payload["Z"]["scale_factor"])
+        sx_s_asd = C_asd[PRIMARY_IDX["EX+"], :] - C_asd[PRIMARY_IDX["EX-"], :]
+        sz_s_asd = C_asd[PRIMARY_IDX["EZ+"], :] - C_asd[PRIMARY_IDX["EZ-"], :]
+        sx_s_lrfd = C_lrfd[PRIMARY_IDX["EX+"], :] - C_lrfd[PRIMARY_IDX["EX-"], :]
+        sz_s_lrfd = C_lrfd[PRIMARY_IDX["EZ+"], :] - C_lrfd[PRIMARY_IDX["EZ-"], :]
+        sx_a_lrfd = np.abs(C_lrfd[PRIMARY_IDX["EX+"], :]) + np.abs(C_lrfd[PRIMARY_IDX["EX-"], :])
+        sz_a_lrfd = np.abs(C_lrfd[PRIMARY_IDX["EZ+"], :]) + np.abs(C_lrfd[PRIMARY_IDX["EZ-"], :])
+        sx_s_des = C_design[PRIMARY_IDX["EX+"], :] - C_design[PRIMARY_IDX["EX-"], :]
+        sz_s_des = C_design[PRIMARY_IDX["EZ+"], :] - C_design[PRIMARY_IDX["EZ-"], :]
+        sx_a_des = np.abs(C_design[PRIMARY_IDX["EX+"], :]) + np.abs(C_design[PRIMARY_IDX["EX-"], :])
+        sz_a_des = np.abs(C_design[PRIMARY_IDX["EZ+"], :]) + np.abs(C_design[PRIMARY_IDX["EZ-"], :])
+
+    # --- Support Reaction Envelopes (Vectorized; per-mode CQC when Dynamic RSA is active) ---
     support_envelopes: list[SupportReactionEnvelope] = []
     for n in support_nodes:
         b = node_idx[n.node_id] * 6
         r_node_prim = R_glob[b : b + 6, :]  # (6, 11)
+        if rsa_modal_active and R_modes_x is not None and R_modes_z is not None:
+            rx_cqc = cqc_combine_matrix(R_modes_x[b : b + 6, :], rho_x, scale=scale_x)
+            rz_cqc = cqc_combine_matrix(R_modes_z[b : b + 6, :], rho_z, scale=scale_z)
+            if len(asd_list) > 0:
+                r_asd_fy = (r_node_prim[1, :] @ C_asd_ns) + sx_s_asd * rx_cqc[1] + sz_s_asd * rz_cqc[1]
+                idx_max_asd = int(np.argmax(r_asd_fy))
+                max_asd_fy = float(r_asd_fy[idx_max_asd])
+                min_asd_fy = float(np.min(r_asd_fy))
+                gov_asd = asd_names[idx_max_asd]
+            else:
+                max_asd_fy = 0.0
+                min_asd_fy = 0.0
+                gov_asd = ""
 
-        if len(asd_list) > 0:
-            r_asd_fy = r_node_prim[1, :] @ C_asd
-            idx_max_asd = int(np.argmax(r_asd_fy))
-            max_asd_fy = float(r_asd_fy[idx_max_asd])
-            min_asd_fy = float(np.min(r_asd_fy))
-            gov_asd = asd_names[idx_max_asd]
-        else:
-            max_asd_fy = 0.0
-            min_asd_fy = 0.0
-            gov_asd = ""
-
-        if len(lrfd_list) > 0:
-            r_lrfd_all = r_node_prim @ C_lrfd  # (6, n_lrfd)
-            r_lrfd_pu = r_lrfd_all[1, :]
-            idx_max_lrfd = int(np.argmax(r_lrfd_pu))
-            peak_pu = float(r_lrfd_pu[idx_max_lrfd])
-            if peak_pu > 0.0:
-                max_lrfd_pu = peak_pu
-                gov_lrfd = lrfd_names[idx_max_lrfd]
+            if len(lrfd_list) > 0:
+                r_ns_lrfd = r_node_prim @ C_lrfd_ns
+                r_lrfd_pu = r_ns_lrfd[1, :] + sx_s_lrfd * rx_cqc[1] + sz_s_lrfd * rz_cqc[1]
+                idx_max_lrfd = int(np.argmax(r_lrfd_pu))
+                peak_pu = float(r_lrfd_pu[idx_max_lrfd])
+                if peak_pu > 0.0:
+                    max_lrfd_pu = peak_pu
+                    gov_lrfd = lrfd_names[idx_max_lrfd]
+                else:
+                    max_lrfd_pu = 0.0
+                    gov_lrfd = ""
+                max_lrfd_mx = float(np.max(np.abs(r_ns_lrfd[3, :]) + sx_a_lrfd * rx_cqc[3] + sz_a_lrfd * rz_cqc[3]))
+                max_lrfd_mz = float(np.max(np.abs(r_ns_lrfd[5, :]) + sx_a_lrfd * rx_cqc[5] + sz_a_lrfd * rz_cqc[5]))
+                rx_comb = np.abs(r_ns_lrfd[0, :]) + sx_a_lrfd * rx_cqc[0] + sz_a_lrfd * rz_cqc[0]
+                rz_comb = np.abs(r_ns_lrfd[2, :]) + sx_a_lrfd * rx_cqc[2] + sz_a_lrfd * rz_cqc[2]
+                max_lrfd_v = float(np.max(np.hypot(rx_comb, rz_comb)))
             else:
                 max_lrfd_pu = 0.0
+                max_lrfd_mx = 0.0
+                max_lrfd_mz = 0.0
+                max_lrfd_v = 0.0
                 gov_lrfd = ""
-            max_lrfd_mx = float(np.max(np.abs(r_lrfd_all[3, :])))
-            max_lrfd_mz = float(np.max(np.abs(r_lrfd_all[5, :])))
-            max_lrfd_v = float(np.max(np.hypot(r_lrfd_all[0, :], r_lrfd_all[2, :])))
         else:
-            max_lrfd_pu = 0.0
-            max_lrfd_mx = 0.0
-            max_lrfd_mz = 0.0
-            max_lrfd_v = 0.0
-            gov_lrfd = ""
+            if len(asd_list) > 0:
+                r_asd_fy = r_node_prim[1, :] @ C_asd
+                idx_max_asd = int(np.argmax(r_asd_fy))
+                max_asd_fy = float(r_asd_fy[idx_max_asd])
+                min_asd_fy = float(np.min(r_asd_fy))
+                gov_asd = asd_names[idx_max_asd]
+            else:
+                max_asd_fy = 0.0
+                min_asd_fy = 0.0
+                gov_asd = ""
+
+            if len(lrfd_list) > 0:
+                r_lrfd_all = r_node_prim @ C_lrfd  # (6, n_lrfd)
+                r_lrfd_pu = r_lrfd_all[1, :]
+                idx_max_lrfd = int(np.argmax(r_lrfd_pu))
+                peak_pu = float(r_lrfd_pu[idx_max_lrfd])
+                if peak_pu > 0.0:
+                    max_lrfd_pu = peak_pu
+                    gov_lrfd = lrfd_names[idx_max_lrfd]
+                else:
+                    max_lrfd_pu = 0.0
+                    gov_lrfd = ""
+                max_lrfd_mx = float(np.max(np.abs(r_lrfd_all[3, :])))
+                max_lrfd_mz = float(np.max(np.abs(r_lrfd_all[5, :])))
+                max_lrfd_v = float(np.max(np.hypot(r_lrfd_all[0, :], r_lrfd_all[2, :])))
+            else:
+                max_lrfd_pu = 0.0
+                max_lrfd_mx = 0.0
+                max_lrfd_mz = 0.0
+                max_lrfd_v = 0.0
+                gov_lrfd = ""
 
         support_envelopes.append(
             SupportReactionEnvelope(
@@ -1311,7 +1745,7 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
             )
         )
 
-    # --- Member Force Envelopes (LRFD, Vectorized) ---
+    # --- Member Force Envelopes (LRFD; exact analytical beam extrema & per-mode RSA CQC) ---
     beam_envelopes: dict[int, BeamForceEnvelope] = {}
     column_envelopes: dict[int, ColumnForceEnvelope] = {}
     s_frac = np.arange(1, 20, dtype=float) / 20.0
@@ -1323,14 +1757,48 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
         if m.member_type == "column":
             env = ColumnForceEnvelope(member_id=m.member_id, pu_min_kn=1e18)
             if n_design > 0:
-                fc_all = f_prim @ C_design  # (12, n_design)
-                pu_arr = 0.5 * (fc_all[0, :] - fc_all[6, :])
-                mux_arr = np.maximum(np.abs(fc_all[5, :]), np.abs(fc_all[11, :]))
-                muy_arr = np.maximum(np.abs(fc_all[4, :]), np.abs(fc_all[10, :]))
-                vu_arr = np.maximum(
-                    np.hypot(fc_all[1, :], fc_all[2, :]),
-                    np.hypot(fc_all[7, :], fc_all[8, :]),
-                )
+                if rsa_modal_active and m.member_id in member_modal_forces:
+                    f_mx, f_mz = member_modal_forces[m.member_id]
+                    fc_ns = f_prim @ C_design_ns
+                    pu_cqc_x = float(cqc_combine_matrix(0.5 * (f_mx[0, :] - f_mx[6, :]), rho_x, scale=scale_x))
+                    pu_cqc_z = float(cqc_combine_matrix(0.5 * (f_mz[0, :] - f_mz[6, :]), rho_z, scale=scale_z))
+                    pu_arr = 0.5 * (fc_ns[0, :] - fc_ns[6, :]) + sx_s_des * pu_cqc_x + sz_s_des * pu_cqc_z
+
+                    mx_i_x = float(cqc_combine_matrix(f_mx[5, :], rho_x, scale=scale_x))
+                    mx_j_x = float(cqc_combine_matrix(f_mx[11, :], rho_x, scale=scale_x))
+                    mx_i_z = float(cqc_combine_matrix(f_mz[5, :], rho_z, scale=scale_z))
+                    mx_j_z = float(cqc_combine_matrix(f_mz[11, :], rho_z, scale=scale_z))
+                    mux_arr = np.maximum(
+                        np.abs(fc_ns[5, :]) + sx_a_des * mx_i_x + sz_a_des * mx_i_z,
+                        np.abs(fc_ns[11, :]) + sx_a_des * mx_j_x + sz_a_des * mx_j_z,
+                    )
+
+                    my_i_x = float(cqc_combine_matrix(f_mx[4, :], rho_x, scale=scale_x))
+                    my_j_x = float(cqc_combine_matrix(f_mx[10, :], rho_x, scale=scale_x))
+                    my_i_z = float(cqc_combine_matrix(f_mz[4, :], rho_z, scale=scale_z))
+                    my_j_z = float(cqc_combine_matrix(f_mz[10, :], rho_z, scale=scale_z))
+                    muy_arr = np.maximum(
+                        np.abs(fc_ns[4, :]) + sx_a_des * my_i_x + sz_a_des * my_i_z,
+                        np.abs(fc_ns[10, :]) + sx_a_des * my_j_x + sz_a_des * my_j_z,
+                    )
+
+                    v_i_x = float(cqc_combine_matrix(np.hypot(f_mx[1, :], f_mx[2, :]), rho_x, scale=scale_x))
+                    v_j_x = float(cqc_combine_matrix(np.hypot(f_mx[7, :], f_mx[8, :]), rho_x, scale=scale_x))
+                    v_i_z = float(cqc_combine_matrix(np.hypot(f_mz[1, :], f_mz[2, :]), rho_z, scale=scale_z))
+                    v_j_z = float(cqc_combine_matrix(np.hypot(f_mz[7, :], f_mz[8, :]), rho_z, scale=scale_z))
+                    vu_arr = np.maximum(
+                        np.hypot(fc_ns[1, :], fc_ns[2, :]) + sx_a_des * v_i_x + sz_a_des * v_i_z,
+                        np.hypot(fc_ns[7, :], fc_ns[8, :]) + sx_a_des * v_j_x + sz_a_des * v_j_z,
+                    )
+                else:
+                    fc_all = f_prim @ C_design  # (12, n_design)
+                    pu_arr = 0.5 * (fc_all[0, :] - fc_all[6, :])
+                    mux_arr = np.maximum(np.abs(fc_all[5, :]), np.abs(fc_all[11, :]))
+                    muy_arr = np.maximum(np.abs(fc_all[4, :]), np.abs(fc_all[10, :]))
+                    vu_arr = np.maximum(
+                        np.hypot(fc_all[1, :], fc_all[2, :]),
+                        np.hypot(fc_all[7, :], fc_all[8, :]),
+                    )
                 score_arr = np.abs(pu_arr) * 0.05 + mux_arr + muy_arr
                 pu_list = np.round(pu_arr, 3).tolist()
                 mux_list = np.round(mux_arr, 3).tolist()
@@ -1360,39 +1828,46 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
         else:
             env_b = BeamForceEnvelope(member_id=m.member_id)
             if n_design > 0:
-                fb_all = f_prim @ C_design  # (12, n_design)
-                mu_start_arr = np.abs(fb_all[5, :])
-                mu_end_arr = np.abs(fb_all[11, :])
-                vu_arr = np.maximum(np.abs(fb_all[1, :]), np.abs(fb_all[7, :]))
-
-                xs = ec["length"] * s_frac  # (19,)
-                m_load_prim = np.zeros((19, n_prim), dtype=float)
                 wy_segs = ec["wy_segs"]
-                for g_key in sag_load_keys:
-                    segs = wy_segs[g_key]
-                    if not segs:
-                        continue
-                    g_col = PRIMARY_IDX[g_key]
-                    m_case = m_load_prim[:, g_col]
-                    for d1, d2, wy1, wy2 in segs:
-                        if d2 <= d1:
-                            continue
-                        mask = xs > d1
-                        if not np.any(mask):
-                            continue
-                        xm = xs[mask]
-                        x_hi = np.minimum(xm, d2)
-                        seg_len = x_hi - d1
-                        t_hi = seg_len / (d2 - d1)
-                        w_hi = wy1 + t_hi * (wy2 - wy1)
-                        area_rect = wy1 * seg_len
-                        arm_rect = xm - (d1 + 0.5 * seg_len)
-                        area_tri = 0.5 * (w_hi - wy1) * seg_len
-                        arm_tri = xm - (d1 + (2.0 / 3.0) * seg_len)
-                        m_case[mask] += area_rect * arm_rect + area_tri * arm_tri
+                if rsa_modal_active and m.member_id in member_modal_forces:
+                    f_mx, f_mz = member_modal_forces[m.member_id]
+                    fb_ns = f_prim @ C_design_ns
+                    m_i_x = float(cqc_combine_matrix(f_mx[5, :], rho_x, scale=scale_x))
+                    m_j_x = float(cqc_combine_matrix(f_mx[11, :], rho_x, scale=scale_x))
+                    m_i_z = float(cqc_combine_matrix(f_mz[5, :], rho_z, scale=scale_z))
+                    m_j_z = float(cqc_combine_matrix(f_mz[11, :], rho_z, scale=scale_z))
+                    mu_start_arr = np.abs(fb_ns[5, :]) + sx_a_des * m_i_x + sz_a_des * m_i_z
+                    mu_end_arr = np.abs(fb_ns[11, :]) + sx_a_des * m_j_x + sz_a_des * m_j_z
 
-                m_sag = -fb_all[5:6, :] + np.outer(xs, fb_all[1, :]) + (m_load_prim @ C_design)
-                mu_pos_arr = np.maximum(0.0, np.max(m_sag, axis=0))
+                    v_i_x = float(cqc_combine_matrix(f_mx[1, :], rho_x, scale=scale_x))
+                    v_j_x = float(cqc_combine_matrix(f_mx[7, :], rho_x, scale=scale_x))
+                    v_i_z = float(cqc_combine_matrix(f_mz[1, :], rho_z, scale=scale_z))
+                    v_j_z = float(cqc_combine_matrix(f_mz[7, :], rho_z, scale=scale_z))
+                    vu_end_rsa = np.maximum(
+                        np.abs(fb_ns[1, :]) + sx_a_des * v_i_x + sz_a_des * v_i_z,
+                        np.abs(fb_ns[7, :]) + sx_a_des * v_j_x + sz_a_des * v_j_z,
+                    )
+
+                    mu_pos_exact_ns, vu_exact_ns = _compute_beam_exact_extrema(
+                        ec["length"], wy_segs, fb_ns, C_design_ns, sag_load_keys, n_prim, PRIMARY_IDX
+                    )
+                    xs = ec["length"] * s_frac
+                    m_load_prim = _eval_wy_load_moment_matrix(xs, wy_segs, sag_load_keys, n_prim, PRIMARY_IDX)
+                    m_sag_ns = -fb_ns[5:6, :] + np.outer(xs, fb_ns[1, :]) + (m_load_prim @ C_design_ns)
+                    m_sag_modes_x = -f_mx[5:6, :] + np.outer(xs, f_mx[1, :])
+                    m_sag_modes_z = -f_mz[5:6, :] + np.outer(xs, f_mz[1, :])
+                    m_sag_cqc_x = cqc_combine_matrix(m_sag_modes_x, rho_x, scale=scale_x)[:, None]
+                    m_sag_cqc_z = cqc_combine_matrix(m_sag_modes_z, rho_z, scale=scale_z)[:, None]
+                    m_sag_grid_rsa = m_sag_ns + (m_sag_cqc_x * sx_a_des[None, :]) + (m_sag_cqc_z * sz_a_des[None, :])
+                    mu_pos_arr = np.maximum(mu_pos_exact_ns, np.max(m_sag_grid_rsa, axis=0))
+                    vu_arr = np.maximum(vu_exact_ns, vu_end_rsa)
+                else:
+                    fb_all = f_prim @ C_design  # (12, n_design)
+                    mu_start_arr = np.abs(fb_all[5, :])
+                    mu_end_arr = np.abs(fb_all[11, :])
+                    mu_pos_arr, vu_arr = _compute_beam_exact_extrema(
+                        ec["length"], wy_segs, fb_all, C_design, sag_load_keys, n_prim, PRIMARY_IDX
+                    )
 
                 env_b.mu_neg_start_knm = max(0.0, float(np.max(mu_start_arr)))
                 env_b.mu_neg_end_knm = max(0.0, float(np.max(mu_end_arr)))
@@ -1414,6 +1889,8 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
         primary_vertical_applied_kn={k: round(v, 3) for k, v in applied_vert.items()},
         response_spectrum_summary=rsa_summary,
         torsional_ax_by_floor=torsional_ax_by_floor,
+        solver_stability_status=solver_stability_status,
+        solver_diagnostics=solver_diagnostics,
     )
 
 
