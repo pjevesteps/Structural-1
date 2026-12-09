@@ -116,6 +116,8 @@ class AnalysisResults:
     support_reactions: list[SupportReactionEnvelope]
     beam_envelopes: dict[int, BeamForceEnvelope]
     column_envelopes: dict[int, ColumnForceEnvelope]
+    # Primary elastic displacements (mm) for gravity/wind/seismic cases: case_key -> node_id -> (dx, dy, dz)
+    case_displacements_mm: dict[str, dict[int, tuple[float, float, float]]] = field(default_factory=dict)
     # Primary gravity equilibrium diagnostics (DL / LL / LR total vertical reactions in kN)
     primary_vertical_reactions_kn: dict[str, float] = field(default_factory=dict)
     primary_vertical_applied_kn: dict[str, float] = field(default_factory=dict)
@@ -1657,17 +1659,24 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
         total_fy = sum(float(R_glob[node_idx[n.node_id] * 6 + 1, c_idx]) for n in support_nodes)
         prim_vert_rxn[key] = round(total_fy, 3)
 
-    # Elastic displacements (mm) for EX+ and EZ+
+    # Elastic displacements (mm) for EX+ and EZ+ (plus full case_displacements_mm for V&V parity)
     seismic_disps: dict[str, dict[int, tuple[float, float, float]]] = {"EX+": {}, "EZ+": {}}
-    for key in ("EX+", "EZ+"):
+    case_disps: dict[str, dict[int, tuple[float, float, float]]] = {
+        k: {} for k in ("DL", "LL", "LR", "EX+", "EZ+", "WX+", "WZ+")
+    }
+    for key in case_disps:
         c_idx = PRIMARY_IDX[key]
+        target = case_disps[key]
         for n in nodes:
             b = node_idx[n.node_id] * 6
-            seismic_disps[key][n.node_id] = (
+            disp_t = (
                 float(U_glob[b + 0, c_idx]) * 1000.0,
                 float(U_glob[b + 1, c_idx]) * 1000.0,
                 float(U_glob[b + 2, c_idx]) * 1000.0,
             )
+            target[n.node_id] = disp_t
+            if key in seismic_disps:
+                seismic_disps[key][n.node_id] = disp_t
 
     # Recover member local end forces for all 11 primary cases: shape (12, 11) per member
     # For P-Delta lateral cases, include consistent geometric stiffness contribution [k_G] * u_loc
@@ -1984,6 +1993,7 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
 
     return AnalysisResults(
         seismic_displacements_mm=seismic_disps,
+        case_displacements_mm=case_disps,
         support_reactions=support_envelopes,
         beam_envelopes=beam_envelopes,
         column_envelopes=column_envelopes,

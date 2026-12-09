@@ -1,0 +1,3 @@
+# Optional development / verification dependencies (never required in production runtime)
+PyNiteFEA>=1.0.0
+prettytable>=3.9.0
