@@ -136,6 +136,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
   const fileInputRef = useRef(null);
   const benchmarkInputRef = useRef(null);
   const overrideModalRef = useRef(null);
+  const calcTraceModalRef = useRef(null);
   const orbitRef = useRef({ dragging: false, moved: false, lastX: 0, lastY: 0 });
   const projectedRef = useRef([]);
 
@@ -147,6 +148,11 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
   const [overrideReason, setOverrideReason] = useState("");
   const [overrideError, setOverrideError] = useState("");
   useDialogA11y(overrideModalOpen, () => setOverrideModalOpen(false), overrideModalRef);
+  const [calcTraceOpen, setCalcTraceOpen] = useState(false);
+  const [calcTraceLoading, setCalcTraceLoading] = useState(false);
+  const [calcTraceError, setCalcTraceError] = useState("");
+  const [calcTraceData, setCalcTraceData] = useState(null);
+  useDialogA11y(calcTraceOpen, () => setCalcTraceOpen(false), calcTraceModalRef);
   const [benchmarkResult, setBenchmarkResult] = useState(null);
   const [pinningKey, setPinningKey] = useState("");
   const [notice, setNotice] = useState("");
@@ -810,6 +816,23 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
     } finally {
       setBusy(false);
       setBusyStage("");
+    }
+  }
+
+  async function openCalcTrace(elementType, elementId) {
+    setCalcTraceOpen(true);
+    setCalcTraceLoading(true);
+    setCalcTraceError("");
+    setCalcTraceData(null);
+    try {
+      const data = await apiJson(
+        `/api/projects/${pid}/design/calculation-trace/${encodeURIComponent(elementType)}/${encodeURIComponent(String(elementId))}`
+      );
+      setCalcTraceData(data);
+    } catch (traceErr) {
+      setCalcTraceError(traceErr.message || "Failed to load calculation trace.");
+    } finally {
+      setCalcTraceLoading(false);
     }
   }
 
@@ -1620,6 +1643,13 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                         >
                           {selectedBeam.status} · DCR {selectedBeam.governing_dcr.toFixed(2)}
                         </span>
+                        <button
+                          type="button"
+                          className="secondary mini"
+                          onClick={() => openCalcTrace("beam", selectedBeam.member_id)}
+                        >
+                          Calc Trace
+                        </button>
                       </div>
                       <div className="design-inspect-grid">
                         <span>
@@ -1656,6 +1686,13 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                         >
                           {selectedCol.status} · P-M DCR {selectedCol.pm_dcr.toFixed(2)}
                         </span>
+                        <button
+                          type="button"
+                          className="secondary mini"
+                          onClick={() => openCalcTrace("column", selectedCol.member_id)}
+                        >
+                          Calc Trace
+                        </button>
                       </div>
                       <div className="design-inspect-grid">
                         <span>
@@ -2194,34 +2231,46 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                             </span>
                           </td>
                           <td>
-                            <button
-                              type="button"
-                              className="secondary mini"
-                              disabled={busy || isReadOnly || Boolean(pinningKey)}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handlePinToObo(
-                                  pk,
-                                  `Beam M${b.member_id} (${b.section_id} · ${b.floor_level})`,
-                                  `${b.width_mm}×${b.depth_mm}mm · Mu(-/+/-) ${b.mu_neg_start_knm.toFixed(1)}/${b.mu_pos_mid_knm.toFixed(1)}/${b.mu_neg_end_knm.toFixed(1)} kNm · Vu ${b.vu_max_kn.toFixed(1)} kN · Top ${b.bars_top_start} / Bot ${b.bars_bot_mid} · DCR ${b.governing_dcr.toFixed(2)}`,
-                                  {
-                                    title: `Beam M${b.member_id} · ${b.section_id}`,
-                                    subtitle: `${b.floor_level} · ${b.width_mm} × ${b.depth_mm} mm · DCR ${b.governing_dcr.toFixed(2)}`,
-                                    status: b.status,
-                                    rows: [
-                                      ["Mu (-Start / +Mid / -End)", `${b.mu_neg_start_knm.toFixed(1)} / ${b.mu_pos_mid_knm.toFixed(1)} / ${b.mu_neg_end_knm.toFixed(1)} kNm`],
-                                      ["Vu Max", `${b.vu_max_kn.toFixed(1)} kN`],
-                                      ["Top Bars (Start / End)", `${b.bars_top_start} / ${b.bars_top_end}`],
-                                      ["Bottom Bars (Mid)", b.bars_bot_mid],
-                                      ["Stirrups (Supp / Mid)", `${b.stirrups_support} | ${b.stirrups_midspan}`],
-                                      ["Governing DCR", b.governing_dcr.toFixed(2)],
-                                    ],
-                                  }
-                                );
-                              }}
-                            >
-                              {pinningKey === pk ? "..." : "Pin to OBO"}
-                            </button>
+                            <div style={{ display: "inline-flex", gap: 4 }}>
+                              <button
+                                type="button"
+                                className="secondary mini"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openCalcTrace("beam", b.member_id);
+                                }}
+                              >
+                                Calc Trace
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary mini"
+                                disabled={busy || isReadOnly || Boolean(pinningKey)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handlePinToObo(
+                                    pk,
+                                    `Beam M${b.member_id} (${b.section_id} · ${b.floor_level})`,
+                                    `${b.width_mm}×${b.depth_mm}mm · Mu(-/+/-) ${b.mu_neg_start_knm.toFixed(1)}/${b.mu_pos_mid_knm.toFixed(1)}/${b.mu_neg_end_knm.toFixed(1)} kNm · Vu ${b.vu_max_kn.toFixed(1)} kN · Top ${b.bars_top_start} / Bot ${b.bars_bot_mid} · DCR ${b.governing_dcr.toFixed(2)}`,
+                                    {
+                                      title: `Beam M${b.member_id} · ${b.section_id}`,
+                                      subtitle: `${b.floor_level} · ${b.width_mm} × ${b.depth_mm} mm · DCR ${b.governing_dcr.toFixed(2)}`,
+                                      status: b.status,
+                                      rows: [
+                                        ["Mu (-Start / +Mid / -End)", `${b.mu_neg_start_knm.toFixed(1)} / ${b.mu_pos_mid_knm.toFixed(1)} / ${b.mu_neg_end_knm.toFixed(1)} kNm`],
+                                        ["Vu Max", `${b.vu_max_kn.toFixed(1)} kN`],
+                                        ["Top Bars (Start / End)", `${b.bars_top_start} / ${b.bars_top_end}`],
+                                        ["Bottom Bars (Mid)", b.bars_bot_mid],
+                                        ["Stirrups (Supp / Mid)", `${b.stirrups_support} | ${b.stirrups_midspan}`],
+                                        ["Governing DCR", b.governing_dcr.toFixed(2)],
+                                      ],
+                                    }
+                                  );
+                                }}
+                              >
+                                {pinningKey === pk ? "..." : "Pin to OBO"}
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -2359,33 +2408,45 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                             </span>
                           </td>
                           <td>
-                            <button
-                              type="button"
-                              className="secondary mini"
-                              disabled={busy || isReadOnly || Boolean(pinningKey)}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handlePinToObo(
-                                  pk,
-                                  `Column M${c.member_id} (${c.section_id} · ${c.floor_level})`,
-                                  `${c.width_mm}×${c.depth_mm}mm · Pu ${c.pu_max_kn.toFixed(1)} kN · Mux/Muy ${c.mux_max_knm.toFixed(1)}/${c.muy_max_knm.toFixed(1)} kNm · ${c.main_bars} · DCR ${c.governing_dcr.toFixed(2)}`,
-                                  {
-                                    title: `Column M${c.member_id} · ${c.section_id}`,
-                                    subtitle: `${c.floor_level} · ${c.width_mm} × ${c.depth_mm} mm · P-M DCR ${c.pm_dcr.toFixed(2)}`,
-                                    status: c.status,
-                                    rows: [
-                                      ["Pu Max", `${c.pu_max_kn.toFixed(1)} kN`],
-                                      ["Mux / Muy", `${c.mux_max_knm.toFixed(1)} / ${c.muy_max_knm.toFixed(1)} kNm`],
-                                      ["Main Longitudinal Bars", `${c.main_bars} (ρ=${(c.rho_provided * 100).toFixed(2)}%)`],
-                                      ["Ties (Conf / Mid)", `${c.ties_confined} | ${c.ties_mid}`],
-                                      ["Governing DCR", c.governing_dcr.toFixed(2)],
-                                    ],
-                                  }
-                                );
-                              }}
-                            >
-                              {pinningKey === pk ? "..." : "Pin to OBO"}
-                            </button>
+                            <div style={{ display: "inline-flex", gap: 4 }}>
+                              <button
+                                type="button"
+                                className="secondary mini"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openCalcTrace("column", c.member_id);
+                                }}
+                              >
+                                Calc Trace
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary mini"
+                                disabled={busy || isReadOnly || Boolean(pinningKey)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handlePinToObo(
+                                    pk,
+                                    `Column M${c.member_id} (${c.section_id} · ${c.floor_level})`,
+                                    `${c.width_mm}×${c.depth_mm}mm · Pu ${c.pu_max_kn.toFixed(1)} kN · Mux/Muy ${c.mux_max_knm.toFixed(1)}/${c.muy_max_knm.toFixed(1)} kNm · ${c.main_bars} · DCR ${c.governing_dcr.toFixed(2)}`,
+                                    {
+                                      title: `Column M${c.member_id} · ${c.section_id}`,
+                                      subtitle: `${c.floor_level} · ${c.width_mm} × ${c.depth_mm} mm · P-M DCR ${c.pm_dcr.toFixed(2)}`,
+                                      status: c.status,
+                                      rows: [
+                                        ["Pu Max", `${c.pu_max_kn.toFixed(1)} kN`],
+                                        ["Mux / Muy", `${c.mux_max_knm.toFixed(1)} / ${c.muy_max_knm.toFixed(1)} kNm`],
+                                        ["Main Longitudinal Bars", `${c.main_bars} (ρ=${(c.rho_provided * 100).toFixed(2)}%)`],
+                                        ["Ties (Conf / Mid)", `${c.ties_confined} | ${c.ties_mid}`],
+                                        ["Governing DCR", c.governing_dcr.toFixed(2)],
+                                      ],
+                                    }
+                                  );
+                                }}
+                              >
+                                {pinningKey === pk ? "..." : "Pin to OBO"}
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -2483,32 +2544,44 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                             </span>
                           </td>
                           <td>
-                            <button
-                              type="button"
-                              className="secondary mini"
-                              disabled={busy || isReadOnly || Boolean(pinningKey)}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handlePinToObo(
-                                  pk,
-                                  `Footing ${f.footing_tag} (N${f.node_id})`,
-                                  `${f.b_m.toFixed(2)}×${f.l_m.toFixed(2)}m × ${f.thickness_mm.toFixed(0)}mm · Bars ${f.bottom_bars_x} · Bearing DCR ${f.bearing_dcr.toFixed(2)} · Punching DCR ${f.punching_shear_dcr.toFixed(2)}`,
-                                  {
-                                    title: `Isolated Footing ${f.footing_tag} (N${f.node_id})`,
-                                    subtitle: `${f.grid_ref || "Support"} · Elev ${f.base_elevation_m.toFixed(2)} m`,
-                                    status: f.status,
-                                    rows: [
-                                      ["Dimensions B × L × t", `${f.b_m.toFixed(2)} × ${f.l_m.toFixed(2)} m × ${f.thickness_mm.toFixed(0)} mm`],
-                                      ["Soil Bearing q_act / q_all", `${f.q_actual_kpa.toFixed(1)} / ${f.q_allow_kpa.toFixed(0)} kPa (DCR ${f.bearing_dcr.toFixed(2)})`],
-                                      ["Punching Shear DCR", f.punching_shear_dcr.toFixed(2)],
-                                      ["Bottom Rebar (X / Z)", `${f.bottom_bars_x} / ${f.bottom_bars_z}`],
-                                    ],
-                                  }
-                                );
-                              }}
-                            >
-                              {pinningKey === pk ? "..." : "Pin to OBO"}
-                            </button>
+                            <div style={{ display: "inline-flex", gap: 4 }}>
+                              <button
+                                type="button"
+                                className="secondary mini"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openCalcTrace("footing", `N${f.node_id}`);
+                                }}
+                              >
+                                Calc Trace
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary mini"
+                                disabled={busy || isReadOnly || Boolean(pinningKey)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handlePinToObo(
+                                    pk,
+                                    `Footing ${f.footing_tag} (N${f.node_id})`,
+                                    `${f.b_m.toFixed(2)}×${f.l_m.toFixed(2)}m × ${f.thickness_mm.toFixed(0)}mm · Bars ${f.bottom_bars_x} · Bearing DCR ${f.bearing_dcr.toFixed(2)} · Punching DCR ${f.punching_shear_dcr.toFixed(2)}`,
+                                    {
+                                      title: `Isolated Footing ${f.footing_tag} (N${f.node_id})`,
+                                      subtitle: `${f.grid_ref || "Support"} · Elev ${f.base_elevation_m.toFixed(2)} m`,
+                                      status: f.status,
+                                      rows: [
+                                        ["Dimensions B × L × t", `${f.b_m.toFixed(2)} × ${f.l_m.toFixed(2)} m × ${f.thickness_mm.toFixed(0)} mm`],
+                                        ["Soil Bearing q_act / q_all", `${f.q_actual_kpa.toFixed(1)} / ${f.q_allow_kpa.toFixed(0)} kPa (DCR ${f.bearing_dcr.toFixed(2)})`],
+                                        ["Punching Shear DCR", f.punching_shear_dcr.toFixed(2)],
+                                        ["Bottom Rebar (X / Z)", `${f.bottom_bars_x} / ${f.bottom_bars_z}`],
+                                      ],
+                                    }
+                                  );
+                                }}
+                              >
+                                {pinningKey === pk ? "..." : "Pin to OBO"}
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -2860,6 +2933,16 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                                 <button
                                   type="button"
                                   className="secondary mini"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openCalcTrace("slab", `${s.floor_level}::${s.panel_id}`);
+                                  }}
+                                >
+                                  Calc Trace
+                                </button>
+                                <button
+                                  type="button"
+                                  className="secondary mini"
                                   disabled={busy || isReadOnly || Boolean(pinningKey)}
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -2974,6 +3057,16 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                           </td>
                           <td>
                             <div style={{ display: "inline-flex", gap: 4 }}>
+                              <button
+                                type="button"
+                                className="secondary mini"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openCalcTrace("roof_truss", t.truss_id);
+                                }}
+                              >
+                                Calc Trace
+                              </button>
                               <button
                                 type="button"
                                 className="secondary mini"
@@ -3182,6 +3275,16 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                               <button
                                 type="button"
                                 className="secondary mini"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openCalcTrace("retaining_wall", r.wall_id);
+                                }}
+                              >
+                                Calc Trace
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary mini"
                                 disabled={busy || isReadOnly || Boolean(pinningKey)}
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -3335,6 +3438,16 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                               <button
                                 type="button"
                                 className="secondary mini"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openCalcTrace("roof_truss", t.truss_id);
+                                }}
+                              >
+                                Calc Trace
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary mini"
                                 disabled={busy || isReadOnly || Boolean(pinningKey)}
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -3435,6 +3548,16 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                           </td>
                           <td>
                             <div style={{ display: "inline-flex", gap: 4 }}>
+                              <button
+                                type="button"
+                                className="secondary mini"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openCalcTrace("roof_truss", t.truss_id);
+                                }}
+                              >
+                                Calc Trace
+                              </button>
                               <button
                                 type="button"
                                 className="secondary mini"
@@ -3695,6 +3818,209 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {calcTraceOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setCalcTraceOpen(false);
+          }}
+        >
+          <div
+            className="modal calc-trace-modal"
+            ref={calcTraceModalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="calc-trace-modal-title"
+            data-testid="calc-trace-modal"
+            tabIndex={-1}
+          >
+            <div className="modal-head">
+              <div>
+                <h2 id="calc-trace-modal-title">
+                  {calcTraceData?.title || "Member Calculation Trace"}
+                </h2>
+                {calcTraceData?.subtitle && (
+                  <p className="pdf-hint" style={{ margin: "2px 0 0" }}>
+                    {calcTraceData.subtitle}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                className="secondary mini"
+                onClick={() => setCalcTraceOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+
+            {calcTraceLoading && (
+              <div className="notice" style={{ marginTop: "10px" }}>
+                Computing NSCP 2015 calculation breakdown...
+              </div>
+            )}
+            {calcTraceError && (
+              <div className="pdf-alert error" role="alert" style={{ marginTop: "10px" }}>
+                {calcTraceError}
+              </div>
+            )}
+
+            {calcTraceData && (
+              <div className="calc-trace-body">
+                <div className="calc-trace-badges">
+                  <span
+                    className={`design-status-pill ${
+                      calcTraceData.status === "PASS" ? "pass" : "fail"
+                    }`}
+                  >
+                    {calcTraceData.status}
+                    {calcTraceData.governing_dcr != null
+                      ? ` · DCR ${Number(calcTraceData.governing_dcr).toFixed(2)}`
+                      : ""}
+                  </span>
+                  <span className="calc-trace-badge">
+                    Code: <strong>{calcTraceData.design_code}</strong>
+                  </span>
+                  <span className="calc-trace-badge">
+                    Combo: <strong>{calcTraceData.governing_combo}</strong>
+                  </span>
+                  <span
+                    className={`calc-trace-badge ${
+                      calcTraceData.solver_stability_status === "STABLE"
+                        ? "ok"
+                        : "warn"
+                    }`}
+                  >
+                    Solver: <strong>{calcTraceData.solver_stability_status}</strong>
+                  </span>
+                </div>
+
+                {calcTraceData.summary_callouts?.length > 0 && (
+                  <div className="calc-trace-grid">
+                    {calcTraceData.summary_callouts.map((item, idx) => (
+                      <div key={`sc-${idx}`} className="calc-trace-card">
+                        <small>{item.label}</small>
+                        <strong>{item.value}</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {calcTraceData.inputs?.length > 0 && (
+                  <div className="calc-trace-section">
+                    <h3>Input Parameters &amp; Provenance</h3>
+                    <div className="calc-trace-grid">
+                      {calcTraceData.inputs.map((inp, idx) => (
+                        <div key={`in-${idx}`} className="calc-trace-card">
+                          <small>
+                            {inp.label}
+                            {inp.source ? ` (${inp.source})` : ""}
+                          </small>
+                          <strong>
+                            {inp.value}
+                            {inp.unit ? ` ${inp.unit}` : ""}
+                          </strong>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="calc-trace-section">
+                  <h3>Step-by-Step Verification</h3>
+                  <div className="sizing-table-wrap">
+                    <table
+                      className="sizing-table calc-trace-table"
+                      data-testid="calc-trace-steps-table"
+                    >
+                      <thead>
+                        <tr>
+                          <th>Check</th>
+                          <th>NSCP 2015 Clause</th>
+                          <th>Equation &amp; Intermediate Values</th>
+                          <th>Demand</th>
+                          <th>Capacity</th>
+                          <th>DCR</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(calcTraceData.steps || []).map((st, idx) => (
+                          <tr key={`step-${idx}`}>
+                            <td>
+                              <b>{st.check_name}</b>
+                            </td>
+                            <td>
+                              <code>{st.code_clause}</code>
+                            </td>
+                            <td>
+                              <div className="calc-trace-eq">{st.equation}</div>
+                              <div className="calc-trace-inter">{st.intermediate}</div>
+                            </td>
+                            <td>{st.demand}</td>
+                            <td>{st.capacity}</td>
+                            <td>
+                              <b>{st.ratio}</b>
+                            </td>
+                            <td>
+                              <span
+                                className={`design-status-pill ${
+                                  st.status === "PASS"
+                                    ? "pass"
+                                    : st.status === "FAIL"
+                                    ? "fail"
+                                    : "info"
+                                }`}
+                              >
+                                {st.status}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {calcTraceData.limitations?.length > 0 && (
+                  <div
+                    className="calc-trace-limitations"
+                    data-testid="calc-trace-limitations"
+                  >
+                    <h3>Scope Boundaries &amp; Unsupported Conditions</h3>
+                    <div className="calc-trace-limit-list">
+                      {calcTraceData.limitations.map((lim) => (
+                        <div
+                          key={lim.code}
+                          className={`calc-trace-limit-item ${lim.severity}`}
+                        >
+                          <div className="calc-trace-limit-head">
+                            <strong>{lim.title}</strong>
+                            <code>{lim.code}</code>
+                          </div>
+                          <p>{lim.detail}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {calcTraceData.notes?.length > 0 && (
+                  <div className="calc-trace-section">
+                    <h3>Automated Design Notes</h3>
+                    <ul className="auto-resolve-list">
+                      {calcTraceData.notes.map((n, idx) => (
+                        <li key={`note-${idx}`}>{n}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

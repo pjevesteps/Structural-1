@@ -301,6 +301,17 @@ test.describe.serial("Structural AI Office — Full Browser E2E (Modules 01 to 0
     await beamRows.first().getByRole("button", { name: "Pin to OBO" }).click();
     await expect(page.locator(".notice", { hasText: /Pinned/i })).toBeVisible();
 
+    // 2b. Verify Calculation Trace modal opens with NSCP 2015 checks & unsupported-condition flags
+    await beamRows.first().getByRole("button", { name: "Calc Trace" }).click();
+    const traceModal = page.getByTestId("calc-trace-modal");
+    await expect(traceModal).toBeVisible();
+    await expect(traceModal).toContainText("NSCP 2015");
+    expect(await page.getByTestId("calc-trace-steps-table").locator("tbody tr").count()).toBeGreaterThanOrEqual(4);
+    await expect(page.getByTestId("calc-trace-limitations")).toBeVisible();
+    await expect(page.getByTestId("calc-trace-limitations")).toContainText("BEAM_ANCHORAGE_CUTOFF");
+    await traceModal.getByRole("button", { name: "Close" }).click();
+    await expect(traceModal).toBeHidden();
+
     // 3. Verify Column Schedule tab renders rows
     await page.getByRole("tab", { name: /4\. Column Schedule/ }).click();
     expect(await page.locator("table.sizing-table tbody tr").count()).toBeGreaterThan(0);

@@ -676,6 +676,7 @@ footer{color:#94a3b8;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .design-status-pill.pass{background:rgba(16,185,129,.15);color:#6ee7b7;border:1px solid rgba(16,185,129,.4)}
 .design-status-pill.fail{background:rgba(239,68,68,.15);color:#fca5a5;border:1px solid rgba(239,68,68,.45)}
 .design-status-pill.warn{background:rgba(245,158,11,.15);color:#fcd34d;border:1px solid rgba(245,158,11,.45)}
+.design-status-pill.info{background:rgba(56,189,248,.14);color:#7dd3fc;border:1px solid rgba(56,189,248,.38)}
 
 /* Member 3D Detail & Rebar Cage Viewer */
 .m3d-wrap{display:flex;flex-direction:column;gap:6px}
@@ -832,6 +833,42 @@ button.danger:hover:not(:disabled){background:#b91c1c;border-color:#dc2626}
   color:#fcd34d;border-radius:7px;padding:8px 12px;margin:0 0 12px;
   font-size:12px;font-weight:600;display:flex;align-items:center;gap:8px;
 }
+
+.modal.calc-trace-modal{width:min(980px,96vw);max-height:92vh}
+.calc-trace-body{display:flex;flex-direction:column;gap:12px;margin-top:10px}
+.calc-trace-badges{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.calc-trace-badge{
+  font-size:11.5px;color:#e2e8f0;background:#0e1828;border:1px solid #2b3c55;
+  border-radius:6px;padding:4px 9px;
+}
+.calc-trace-badge.warn{border-color:rgba(245,158,11,.6);color:#fde68a;background:#1e1b12}
+.calc-trace-section h3,.calc-trace-limitations h3{
+  margin:0 0 8px;font-size:12.5px;color:#f8fafc;letter-spacing:.2px;
+}
+.calc-trace-grid{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;
+}
+.calc-trace-card{
+  background:#0e1828;border:1px solid #233349;border-radius:8px;padding:8px 10px;
+}
+.calc-trace-card small{display:block;font-size:10px;color:#94a3b8;margin-bottom:3px}
+.calc-trace-card strong{font-size:12px;color:#f1f5f9;word-break:break-word}
+.calc-trace-eq{font-family:var(--font-mono);font-size:10.5px;color:#93c5fd;margin-bottom:3px}
+.calc-trace-inter{font-size:11px;color:#cbd5e1}
+.calc-trace-limitations{
+  background:#15140e;border:1px solid rgba(245,158,11,.42);border-radius:8px;padding:10px 12px;
+}
+.calc-trace-limit-list{display:flex;flex-direction:column;gap:8px}
+.calc-trace-limit-item{
+  background:#0b1320;border-left:3px solid #60a5fa;border-radius:6px;padding:8px 10px;
+}
+.calc-trace-limit-item.warning{border-left-color:#f59e0b}
+.calc-trace-limit-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;
+}
+.calc-trace-limit-head strong{font-size:12px;color:#f8fafc}
+.calc-trace-limit-head code{font-size:10.5px;color:#fde68a;background:#1e1b12;padding:2px 6px;border-radius:4px}
+.calc-trace-limit-item p{margin:0;font-size:11.5px;line-height:1.45;color:#cbd5e1}
 
 :where(button,a,input,select,textarea,[tabindex="0"],[role="tab"],[role="button"]):focus-visible{
   outline:2px solid var(--accent-cyan);

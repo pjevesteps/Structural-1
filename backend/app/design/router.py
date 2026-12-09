@@ -20,6 +20,7 @@ from ..models import (
     compute_engineering_input_fingerprint,
 )
 from .auto_resolve import AutoResolveRequest, AutoResolveResponse, run_auto_resolve
+from .calc_trace import MemberCalculationTrace, build_member_calculation_trace
 from .foundation_suite import cluster_connected_clashes
 from .rc_design import (
     export_schedules_csv,
@@ -724,3 +725,21 @@ async def benchmark_staad_vs_dsm(project_id: str, file: UploadFile = File(...)):
         "member_match_count": sum(1 for m in member_comparisons if m["verdict"] == "MATCH"),
         "member_total_compared": len(member_comparisons),
     }
+
+
+@router.get(
+    "/calculation-trace/{element_type}/{element_id:path}",
+    response_model=MemberCalculationTrace,
+)
+def get_member_calculation_trace(
+    project_id: str,
+    element_type: str,
+    element_id: str,
+):
+    project = _load_or_404(project_id)
+    try:
+        return build_member_calculation_trace(project, element_type, element_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
