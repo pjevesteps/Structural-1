@@ -802,8 +802,8 @@ def _max_positive_span_moment(
       - load_segs_wy: list of (d1, d2, wy1, wy2) where wy < 0 is downward load.
     """
     max_pos = 0.0
-    n_pts = 20  # Even subdivision so exact midspan (x = 0.5*L) is always sampled
-    for i in range(1, n_pts):
+    n_pts = 20  # Even subdivision so exact midspan (x = 0.5*L) and beam ends [0, L] are sampled
+    for i in range(0, n_pts + 1):
         x = length_m * (i / n_pts)
         m_sag = -m_start_hog + v_start * x
         for d1, d2, wy1, wy2 in load_segs_wy:

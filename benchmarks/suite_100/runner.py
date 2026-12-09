@@ -72,7 +72,7 @@ def _build_discrepancy_register(results: list[BenchmarkResult]) -> list[dict[str
                 "tier": b.tier,
                 "name": b.name,
                 "severity": "PENDING_STAAD_ANL",
-                "summary": f".std ready in benchmarks/staad_tier3/{b.name}/staad/; run in STAAD.Pro V8i SS6 and drop .anl alongside. {b.notes[0] if b.notes else ''}",
+                "summary": f".std ready in benchmarks/staad_tier3/{b.name}/staad/; run in STAAD.Pro 2025 and drop .anl alongside. {b.notes[0] if b.notes else ''}",
             })
     return discrepancies
 
@@ -137,7 +137,7 @@ def _render_markdown(report: dict[str, Any]) -> str:
         "|---|---|---:|---:|---:|---:|---:|---:|",
         f"| Tier 1 | Closed-Form Analytical / NSCP 2015 | {t1['total']} | **{t1['pass']}** | {t1['close']} | {t1['fail']} | {t1['pending_staad_anl']} | `{t1['max_abs_diff_pct']:.4f}%` |",
         f"| Tier 2 | PyNiteFEA 3D Frame Solver | {t2['total']} | **{t2['pass']}** | {t2['close']} | {t2['fail']} | {t2['pending_staad_anl']} | `{t2['max_abs_diff_pct']:.4f}%` |",
-        f"| Tier 3 | Bentley STAAD.Pro V8i SS6 | {t3['total']} | **{t3['pass']}** | {t3['close']} | {t3['fail']} | {t3['pending_staad_anl']} | `{t3['max_abs_diff_pct']:.2f}%` |",
+        f"| Tier 3 | Bentley STAAD.Pro V8i SS6 / 2025 | {t3['total']} | **{t3['pass']}** | {t3['close']} | {t3['fail']} | {t3['pending_staad_anl']} | `{t3['max_abs_diff_pct']:.2f}%` |",
         f"| **Total** | **All 3 Tiers** | **{s['total_models']}** | **{t1['pass'] + t2['pass'] + t3['pass']}** | **{t1['close'] + t2['close'] + t3['close']}** | **{s['total_fail']}** | **{t1['pending_staad_anl'] + t2['pending_staad_anl'] + t3['pending_staad_anl']}** | — |",
         "",
         "## Max Error Per Metric (Tier 2 PyNite & Tier 3 STAAD)",

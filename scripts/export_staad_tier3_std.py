@@ -14,8 +14,10 @@ annotating that foundation/retaining-wall stability & rebar are verified in Tier
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import math
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +47,7 @@ from backend.app.models import (
 )
 from backend.app.sizing.engine import auto_size_members
 from backend.app.staad import build_staad_text
+from backend.app.storage import _migrate_project_dict
 
 TIER3_DIR = ROOT / "benchmarks" / "staad_tier3"
 
@@ -60,12 +63,12 @@ TIER3_SPECS: list[Tier3PackageSpec] = [
     Tier3PackageSpec(
         "07_dynamic_rsa_3f",
         "Dynamic CQC Response Spectrum Analysis (3-Storey Regular Frame)",
-        "STAAD.Pro V8i SPECTRUM CQC X/Z (NSCP 2015 Fig. 208-3, 5% damping) vs ASEO CQC RSA.",
+        "STAAD.Pro 2025 SPECTRUM CQC X/Z (NSCP 2015 Fig. 208-3, 5% damping, scaled to 0.90 V_static) vs ASEO CQC RSA.",
     ),
     Tier3PackageSpec(
         "08_closely_spaced_modes_4f",
         "Closely Spaced Modal Coupling (4-Storey Near-Square Biaxial Frame)",
-        "STAAD.Pro V8i SPECTRUM CQC X/Z testing Der Kiureghian modal cross-correlation.",
+        "STAAD.Pro 2025 SPECTRUM CQC X/Z testing Der Kiureghian modal cross-correlation (scaled to 0.90 V_static).",
     ),
     Tier3PackageSpec(
         "09_torsional_ax_irregular_3f",
@@ -115,22 +118,158 @@ def _pi(pid: str, name: str, fc: float = 28.0) -> ProjectInfo:
     )
 
 
+def _inject_set_nl(std_text: str, nl_limit: int = 60) -> str:
+    """Insert `SET NL <nl_limit>` immediately after `UNIT METER KN` if not already present."""
+    lines = std_text.splitlines()
+    if any(ln.strip().upper().startswith("SET NL ") for ln in lines):
+        return std_text
+    out: list[str] = []
+    inserted = False
+    for line in lines:
+        out.append(line)
+        if not inserted and line.strip().upper().startswith("UNIT "):
+            out.append(f"SET NL {nl_limit}")
+            inserted = True
+    return "\n".join(out) + ("\n" if std_text.endswith("\n") else "")
+
+
+def _strip_non_slab_diaphragms(std_text: str, project: ProjectState) -> str:
+    """
+    Remove `DIA <idx> TYPE RIG HEI <elev>` lines for elevated levels that have no
+    non-void `slab_panels`, so STAAD matches ASEO's physical diaphragm modeling.
+    """
+    slab_levels = {
+        sp.floor_level
+        for sp in project.structural_model.slab_panels
+        if sp.slab_action != "void"
+    }
+    slab_elevs = {
+        round(lv.elevation_m, 2)
+        for lv in project.levels
+        if lv.id in slab_levels
+    }
+    dia_re = re.compile(r"^\s*DIA\s+\d+\s+TYPE\s+RIG\s+HEI\s+([0-9]+(?:\.[0-9]+)?)\b", re.IGNORECASE)
+    lines = std_text.splitlines()
+    out: list[str] = []
+    kept_dia_count = 0
+    for line in lines:
+        m = dia_re.match(line)
+        if m:
+            hei = round(float(m.group(1)), 2)
+            if not any(abs(hei - se) <= 0.05 for se in slab_elevs):
+                continue
+            kept_dia_count += 1
+        out.append(line)
+    # If all DIA lines were removed, also strip orphan FLOOR DIAPHRAGM header
+    if kept_dia_count == 0:
+        out = [ln for ln in out if ln.strip().upper() != "FLOOR DIAPHRAGM"]
+    return "\n".join(out) + ("\n" if std_text.endswith("\n") else "")
+
+
+def _inject_mass_reference_load(lines: list[str]) -> list[str]:
+    """
+    Inject `LOAD R2 LOADTYPE Mass TITLE SEISMIC MASS MODEL (DL)` inside `DEFINE REFERENCE LOADS`
+    with 3-axis `SELFWEIGHT X/Y/Z 1.0` and positive-magnitude `GX/GY/GZ` copies of `R1`'s
+    `MEMBER LOAD` statements so STAAD.Pro 2025 `SPECTRUM CQC` builds full 3D dynamic mass.
+    """
+    start_idx = next((i for i, ln in enumerate(lines) if ln.strip().upper() == "DEFINE REFERENCE LOADS"), None)
+    end_idx = next((i for i, ln in enumerate(lines) if ln.strip().upper() == "END DEFINE REFERENCE LOADS"), None)
+    if start_idx is None or end_idx is None or end_idx <= start_idx:
+        return lines
+
+    ref_block = lines[start_idx + 1 : end_idx]
+    if any("LOADTYPE MASS" in ln.upper() for ln in ref_block):
+        return lines
+
+    load_hdr_re = re.compile(r"^\s*LOAD\s+(R\d+)\b", re.IGNORECASE)
+    existing_ids = {m.group(1).upper() for ln in ref_block if (m := load_hdr_re.match(ln))}
+    next_k = 2
+    while f"R{next_k}" in existing_ids:
+        next_k += 1
+    mass_ref_id = f"R{next_k}"
+
+    # Collect logical MEMBER LOAD statements belonging to LOAD R1
+    in_r1 = False
+    in_member_load = False
+    r1_stmts: list[list[str]] = []
+    cur_stmt: list[str] = []
+    for ln in ref_block:
+        up = ln.strip().upper()
+        if m := load_hdr_re.match(ln):
+            if cur_stmt:
+                r1_stmts.append(cur_stmt)
+                cur_stmt = []
+            in_r1 = m.group(1).upper() == "R1"
+            in_member_load = False
+            continue
+        if not in_r1:
+            continue
+        if up == "MEMBER LOAD":
+            in_member_load = True
+            continue
+        if up.startswith(("SELFWEIGHT", "JOINT LOAD", "ELEMENT LOAD", "FLOOR LOAD", "ONEWAY LOAD")):
+            if cur_stmt:
+                r1_stmts.append(cur_stmt)
+                cur_stmt = []
+            in_member_load = False
+            continue
+        if in_member_load and ln.strip():
+            cur_stmt.append(ln)
+            if not ln.rstrip().endswith("-"):
+                r1_stmts.append(cur_stmt)
+                cur_stmt = []
+    if cur_stmt:
+        r1_stmts.append(cur_stmt)
+
+    dir_pat = re.compile(r"\b(TRAP|UNI)\s+G[XYZ]\b", re.IGNORECASE)
+    neg_num_pat = re.compile(r"(?<![\w.])-(?=\d)")
+
+    mass_lines: list[str] = [
+        f"LOAD {mass_ref_id} LOADTYPE Mass TITLE SEISMIC MASS MODEL (DL)",
+        "SELFWEIGHT X 1.0",
+        "SELFWEIGHT Y 1.0",
+        "SELFWEIGHT Z 1.0",
+    ]
+    if r1_stmts:
+        mass_lines.append("MEMBER LOAD")
+        for dir_spec in ("GX", "GY", "GZ"):
+            for stmt in r1_stmts:
+                for raw_ln in stmt:
+                    m_dir = dir_pat.search(raw_ln)
+                    if m_dir is None:
+                        mass_lines.append(raw_ln)
+                    else:
+                        prefix = raw_ln[: m_dir.start()] + f"{m_dir.group(1).upper()} {dir_spec}"
+                        suffix = neg_num_pat.sub("", raw_ln[m_dir.end() :])
+                        mass_lines.append(prefix + suffix)
+
+    return lines[:end_idx] + mass_lines + lines[end_idx:]
+
+
 def _inject_spectrum_cqc(std_text: str, project: ProjectState) -> str:
     """
     Replace static UBC seismic LOAD 1..4 blocks in generated STAAD text with canonical
-    STAAD.Pro V8i `SPECTRUM CQC X/Z` blocks using NSCP 2015 Fig. 208-3 spectral curve.
+    STAAD.Pro `SPECTRUM CQC X/Z` blocks using NSCP 2015 Fig. 208-3 spectral curve,
+    NSCP Sec. 208.5.3.5 base-shear scale factors, and explicit `LOAD R2 LOADTYPE Mass`
+    3-axis inertial mass (with no `SELFWEIGHT X/Y/Z` override in `LOAD 1`).
     """
     ss = project.load_generation.seismic_summary
     seis = project.load_generation.seismic
     ca = ss.ca if ss is not None else 0.44
     cv = ss.cv if ss is not None else 0.64
     r_fac = max(seis.r_factor_x, 1.0)
-    scale_ms2 = (9.81 * seis.importance_factor_i) / r_fac
+    base_scale_ms2 = (9.81 * seis.importance_factor_i) / r_fac
+
+    rs = getattr(project.analysis_design, "response_spectrum_summary", None)
+    sf_x = float(rs.scale_factor_x) if (rs is not None and rs.scale_factor_x and rs.scale_factor_x > 0) else 1.0
+    sf_z = float(rs.scale_factor_z) if (rs is not None and rs.scale_factor_z and rs.scale_factor_z > 0) else 1.0
+    scale_x = base_scale_ms2 * sf_x
+    scale_z = base_scale_ms2 * sf_z
 
     periods = [0.0, 0.08, 0.15, 0.25, 0.40, 0.55, 0.75, 1.00, 1.50, 2.00, 3.00, 4.00]
     spec_pairs = "\n".join(f"{t:.3f} {nscp2015_spectral_accel_g(t, ca, cv):.4f}" for t in periods)
 
-    lines = std_text.splitlines()
+    lines = _inject_mass_reference_load(_inject_set_nl(std_text, nl_limit=60).splitlines())
     out: list[str] = []
     skip_until_load5 = False
     for line in lines:
@@ -144,25 +283,22 @@ def _inject_spectrum_cqc(std_text: str, project: ProjectState) -> str:
                 skip_until_load5 = False
                 out.extend([
                     "LOAD 1 LOADTYPE Seismic TITLE DYNAMIC RSA +X (NSCP 2015 CQC)",
-                    "SELFWEIGHT X 1.0",
-                    "SELFWEIGHT Y 1.0",
-                    "SELFWEIGHT Z 1.0",
-                    f"SPECTRUM CQC X {scale_ms2:.4f} ACC DAMP 0.05 LIN",
+                    f"SPECTRUM CQC X {scale_x:.4f} ACC DAMP 0.05 LIN",
                     spec_pairs,
                     "PERFORM ANALYSIS",
                     "CHANGE",
                     "LOAD 2 LOADTYPE Seismic TITLE DYNAMIC RSA -X (NSCP 2015 CQC)",
-                    f"SPECTRUM CQC X {-scale_ms2:.4f} ACC DAMP 0.05 LIN",
+                    f"SPECTRUM CQC X {-scale_x:.4f} ACC DAMP 0.05 LIN",
                     spec_pairs,
                     "PERFORM ANALYSIS",
                     "CHANGE",
                     "LOAD 3 LOADTYPE Seismic TITLE DYNAMIC RSA +Z (NSCP 2015 CQC)",
-                    f"SPECTRUM CQC Z {scale_ms2:.4f} ACC DAMP 0.05 LIN",
+                    f"SPECTRUM CQC Z {scale_z:.4f} ACC DAMP 0.05 LIN",
                     spec_pairs,
                     "PERFORM ANALYSIS",
                     "CHANGE",
                     "LOAD 4 LOADTYPE Seismic TITLE DYNAMIC RSA -Z (NSCP 2015 CQC)",
-                    f"SPECTRUM CQC Z {-scale_ms2:.4f} ACC DAMP 0.05 LIN",
+                    f"SPECTRUM CQC Z {-scale_z:.4f} ACC DAMP 0.05 LIN",
                     spec_pairs,
                     "PERFORM ANALYSIS",
                     "CHANGE",
@@ -246,11 +382,40 @@ def _finalize_package(spec: Tier3PackageSpec, p: ProjectState, use_rsa: bool = F
     staad_dir.mkdir(parents=True, exist_ok=True)
     (folder / "aseo_model.json").write_text(p.model_dump_json(indent=2), encoding="utf-8")
 
-    std_text = build_staad_text(p)
-    if use_rsa:
-        std_text = _inject_spectrum_cqc(std_text, p)
+    std_text = _render_tier3_std_text(spec.slug, p, use_rsa=use_rsa)
     (staad_dir / f"{spec.slug}.std").write_text(std_text, encoding="utf-8")
     return folder
+
+
+def _render_tier3_std_text(slug: str, project: ProjectState, use_rsa: bool = False) -> str:
+    """Render STAAD .std text for a Tier 3 package with model-specific overrides applied."""
+    std_text = build_staad_text(project)
+    if use_rsa or getattr(project.load_generation.seismic, "use_response_spectrum", False):
+        std_text = _inject_spectrum_cqc(std_text, project)
+    if slug == "14_hybrid_releases_cantilever_2f":
+        std_text = _strip_non_slab_diaphragms(std_text, project)
+    return std_text
+
+
+def regenerate_std_for_slugs(slugs: list[str]) -> list[Path]:
+    """Regenerate ONLY the `.std` files for the requested slugs from their existing `aseo_model.json`."""
+    known = {s.slug for s in TIER3_SPECS}
+    updated: list[Path] = []
+    for slug in slugs:
+        if slug not in known:
+            raise ValueError(f"Unknown Tier 3 slug: {slug!r}")
+        folder = TIER3_DIR / slug
+        model_path = folder / "aseo_model.json"
+        if not model_path.is_file():
+            raise FileNotFoundError(f"Missing {model_path}; run full export first.")
+        raw = json.loads(model_path.read_text(encoding="utf-8"))
+        proj = ProjectState.model_validate(_migrate_project_dict(raw))
+        use_rsa = bool(proj.load_generation.seismic.use_response_spectrum)
+        std_path = folder / "staad" / f"{slug}.std"
+        std_path.parent.mkdir(parents=True, exist_ok=True)
+        std_path.write_text(_render_tier3_std_text(slug, proj, use_rsa=use_rsa), encoding="utf-8")
+        updated.append(std_path)
+    return updated
 
 
 def build_all_tier3_packages() -> list[Path]:
@@ -419,7 +584,14 @@ def build_all_tier3_packages() -> list[Path]:
 
 
 if __name__ == "__main__":
-    paths = build_all_tier3_packages()
-    print(f"Exported {len(paths)} Tier 3 STAAD packages under {TIER3_DIR}:")
-    for p in paths:
-        print(f"  - {p.relative_to(ROOT)}")
+    cli_slugs = [a.strip() for a in sys.argv[1:] if a.strip()]
+    if cli_slugs:
+        std_paths = regenerate_std_for_slugs(cli_slugs)
+        print(f"Regenerated {len(std_paths)} Tier 3 .std file(s):")
+        for sp in std_paths:
+            print(f"  - {sp.relative_to(ROOT)}")
+    else:
+        paths = build_all_tier3_packages()
+        print(f"Exported {len(paths)} Tier 3 STAAD packages under {TIER3_DIR}:")
+        for p in paths:
+            print(f"  - {p.relative_to(ROOT)}")

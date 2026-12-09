@@ -27,3 +27,25 @@ frontend/test-results/
 Thumbs.db
 .vscode/
 .idea/
+
+# STAAD.Pro binary & solver scratch outputs (keep .std and .anl/.ANL tracked)
+benchmarks/**/staad/*.CFR
+benchmarks/**/staad/*.EQL
+benchmarks/**/staad/*.ULD
+benchmarks/**/staad/*.bmd
+benchmarks/**/staad/*.day
+benchmarks/**/staad/*.dbi
+benchmarks/**/staad/*.dbs
+benchmarks/**/staad/*.dgn
+benchmarks/**/staad/*.dmp
+benchmarks/**/staad/*.dsp
+benchmarks/**/staad/*.log
+benchmarks/**/staad/*.msh
+benchmarks/**/staad/*.mss
+benchmarks/**/staad/*.num
+benchmarks/**/staad/*.rea
+benchmarks/**/staad/*.rsp
+benchmarks/**/staad/*.scn
+benchmarks/**/staad/*_MASS.TXT
+benchmarks/**/staad/*.dsn
+benchmarks/**/staad/*_L*.TXT

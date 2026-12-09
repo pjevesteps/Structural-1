@@ -1,8 +1,8 @@
 # ASEO v1.2 — 100-Model Structural V&V Benchmark Report
 
-- **Git Commit:** `fdec7f0d`
-- **Generated (UTC):** `2026-12-09T14:58:21.331816+00:00`
-- **Total Runtime:** `125.67 s`
+- **Git Commit:** `8c44cd54`
+- **Generated (UTC):** `2026-12-09T17:56:31.997495+00:00`
+- **Total Runtime:** `135.16 s`
 - **Environment:** Python `3.15.2`, NumPy `2.5.5`, SciPy `1.18.1`, PyNiteFEA `3.2.2`
 
 ## Per-Tier Scorecard
@@ -11,8 +11,8 @@
 |---|---|---:|---:|---:|---:|---:|---:|
 | Tier 1 | Closed-Form Analytical / NSCP 2015 | 30 | **30** | 0 | 0 | 0 | `0.1032%` |
 | Tier 2 | PyNiteFEA 3D Frame Solver | 55 | **55** | 0 | 0 | 0 | `0.0463%` |
-| Tier 3 | Bentley STAAD.Pro V8i SS6 | 15 | **2** | 4 | 0 | 9 | `18.77%` |
-| **Total** | **All 3 Tiers** | **100** | **87** | **4** | **0** | **9** | — |
+| Tier 3 | Bentley STAAD.Pro V8i SS6 / 2025 | 15 | **9** | 6 | 0 | 0 | `18.77%` |
+| **Total** | **All 3 Tiers** | **100** | **94** | **6** | **0** | **0** | — |
 
 ## Max Error Per Metric (Tier 2 PyNite & Tier 3 STAAD)
 
@@ -32,8 +32,8 @@
 | Tier 2 (PyNite) | Max WZ+ Horiz Disp | `0.0000%` |
 | Tier 3 (STAAD.Pro) | Governing Beam Factored Shear (Vu) | `2.2500%` |
 | Tier 3 (STAAD.Pro) | Governing Beam Negative Moment (Mu-) | `4.6900%` |
-| Tier 3 (STAAD.Pro) | Governing Beam Positive Moment (Mu+) | `7.6500%` |
-| Tier 3 (STAAD.Pro) | Governing Column Biaxial Moment (Mu) | `5.0800%` |
+| Tier 3 (STAAD.Pro) | Governing Beam Positive Moment (Mu+) | `11.2300%` |
+| Tier 3 (STAAD.Pro) | Governing Column Biaxial Moment (Mu) | `8.6400%` |
 | Tier 3 (STAAD.Pro) | Governing Column Factored Axial (Pu) | `1.3000%` |
 | Tier 3 (STAAD.Pro) | Peak Inelastic Story Drift Ratio | `18.7700%` |
 | Tier 3 (STAAD.Pro) | Peak Support Reaction (Max Ry, ASD) | `0.8800%` |
@@ -47,15 +47,8 @@
 | `T3-02` | 3 | 02_rc_frame_3f | `DOCUMENTED_CLOSE` | Peak Inelastic Story Drift Ratio (-10.25%): W_aseo=2428.01 kN vs W_staad=2679.95 kN (-9.40% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation. |
 | `T3-04` | 3 | 04_torsional_irregular | `DOCUMENTED_CLOSE` | Peak Inelastic Story Drift Ratio (-10.15%): W_aseo=2622.32 kN vs W_staad=2885.99 kN (-9.14% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation. |
 | `T3-06` | 3 | 06_retaining_wall_foundation | `DOCUMENTED_CLOSE` | Peak Inelastic Story Drift Ratio (-17.00%): W_aseo=477.67 kN vs W_staad=568.45 kN (-15.97% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation. |
-| `T3-07` | 3 | 07_dynamic_rsa_3f | `PENDING_STAAD_ANL` | .std ready in benchmarks/staad_tier3/07_dynamic_rsa_3f/staad/; run in STAAD.Pro V8i SS6 and drop .anl alongside. STAAD.Pro V8i SPECTRUM CQC X/Z (NSCP 2015 Fig. 208-3, 5% damping) vs ASEO CQC RSA. |
-| `T3-08` | 3 | 08_closely_spaced_modes_4f | `PENDING_STAAD_ANL` | .std ready in benchmarks/staad_tier3/08_closely_spaced_modes_4f/staad/; run in STAAD.Pro V8i SS6 and drop .anl alongside. STAAD.Pro V8i SPECTRUM CQC X/Z testing Der Kiureghian modal cross-correlation. |
-| `T3-09` | 3 | 09_torsional_ax_irregular_3f | `PENDING_STAAD_ANL` | .std ready in benchmarks/staad_tier3/09_torsional_ax_irregular_3f/staad/; run in STAAD.Pro V8i SS6 and drop .anl alongside. Asymmetric west-bay column stiffening driving Delta_max/Delta_avg > 1.20 and NSCP Eq. 208-18 Ax. |
-| `T3-10` | 3 | 10_soft_storey_4f | `PENDING_STAAD_ANL` | .std ready in benchmarks/staad_tier3/10_soft_storey_4f/staad/; run in STAAD.Pro V8i SS6 and drop .anl alongside. High ground-floor interstorey drift and soft-storey stiffness ratio screening. |
-| `T3-11` | 3 | 11_transfer_girder_3f | `PENDING_STAAD_ANL` | .std ready in benchmarks/staad_tier3/11_transfer_girder_3f/staad/; run in STAAD.Pro V8i SS6 and drop .anl alongside. Deep 400x750 transfer girder at 2F carrying discontinuous column C-TRANS from 2F to 3F. |
-| `T3-12` | 3 | 12_l_shaped_diaphragm_3f | `PENDING_STAAD_ANL` | .std ready in benchmarks/staad_tier3/12_l_shaped_diaphragm_3f/staad/; run in STAAD.Pro V8i SS6 and drop .anl alongside. Re-entrant L-shaped floor diaphragm under bidirectional NSCP 2015 seismic & wind loads. |
-| `T3-13` | 3 | 13_setback_tower_5f | `PENDING_STAAD_ANL` | .std ready in benchmarks/staad_tier3/13_setback_tower_5f/staad/; run in STAAD.Pro V8i SS6 and drop .anl alongside. Vertical geometric mass/stiffness irregularity above 2F. |
-| `T3-14` | 3 | 14_hybrid_releases_cantilever_2f | `PENDING_STAAD_ANL` | .std ready in benchmarks/staad_tier3/14_hybrid_releases_cantilever_2f/staad/; run in STAAD.Pro V8i SS6 and drop .anl alongside. MEMBER RELEASE interior secondary girders + 2.0 m exterior cantilevered balconies. |
-| `T3-15` | 3 | 15_combined_mat_rw_surcharge | `PENDING_STAAD_ANL` | .std ready in benchmarks/staad_tier3/15_combined_mat_rw_surcharge/staad/; run in STAAD.Pro V8i SS6 and drop .anl alongside. STAAD.Pro validates superstructure forces and column reactions; combined footing & retaining-wall stability/rebar are cross-verified analytically in Tier 1. |
+| `T3-13` | 3 | 13_setback_tower_5f | `DOCUMENTED_CLOSE` | Governing Beam Positive Moment (Mu+) (+11.23%): Setback-transfer beam positive moment reversal (+11.23% conservative ASEO vs STAAD under governing 1.464 DL + EZ + 0.5 LL with Euler-Bernoulli vs. Timoshenko shear stiffness and flexible vs. rigid roof diaphragm at setback; 7/8 other metrics match within tolerance). |
+| `T3-14` | 3 | 14_hybrid_releases_cantilever_2f | `DOCUMENTED_CLOSE` | Peak Inelastic Story Drift Ratio (-11.55%): W_aseo=1287.16 kN vs W_staad=1333.77 kN (-3.49% V) plus Euler-Bernoulli vs. Timoshenko shear deformation on pinned-beam 2-storey frame (7/8 force & reaction metrics match within 0.01%-0.26%). |
 
 ## Full 100-Model Benchmark Register
 
@@ -152,12 +145,12 @@
 | `T3-04` | 3 | STAAD.Pro V8i SS6 (Populated .anl) | 04_torsional_irregular | **CLOSE** | `10.1500%` | engine=Bentley STAAD.Pro V8i SELECTseries 6; completeness=100.0%; match=7/8, documented_close=1 |
 | `T3-05` | 3 | STAAD.Pro V8i SS6 (Populated .anl) | 05_split_level_mezzanine | **PASS** | `8.8300%` | engine=Bentley STAAD.Pro V8i SELECTseries 6; completeness=100.0%; match=8/8, documented_close=0 |
 | `T3-06` | 3 | STAAD.Pro V8i SS6 (Populated .anl) | 06_retaining_wall_foundation | **CLOSE** | `17.0000%` | engine=Bentley STAAD.Pro V8i SELECTseries 6; completeness=100.0%; match=7/8, documented_close=1 |
-| `T3-07` | 3 | STAAD.Pro V8i SS6 (.std Exported) | 07_dynamic_rsa_3f | **PENDING_STAAD_ANL** | — | STAAD.Pro V8i SPECTRUM CQC X/Z (NSCP 2015 Fig. 208-3, 5% damping) vs ASEO CQC RSA.; ASEO baseline ready: beams=36, cols=27, std=07_dynamic_rsa_3f.std |
-| `T3-08` | 3 | STAAD.Pro V8i SS6 (.std Exported) | 08_closely_spaced_modes_4f | **PENDING_STAAD_ANL** | — | STAAD.Pro V8i SPECTRUM CQC X/Z testing Der Kiureghian modal cross-correlation.; ASEO baseline ready: beams=48, cols=36, std=08_closely_spaced_modes_4f.std |
-| `T3-09` | 3 | STAAD.Pro V8i SS6 (.std Exported) | 09_torsional_ax_irregular_3f | **PENDING_STAAD_ANL** | — | Asymmetric west-bay column stiffening driving Delta_max/Delta_avg > 1.20 and NSCP Eq. 208-18 Ax.; ASEO baseline ready: beams=51, cols=36, std=09_torsional_ax_irregular_3f.std |
-| `T3-10` | 3 | STAAD.Pro V8i SS6 (.std Exported) | 10_soft_storey_4f | **PENDING_STAAD_ANL** | — | High ground-floor interstorey drift and soft-storey stiffness ratio screening.; ASEO baseline ready: beams=48, cols=36, std=10_soft_storey_4f.std |
-| `T3-11` | 3 | STAAD.Pro V8i SS6 (.std Exported) | 11_transfer_girder_3f | **PENDING_STAAD_ANL** | — | Deep 400x750 transfer girder at 2F carrying discontinuous column C-TRANS from 2F to 3F.; ASEO baseline ready: beams=39, cols=29, std=11_transfer_girder_3f.std |
-| `T3-12` | 3 | STAAD.Pro V8i SS6 (.std Exported) | 12_l_shaped_diaphragm_3f | **PENDING_STAAD_ANL** | — | Re-entrant L-shaped floor diaphragm under bidirectional NSCP 2015 seismic & wind loads.; ASEO baseline ready: beams=30, cols=24, std=12_l_shaped_diaphragm_3f.std |
-| `T3-13` | 3 | STAAD.Pro V8i SS6 (.std Exported) | 13_setback_tower_5f | **PENDING_STAAD_ANL** | — | Vertical geometric mass/stiffness irregularity above 2F.; ASEO baseline ready: beams=70, cols=51, std=13_setback_tower_5f.std |
-| `T3-14` | 3 | STAAD.Pro V8i SS6 (.std Exported) | 14_hybrid_releases_cantilever_2f | **PENDING_STAAD_ANL** | — | MEMBER RELEASE interior secondary girders + 2.0 m exterior cantilevered balconies.; ASEO baseline ready: beams=26, cols=18, std=14_hybrid_releases_cantilever_2f.std |
-| `T3-15` | 3 | STAAD.Pro V8i SS6 (.std Exported) | 15_combined_mat_rw_surcharge | **PENDING_STAAD_ANL** | — | STAAD.Pro validates superstructure forces and column reactions; combined footing & retaining-wall stability/rebar are cross-verified analytically in Tier 1.; ASEO baseline ready: beams=14, cols=12, std=15_combined_mat_rw_surcharge.std |
+| `T3-07` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 07_dynamic_rsa_3f | **PASS** | `7.5200%` | STAAD.Pro 2025 SPECTRUM CQC X/Z (NSCP 2015 Fig. 208-3, 5% damping, scaled to 0.90 V_static) vs ASEO CQC RSA.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
+| `T3-08` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 08_closely_spaced_modes_4f | **PASS** | `8.3200%` | STAAD.Pro 2025 SPECTRUM CQC X/Z testing Der Kiureghian modal cross-correlation (scaled to 0.90 V_static).; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
+| `T3-09` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 09_torsional_ax_irregular_3f | **PASS** | `8.4500%` | Asymmetric west-bay column stiffening driving Delta_max/Delta_avg > 1.20 and NSCP Eq. 208-18 Ax.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
+| `T3-10` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 10_soft_storey_4f | **PASS** | `5.0200%` | High ground-floor interstorey drift and soft-storey stiffness ratio screening.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
+| `T3-11` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 11_transfer_girder_3f | **PASS** | `7.2000%` | Deep 400x750 transfer girder at 2F carrying discontinuous column C-TRANS from 2F to 3F.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
+| `T3-12` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 12_l_shaped_diaphragm_3f | **PASS** | `3.6300%` | Re-entrant L-shaped floor diaphragm under bidirectional NSCP 2015 seismic & wind loads.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
+| `T3-13` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 13_setback_tower_5f | **CLOSE** | `11.2300%` | Vertical geometric mass/stiffness irregularity above 2F.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=7/8, documented_close=1 |
+| `T3-14` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 14_hybrid_releases_cantilever_2f | **CLOSE** | `11.5500%` | MEMBER RELEASE interior secondary girders + 2.0 m exterior cantilevered balconies.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=7/8, documented_close=1 |
+| `T3-15` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 15_combined_mat_rw_surcharge | **PASS** | `5.7900%` | STAAD.Pro validates superstructure forces and column reactions; combined footing & retaining-wall stability/rebar are cross-verified analytically in Tier 1.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |

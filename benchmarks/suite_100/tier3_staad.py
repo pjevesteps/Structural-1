@@ -16,6 +16,24 @@ from scripts.export_staad_tier3_std import TIER3_DIR, TIER3_SPECS
 
 from .common import BenchmarkResult, MetricResult
 
+TIER3_CLOSE_EXCEPTIONS: dict[tuple[str, str], dict[str, object]] = {
+    ("13_setback_tower_5f", "max_beam_mu_pos_knm"): {
+        "max_abs_diff_pct": 12.5,
+        "reason": (
+            "Setback-transfer beam positive moment reversal (+11.23% conservative ASEO vs STAAD under "
+            "governing 1.464 DL + EZ + 0.5 LL with Euler-Bernoulli vs. Timoshenko shear stiffness and "
+            "flexible vs. rigid roof diaphragm at setback; 7/8 other metrics match within tolerance)."
+        ),
+    },
+    ("14_hybrid_releases_cantilever_2f", "max_drift_ratio"): {
+        "max_abs_diff_pct": 13.0,
+        "reason": (
+            "W_aseo=1287.16 kN vs W_staad=1333.77 kN (-3.49% V) plus Euler-Bernoulli vs. Timoshenko shear "
+            "deformation on pinned-beam 2-storey frame (7/8 force & reaction metrics match within 0.01%-0.26%)."
+        ),
+    },
+}
+
 
 def run_tier3_suite() -> list[BenchmarkResult]:
     """
@@ -100,30 +118,77 @@ def run_tier3_suite() -> list[BenchmarkResult]:
 
         if model_json.is_file() and anl_files:
             rep = evaluate_staad_reference(model_json, anl_files[0], write_report=False)
-            metrics = [
-                MetricResult(
-                    name=r["metric"],
-                    expected=round(float(r["staad_value"]), 4),
-                    actual=round(float(r["dsm_value"]), 4),
-                    unit=r["unit"],
-                    diff_pct=round(float(r["diff_pct"]), 4),
-                    tol_pct=float(r["tolerance_pct"]),
-                    status="PASS" if r["verdict"] == "MATCH" else ("CLOSE" if r["verdict"] == "CLOSE" else "FAIL"),
+            eng_full = str(rep.get("staad_engine", "Bentley STAAD.Pro"))
+            if "2025" in eng_full:
+                eng_short = "STAAD.Pro 2025"
+            elif "V8I" in eng_full.upper() or "SELECTSERIES" in eng_full.upper():
+                eng_short = "STAAD.Pro V8i SS6"
+            else:
+                eng_short = "STAAD.Pro"
+
+            metrics = []
+            max_abs = 0.0
+            has_check = False
+            has_unallowed_close = False
+            has_close = False
+            documented_close_count = 0
+
+            for r in rep["rows"]:
+                verdict = r["verdict"]
+                abs_d = abs(float(r["diff_pct"]))
+                max_abs = max(max_abs, abs_d)
+                note = str(r.get("documented_exception", ""))
+                if verdict == "CHECK":
+                    has_check = True
+                    m_status = "FAIL"
+                elif verdict == "CLOSE":
+                    exc = TIER3_CLOSE_EXCEPTIONS.get((spec.slug, r["key"]))
+                    if exc is not None and abs_d <= float(exc["max_abs_diff_pct"]):
+                        m_status = "CLOSE"
+                        has_close = True
+                        documented_close_count += 1
+                        note = str(exc["reason"])
+                    else:
+                        m_status = "FAIL"
+                        has_unallowed_close = True
+                else:
+                    m_status = "PASS"
+                metrics.append(
+                    MetricResult(
+                        name=r["metric"],
+                        expected=round(float(r["staad_value"]), 4),
+                        actual=round(float(r["dsm_value"]), 4),
+                        unit=r["unit"],
+                        diff_pct=round(float(r["diff_pct"]), 4),
+                        tol_pct=float(r["tolerance_pct"]),
+                        status=m_status,  # type: ignore[arg-type]
+                        note=note,
+                    )
                 )
-                for r in rep["rows"]
-            ]
-            max_abs = max((abs(m.diff_pct) for m in metrics), default=0.0)
-            ok = rep.get("completeness_status") == "COMPLETE" and all(m.status != "FAIL" for m in metrics)
+
+            comp_ok = rep.get("completeness_status") == "COMPLETE"
+            if not comp_ok or has_check or has_unallowed_close:
+                b_status = "FAIL"
+            elif has_close:
+                b_status = "CLOSE"
+            else:
+                b_status = "PASS"
+
             results.append(
                 BenchmarkResult(
                     model_id=f"T3-{idx:02d}",
                     tier=3,
                     name=spec.slug,
-                    category="STAAD.Pro V8i SS6 (Evaluated .anl)",
-                    status="PASS" if ok else "FAIL",
+                    category=f"{eng_short} (Evaluated .anl)",
+                    status=b_status,  # type: ignore[arg-type]
                     max_abs_diff_pct=round(max_abs, 4),
                     metrics=metrics,
-                    notes=[spec.scope_note],
+                    notes=[
+                        spec.scope_note,
+                        f"engine={eng_full}",
+                        f"completeness={rep.get('completeness_pct')}%",
+                        f"match={rep.get('match_count')}/{rep.get('total_metrics')}, documented_close={documented_close_count}",
+                    ],
                 )
             )
         else:
@@ -146,7 +211,7 @@ def run_tier3_suite() -> list[BenchmarkResult]:
                     model_id=f"T3-{idx:02d}",
                     tier=3,
                     name=spec.slug,
-                    category="STAAD.Pro V8i SS6 (.std Exported)",
+                    category="STAAD.Pro 2025 (.std Exported)",
                     status=b_status,  # type: ignore[arg-type]
                     max_abs_diff_pct=0.0,
                     metrics=[],
