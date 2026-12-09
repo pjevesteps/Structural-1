@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from collections import deque
 from contextvars import ContextVar
+import getpass
 import hashlib
 import hmac
 import logging
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 from typing import Optional
@@ -21,6 +23,7 @@ SESSION_COOKIE_NAME = "sao_session"
 SESSION_TTL_SECONDS = 7 * 24 * 3600  # 7 days
 USERNAME_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 MIN_PRODUCTION_SECRET_LENGTH = 32
+SCRYPT_PREFIX = "scrypt$"
 _WEAK_SECRET_PLACEHOLDERS = {
     "secret",
     "changeme",
@@ -69,8 +72,96 @@ def is_production_env() -> bool:
     return False
 
 
+def is_hashed_passwords_required() -> bool:
+    return os.getenv("AUTH_REQUIRE_HASHED_PASSWORDS", "").strip().lower() in ("true", "1", "yes")
+
+
+def is_hashed_password(stored: str | None) -> bool:
+    return isinstance(stored, str) and stored.startswith(SCRYPT_PREFIX)
+
+
+def hash_password(
+    password: str,
+    *,
+    salt_hex: Optional[str] = None,
+    n: int = 16384,
+    r: int = 8,
+    p: int = 1,
+) -> str:
+    """Hash a plaintext password with stdlib scrypt into 'scrypt$N$r$p$salt_hex$dk_hex'."""
+    if not isinstance(password, str) or not password:
+        raise ValueError("Password must be a non-empty string.")
+    salt = bytes.fromhex(salt_hex) if salt_hex is not None else secrets.token_bytes(16)
+    dk = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt,
+        n=n,
+        r=r,
+        p=p,
+        maxmem=64 * 1024 * 1024,
+    )
+    return f"scrypt${n}${r}${p}${salt.hex()}${dk.hex()}"
+
+
+def verify_password(stored: str, candidate: str) -> bool:
+    """Verify candidate password against an scrypt$ hash (or legacy plaintext with constant-time compare)."""
+    if not stored:
+        return False
+    if is_hashed_password(stored):
+        parts = stored.split("$")
+        if len(parts) != 6:
+            return False
+        _, n_str, r_str, p_str, salt_hex, dk_hex = parts
+        try:
+            n_val, r_val, p_val = int(n_str), int(r_str), int(p_str)
+            if n_val < 1024 or (n_val & (n_val - 1)) != 0 or r_val < 1 or p_val < 1:
+                return False
+            salt = bytes.fromhex(salt_hex)
+            expected_dk = bytes.fromhex(dk_hex)
+            cand_dk = hashlib.scrypt(
+                (candidate or "").encode("utf-8"),
+                salt=salt,
+                n=n_val,
+                r=r_val,
+                p=p_val,
+                dklen=len(expected_dk),
+                maxmem=64 * 1024 * 1024,
+            )
+            return hmac.compare_digest(expected_dk, cand_dk)
+        except (ValueError, TypeError):
+            return False
+    return hmac.compare_digest(stored, candidate or "")
+
+
+def get_revoked_users() -> set[str]:
+    """Parse comma-separated revoked usernames from AUTH_REVOKED_USERS."""
+    raw = os.getenv("AUTH_REVOKED_USERS", "")
+    revoked: set[str] = set()
+    for item in raw.split(","):
+        norm = normalize_username(item)
+        if norm and is_valid_username(norm):
+            revoked.add(norm)
+    return revoked
+
+
 def validate_production_auth_config() -> None:
-    """Fail closed at startup when running in production without strict auth settings."""
+    """Fail closed at startup when running in production or strict hashed-password mode."""
+    if is_auth_enabled():
+        plaintext_users = [u for u, pw in get_beta_users().items() if not is_hashed_password(pw)]
+        if plaintext_users:
+            if is_hashed_passwords_required():
+                raise RuntimeError(
+                    "Startup blocked: AUTH_REQUIRE_HASHED_PASSWORDS=true is set, but BETA_USERS "
+                    f"contains plaintext credentials for {len(plaintext_users)} account(s). "
+                    "Migrate entries using 'python -m backend.app.auth hash-password'."
+                )
+            if is_production_env():
+                logger.warning(
+                    "SECURITY WARNING: BETA_USERS contains plaintext passwords in production for %d account(s). "
+                    "Migrate hashes via 'python -m backend.app.auth hash-password' and set AUTH_REQUIRE_HASHED_PASSWORDS=true.",
+                    len(plaintext_users),
+                )
+
     if not is_production_env():
         return
     if not is_auth_enabled():
@@ -182,11 +273,13 @@ def verify_credentials(username: str, password: str) -> Optional[str]:
     norm_user = normalize_username(username)
     if not is_valid_username(norm_user):
         return None
+    if norm_user in get_revoked_users():
+        return None
     users = get_beta_users()
     expected = users.get(norm_user)
     if expected is None:
         return None
-    if hmac.compare_digest(expected, password or ""):
+    if verify_password(expected, password or ""):
         return norm_user
     return None
 
@@ -230,16 +323,19 @@ def verify_session_token(token: Optional[str], now: Optional[float] = None) -> O
 
 
 def authenticate_request_with_method(request: Request) -> tuple[Optional[str], Optional[str]]:
+    revoked = get_revoked_users()
     # 1. Optional machine-to-machine API key (e.g. my-bots-room Building AI Agent)
     bot_key, bot_user = get_bot_api_credentials()
     header_key = (request.headers.get("x-api-key") or "").strip()
     if bot_key and header_key and hmac.compare_digest(bot_key, header_key):
+        if bot_user in revoked:
+            return None, None
         return bot_user, "api_key"
 
     # 2. Signed HttpOnly session cookie
     cookie_token = request.cookies.get(SESSION_COOKIE_NAME)
     cookie_user = verify_session_token(cookie_token)
-    if cookie_user:
+    if cookie_user and cookie_user not in revoked:
         return cookie_user, "cookie"
     return None, None
 
@@ -377,6 +473,16 @@ def clear_login_failures(client_ip: str) -> None:
 def reset_login_rate_limiter() -> None:
     with _LOGIN_RATE_LOCK:
         _LOGIN_FAILURES.clear()
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if len(args) >= 1 and args[0] == "hash-password":
+        pw_arg = args[1] if len(args) >= 2 else getpass.getpass("Password to hash: ")
+        print(hash_password(pw_arg))
+    else:
+        print("Usage: python -m backend.app.auth hash-password [password]", file=sys.stderr)
+        sys.exit(2)
 
 
 def is_secure_request(request: Request) -> bool:

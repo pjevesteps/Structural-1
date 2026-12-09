@@ -10,7 +10,11 @@ import stat
 import tempfile
 import threading
 from .auth import current_user, is_valid_username
-from .models import ProjectState
+from .models import (
+    ProjectState,
+    clear_design_approval,
+    compute_engineering_input_fingerprint,
+)
 
 logger = logging.getLogger(__name__)
 _AUDIT_LOG_LOCK = threading.RLock()
@@ -260,7 +264,14 @@ def save_project(project: ProjectState):
     """
     Atomically persist ProjectState JSON (temp file + fsync + os.replace) with rolling
     backup rotation and structured JSONL audit logging.
+    Automatically invalidates design approval if engineering inputs diverged from the
+    approved fingerprint.
     """
+    ad = project.analysis_design
+    if ad.engineer_approved and ad.approved_input_fingerprint is not None:
+        if compute_engineering_input_fingerprint(project) != ad.approved_input_fingerprint:
+            clear_design_approval(ad)
+
     pid = project.project_info.project_id
     target = project_path(pid)
     target.parent.mkdir(parents=True, exist_ok=True)

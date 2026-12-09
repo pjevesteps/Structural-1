@@ -253,7 +253,21 @@ class _StiffnessFactorizer:
                 reg = max(1e-6, max_diag * 1e-10)
                 for p in rot_stabilize_pos:
                     K_act[p, p] += reg
-            self.K_act = K_act
+            reg_shift = max(1e-6, max_diag * 1e-10)
+            try:
+                r_diag = np.abs(np.diag(np.linalg.qr(K_act, mode="r")))
+                min_pivot = float(np.min(r_diag)) if len(r_diag) else 0.0
+                self.min_pivot = min_pivot
+                if not np.isfinite(min_pivot) or min_pivot < max(1e-9, max_diag * 1e-14):
+                    raise RuntimeError(f"Near-singular dense pivot {min_pivot}")
+                self.K_act = K_act
+            except (RuntimeError, np.linalg.LinAlgError):
+                K_reg = K_act.copy()
+                K_reg.flat[:: self.n_act + 1] += reg_shift
+                self.K_act = K_reg
+                self.K_reg = K_reg
+                self.used_reg = True
+                self.reg_magnitude = float(reg_shift)
 
     def solve(self, rhs: np.ndarray) -> np.ndarray:
         U_out = np.zeros((self.n_free, rhs.shape[1]), dtype=float)
@@ -368,10 +382,17 @@ def _compute_beam_exact_extrema(
     sag_load_keys: tuple[str, ...],
     n_prim: int,
     primary_idx: dict[str, int],
+    rsa_quad_x: tuple[float, float, float, float] | None = None,
+    rsa_quad_z: tuple[float, float, float, float] | None = None,
+    sx_abs: np.ndarray | None = None,
+    sz_abs: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Compute exact analytical positive bending moment M+(x) and peak shear |V(x)| across all
     load-segment breakpoints, zero-shear roots V(x)=0, and zero-load roots w(x)=0 per combo.
+    When Dynamic RSA CQC quadratic coefficients (c0, c1, c2, scale) are provided, optimizes
+    M_ns(x) + sx*M_cqc_x(x) + sz*M_cqc_z(x) across every breakpoint interval via sub-sampling
+    + golden-section refinement rather than a fixed 5% coarse span grid.
     """
     n_design = fb_ns.shape[1]
     if n_design == 0 or length <= 1e-9:
@@ -416,21 +437,40 @@ def _compute_beam_exact_extrema(
 
     mu_pos = np.maximum(0.0, np.maximum(-fb_ns[5, :], -fb_ns[5, :] + fb_ns[1, :] * length))
     vu_max = np.maximum(np.abs(fb_ns[1, :]), np.abs(fb_ns[7, :]))
+    inv_phi = (math.sqrt(5.0) - 1.0) * 0.5
+
+    def _m_cqc(x_val: float, q: tuple[float, float, float, float] | None) -> float:
+        if q is None:
+            return 0.0
+        c0, c1, c2, sc = q
+        val = c0 + c1 * x_val + c2 * (x_val * x_val)
+        return sc * math.sqrt(val) if val > 0.0 else 0.0
 
     for j in range(n_design):
         v_cur = float(fb_ns[1, j])
         m_cur = float(-fb_ns[5, j])
-        best_m = max(0.0, m_cur)
+        sx_j = float(sx_abs[j]) if sx_abs is not None else 0.0
+        sz_j = float(sz_abs[j]) if sz_abs is not None else 0.0
+        has_rsa_j = (sx_j > 0.0 and rsa_quad_x is not None) or (sz_j > 0.0 and rsa_quad_z is not None)
+
+        best_m = max(
+            0.0,
+            m_cur
+            + sx_j * _m_cqc(0.0, rsa_quad_x)
+            + sz_j * _m_cqc(0.0, rsa_quad_z),
+        )
         best_v = max(abs(v_cur), float(vu_max[j]))
+
         for r in range(n_seg):
-            db = bps[r + 1] - bps[r]
+            x_start = bps[r]
+            db = bps[r + 1] - x_start
             if db <= 1e-12:
                 continue
             wa = float(Wa_all[r, j])
             wb = float(Wb_all[r, j])
             alpha = (wb - wa) / db
 
-            # Check zero-shear roots V(u) = v_cur + wa*u + 0.5*alpha*u^2 = 0 on (0, db)
+            # Zero-shear roots of non-seismic V(u) = v_cur + wa*u + 0.5*alpha*u^2 = 0 on (0, db)
             roots_u: list[float] = []
             if abs(alpha) <= 1e-12:
                 if abs(wa) > 1e-12:
@@ -445,10 +485,48 @@ def _compute_beam_exact_extrema(
                     for u0 in ((-wa - sq) / (2.0 * a_q), (-wa + sq) / (2.0 * a_q)):
                         if 0.0 < u0 < db:
                             roots_u.append(u0)
-            for u0 in roots_u:
-                m_u = m_cur + v_cur * u0 + 0.5 * wa * (u0 ** 2) + (alpha * (u0 ** 3)) / 6.0
-                if m_u > best_m:
-                    best_m = m_u
+
+            if not has_rsa_j:
+                for u0 in roots_u:
+                    m_u = m_cur + v_cur * u0 + 0.5 * wa * (u0 ** 2) + (alpha * (u0 ** 3)) / 6.0
+                    if m_u > best_m:
+                        best_m = m_u
+            else:
+                def _eval_total_m(u_val: float) -> float:
+                    x_val = x_start + u_val
+                    m_ns_val = m_cur + v_cur * u_val + 0.5 * wa * (u_val ** 2) + (alpha * (u_val ** 3)) / 6.0
+                    return m_ns_val + sx_j * _m_cqc(x_val, rsa_quad_x) + sz_j * _m_cqc(x_val, rsa_quad_z)
+
+                u_grid = sorted(
+                    {0.0, db, *roots_u, *(db * k / 16.0 for k in range(1, 16))}
+                )
+                vals = [_eval_total_m(u_val) for u_val in u_grid]
+                best_idx = max(range(len(vals)), key=lambda idx: vals[idx])
+                if vals[best_idx] > best_m:
+                    best_m = vals[best_idx]
+                lo = u_grid[max(0, best_idx - 1)]
+                hi = u_grid[min(len(u_grid) - 1, best_idx + 1)]
+                if hi - lo > 1e-12:
+                    c_pt = hi - inv_phi * (hi - lo)
+                    d_pt = lo + inv_phi * (hi - lo)
+                    fc_pt = _eval_total_m(c_pt)
+                    fd_pt = _eval_total_m(d_pt)
+                    for _ in range(28):
+                        if fc_pt < fd_pt:
+                            lo = c_pt
+                            c_pt = d_pt
+                            fc_pt = fd_pt
+                            d_pt = lo + inv_phi * (hi - lo)
+                            fd_pt = _eval_total_m(d_pt)
+                        else:
+                            hi = d_pt
+                            d_pt = c_pt
+                            fd_pt = fc_pt
+                            c_pt = hi - inv_phi * (hi - lo)
+                            fc_pt = _eval_total_m(c_pt)
+                    m_ref = _eval_total_m(0.5 * (lo + hi))
+                    if m_ref > best_m:
+                        best_m = m_ref
 
             # Interior shear extremum occurs where w(u) = wa + alpha*u = 0
             if abs(alpha) > 1e-12:
@@ -458,10 +536,16 @@ def _compute_beam_exact_extrema(
                     if abs(v_uw) > best_v:
                         best_v = abs(v_uw)
 
-            v_cur = v_cur + 0.5 * (wa + wb) * db
-            m_cur = m_cur + (v_cur - 0.5 * (wa + wb) * db) * db + 0.5 * wa * (db ** 2) + (alpha * (db ** 3)) / 6.0
-            if m_cur > best_m:
-                best_m = m_cur
+            v_prev = v_cur
+            v_cur = v_prev + 0.5 * (wa + wb) * db
+            m_cur = m_cur + v_prev * db + 0.5 * wa * (db ** 2) + (alpha * (db ** 3)) / 6.0
+            m_end_seg = (
+                m_cur
+                + sx_j * _m_cqc(bps[r + 1], rsa_quad_x)
+                + sz_j * _m_cqc(bps[r + 1], rsa_quad_z)
+            )
+            if m_end_seg > best_m:
+                best_m = m_end_seg
             if abs(v_cur) > best_v:
                 best_v = abs(v_cur)
 
@@ -1848,19 +1932,37 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
                         np.abs(fb_ns[7, :]) + sx_a_des * v_j_x + sz_a_des * v_j_z,
                     )
 
-                    mu_pos_exact_ns, vu_exact_ns = _compute_beam_exact_extrema(
-                        ec["length"], wy_segs, fb_ns, C_design_ns, sag_load_keys, n_prim, PRIMARY_IDX
+                    ax_f, vx_f = -f_mx[5, :], f_mx[1, :]
+                    az_f, vz_f = -f_mz[5, :], f_mz[1, :]
+                    rsa_quad_x = (
+                        float(ax_f @ rho_x @ ax_f),
+                        float(2.0 * (ax_f @ rho_x @ vx_f)),
+                        float(vx_f @ rho_x @ vx_f),
+                        scale_x,
                     )
-                    xs = ec["length"] * s_frac
-                    m_load_prim = _eval_wy_load_moment_matrix(xs, wy_segs, sag_load_keys, n_prim, PRIMARY_IDX)
-                    m_sag_ns = -fb_ns[5:6, :] + np.outer(xs, fb_ns[1, :]) + (m_load_prim @ C_design_ns)
-                    m_sag_modes_x = -f_mx[5:6, :] + np.outer(xs, f_mx[1, :])
-                    m_sag_modes_z = -f_mz[5:6, :] + np.outer(xs, f_mz[1, :])
-                    m_sag_cqc_x = cqc_combine_matrix(m_sag_modes_x, rho_x, scale=scale_x)[:, None]
-                    m_sag_cqc_z = cqc_combine_matrix(m_sag_modes_z, rho_z, scale=scale_z)[:, None]
-                    m_sag_grid_rsa = m_sag_ns + (m_sag_cqc_x * sx_a_des[None, :]) + (m_sag_cqc_z * sz_a_des[None, :])
-                    mu_pos_arr = np.maximum(mu_pos_exact_ns, np.max(m_sag_grid_rsa, axis=0))
-                    vu_arr = np.maximum(vu_exact_ns, vu_end_rsa)
+                    rsa_quad_z = (
+                        float(az_f @ rho_z @ az_f),
+                        float(2.0 * (az_f @ rho_z @ vz_f)),
+                        float(vz_f @ rho_z @ vz_f),
+                        scale_z,
+                    )
+                    mu_pos_arr, vu_exact_ns = _compute_beam_exact_extrema(
+                        ec["length"],
+                        wy_segs,
+                        fb_ns,
+                        C_design_ns,
+                        sag_load_keys,
+                        n_prim,
+                        PRIMARY_IDX,
+                        rsa_quad_x=rsa_quad_x,
+                        rsa_quad_z=rsa_quad_z,
+                        sx_abs=sx_a_des,
+                        sz_abs=sz_a_des,
+                    )
+                    vu_arr = np.maximum(
+                        vu_exact_ns + sx_a_des * v_i_x + sz_a_des * v_i_z,
+                        vu_end_rsa,
+                    )
                 else:
                     fb_all = f_prim @ C_design  # (12, n_design)
                     mu_start_arr = np.abs(fb_all[5, :])

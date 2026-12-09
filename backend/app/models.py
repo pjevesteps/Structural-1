@@ -1221,6 +1221,57 @@ def compute_engineering_input_fingerprint(project: ProjectState) -> str:
             "retaining_wall_inputs": [rw.model_dump(mode="json") for rw in ad.retaining_wall_inputs],
             "stair_inputs": [st.model_dump(mode="json") for st in ad.stair_inputs],
             "roof_truss_inputs": [tr.model_dump(mode="json") for tr in ad.roof_truss_inputs],
+            "strap_footing_designs": [sf.model_dump(mode="json") for sf in ad.strap_footing_designs],
+            "member_design_overrides": {
+                "beams": [
+                    (
+                        b.member_id,
+                        b.width_mm,
+                        b.depth_mm,
+                        b.bars_top_start,
+                        b.bars_bot_mid,
+                        b.bars_top_end,
+                        b.stirrups_support,
+                        b.stirrups_midspan,
+                    )
+                    for b in ad.beam_designs
+                ],
+                "columns": [
+                    (c.member_id, c.width_mm, c.depth_mm, c.main_bars, c.ties_confined, c.ties_mid)
+                    for c in ad.column_designs
+                ],
+                "footings": [
+                    (f.footing_tag, f.node_id, f.b_m, f.l_m, f.thickness_mm, f.bottom_bars_x, f.bottom_bars_z)
+                    for f in ad.footing_designs
+                ],
+                "combined_footings": [
+                    (
+                        cf.combined_id,
+                        cf.merged_node_ids,
+                        cf.length_l_m,
+                        cf.width_b_m,
+                        cf.thickness_mm,
+                        cf.top_long_bars,
+                        cf.bot_long_bars,
+                        cf.bot_trans_bars,
+                    )
+                    for cf in ad.combined_footing_designs
+                ],
+                "mat_foundation": (
+                    (
+                        ad.mat_foundation_design.mat_id,
+                        ad.mat_foundation_design.width_bx_m,
+                        ad.mat_foundation_design.length_lz_m,
+                        ad.mat_foundation_design.thickness_mm,
+                        ad.mat_foundation_design.top_bars_x,
+                        ad.mat_foundation_design.top_bars_z,
+                        ad.mat_foundation_design.bot_bars_x,
+                        ad.mat_foundation_design.bot_bars_z,
+                    )
+                    if ad.mat_foundation_design is not None
+                    else None
+                ),
+            },
         },
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
