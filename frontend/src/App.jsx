@@ -660,7 +660,7 @@ export default function App() {
     return (
       <main className="shell" style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
         <div className="geom-panel" style={{ padding: "24px 32px", textAlign: "center" }}>
-          <strong style={{ letterSpacing: "0.06em" }}>STRUCTURAL AI OFFICE</strong>
+          <strong style={{ letterSpacing: "0.06em" }}>STRUCTFLOW</strong>
           <p style={{ color: "#94a3b8", marginTop: 8, marginBottom: 0 }}>
             Checking workspace session...
           </p>
@@ -679,9 +679,9 @@ export default function App() {
             style={{ width: "100%", maxWidth: 400, padding: 24, display: "grid", gap: 14 }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-              <div className="logo">SE</div>
+              <div className="logo">SF</div>
               <div>
-                <h1 style={{ margin: 0, fontSize: "14px", letterSpacing: "0.06em" }}>STRUCTURAL AI OFFICE</h1>
+                <h1 style={{ margin: 0, fontSize: "14px", letterSpacing: "0.06em" }}>STRUCTFLOW</h1>
                 <small style={{ color: "#94a3b8" }}>Colleague Beta Access · NSCP 2015</small>
               </div>
             </div>
@@ -724,10 +724,10 @@ export default function App() {
       {/* Workstation Command Header — compact single row */}
       <header className="cmd-header">
         <div className="cmd-brand">
-          <div className="logo">SE</div>
+          <div className="logo">SF</div>
           <div>
             <div className="cmd-title-row">
-              <h1>STRUCTURAL AI OFFICE</h1>
+              <h1>STRUCTFLOW</h1>
               <span
                 className={`cmd-conn ${health === "Connected" ? "online pulse" : "status"}`}
                 title="Backend connection status"

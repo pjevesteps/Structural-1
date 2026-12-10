@@ -21,7 +21,7 @@ class ErrorBoundary extends React.Component {
           <div className="pdf-alert error" role="alert">
             <strong>Unexpected application error</strong>
             <div style={{ marginTop: 6 }}>
-              {this.state.error?.message || "A rendering error occurred in Structural-1."}
+              {this.state.error?.message || "A rendering error occurred in StructFlow."}
             </div>
             <button
               type="button"
