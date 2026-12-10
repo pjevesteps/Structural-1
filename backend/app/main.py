@@ -81,7 +81,7 @@ def _build_cors_config() -> tuple[list[str], bool]:
 
 _cors_origins, _cors_credentials = _build_cors_config()
 
-app = FastAPI(title="AI Structural Engineering Office", version="1.1.0", lifespan=_lifespan)
+app = FastAPI(title="AI Structural Engineering Office", version="1.2.0", lifespan=_lifespan)
 
 
 @app.middleware("http")
@@ -160,7 +160,7 @@ class LoginRequest(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": "1.1.0", "data_dir": str(get_data_dir())}
+    return {"status": "ok", "version": "1.2.0", "data_dir": str(get_data_dir())}
 
 
 @app.get("/api/auth/me")

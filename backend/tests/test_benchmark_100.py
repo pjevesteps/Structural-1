@@ -110,5 +110,5 @@ def test_run_full_100_model_suite_and_generate_reports():
     assert REPORT_JSON_PATH.is_file()
     assert REPORT_MD_PATH.is_file()
     md = REPORT_MD_PATH.read_text(encoding="utf-8")
-    assert "ASEO v1.2 — 100-Model Structural V&V Benchmark Report" in md
+    assert "ASEO v1.2.0 — 100-Model Structural V&V Benchmark Report" in md
     assert "Discrepancy & Pending Tracker Register" in md

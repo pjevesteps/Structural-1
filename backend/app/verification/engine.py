@@ -83,8 +83,8 @@ from ..models import (
 from ..sizing.engine import auto_size_members
 from ..storage import get_data_dir
 
-APP_VERSION = "1.1.0"
-SUITE_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
+SUITE_VERSION = "1.2.0"
 MIN_REQUIRED_BENCHMARKS = 15
 HISTORY_MAX_ENTRIES = 25
 

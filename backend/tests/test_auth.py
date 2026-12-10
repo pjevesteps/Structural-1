@@ -12,6 +12,8 @@ import pytest
 from backend.app.auth import (
     SESSION_COOKIE_NAME,
     create_session_token,
+    hash_password,
+    is_hashed_passwords_required,
     reset_login_rate_limiter,
 )
 from backend.app.main import app
@@ -217,8 +219,36 @@ def test_production_auth_fail_closed_startup(tmp_path, monkeypatch):
 
     # Strong persistent secret allows startup cleanly
     monkeypatch.setenv("AUTH_SECRET", "prod-persistent-secret-key-9876543210-alpha")
+    monkeypatch.delenv("AUTH_REQUIRE_HASHED_PASSWORDS", raising=False)
+    monkeypatch.delenv("BETA_USERS", raising=False)
     with TestClient(app) as client:
         assert client.get("/api/health").status_code == 200
+
+    # Production defaults AUTH_REQUIRE_HASHED_PASSWORDS to True unless explicitly disabled
+    assert is_hashed_passwords_required() is True
+    monkeypatch.setenv("BETA_USERS", "alice:plaintext-legacy-pass")
+    with pytest.raises(RuntimeError, match="AUTH_REQUIRE_HASHED_PASSWORDS"):
+        with TestClient(app):
+            pass
+
+    # Explicit opt-out allows legacy plaintext BETA_USERS
+    monkeypatch.setenv("AUTH_REQUIRE_HASHED_PASSWORDS", "false")
+    assert is_hashed_passwords_required() is False
+    with TestClient(app) as client:
+        assert client.get("/api/health").status_code == 200
+
+    # With scrypt-hashed BETA_USERS, production startup succeeds with default setting
+    monkeypatch.delenv("AUTH_REQUIRE_HASHED_PASSWORDS", raising=False)
+    monkeypatch.setenv("BETA_USERS", f"alice:{hash_password('prod-strong-pass-123')}")
+    assert is_hashed_passwords_required() is True
+    with TestClient(app) as client:
+        assert client.get("/api/health").status_code == 200
+
+    # Local/non-production environments keep AUTH_REQUIRE_HASHED_PASSWORDS defaulting to False
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.delenv("RAILWAY_ENVIRONMENT", raising=False)
+    monkeypatch.delenv("RAILWAY_ENVIRONMENT_NAME", raising=False)
+    assert is_hashed_passwords_required() is False
 
 
 def test_csrf_protection_blocks_cross_origin_cookie_mutations(tmp_path, monkeypatch):

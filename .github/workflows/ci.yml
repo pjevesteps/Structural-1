@@ -3,8 +3,10 @@ name: ASEO Continuous Integration & V&V Release Gate
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   backend-vv-and-tests:
@@ -98,3 +100,34 @@ jobs:
           PYTHON_BIN: python
           AUTH_ENABLED: "false"
         run: npm run test:e2e
+
+  benchmark100:
+    name: 100-Model 3-Tier V&V Benchmark Suite
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install backend & benchmark dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+
+      - name: Run 100-Model 3-Tier V&V Benchmark Suite
+        run: pytest -m benchmark100 -v
+
+      - name: Upload benchmark-100-report artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-100-report
+          path: |
+            benchmarks/benchmark_100_report.md
+            benchmarks/benchmark_100_report.json

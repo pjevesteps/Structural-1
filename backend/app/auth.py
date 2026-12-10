@@ -73,7 +73,12 @@ def is_production_env() -> bool:
 
 
 def is_hashed_passwords_required() -> bool:
-    return os.getenv("AUTH_REQUIRE_HASHED_PASSWORDS", "").strip().lower() in ("true", "1", "yes")
+    raw = os.getenv("AUTH_REQUIRE_HASHED_PASSWORDS", "").strip().lower()
+    if raw in ("false", "0", "no"):
+        return False
+    if raw in ("true", "1", "yes"):
+        return True
+    return is_production_env()
 
 
 def is_hashed_password(stored: str | None) -> bool:

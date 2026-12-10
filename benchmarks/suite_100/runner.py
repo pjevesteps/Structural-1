@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import platform
+import subprocess
 import sys
 import time
 from typing import Any
@@ -18,9 +19,41 @@ from .tier1_analytical import run_tier1_suite
 from .tier2_pynite import run_tier2_suite
 from .tier3_staad import run_tier3_suite
 
+ASEO_VERSION = "1.2.0"
 BENCH_ROOT = Path(__file__).resolve().parents[1]
 REPORT_JSON_PATH = BENCH_ROOT / "benchmark_100_report.json"
 REPORT_MD_PATH = BENCH_ROOT / "benchmark_100_report.md"
+
+
+def _get_git_provenance() -> tuple[str, bool]:
+    """Return (short_sha, is_dirty) for benchmark report provenance."""
+    repo_root = BENCH_ROOT.parent
+    sha = get_git_commit_sha()
+    dirty = False
+    try:
+        r_sha = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if r_sha.returncode == 0 and r_sha.stdout.strip():
+            sha = r_sha.stdout.strip()
+        r_st = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if r_st.returncode == 0:
+            dirty = bool(r_st.stdout.strip())
+    except Exception:
+        pass
+    return sha, dirty
 
 
 def _tier_summary(items: list[BenchmarkResult]) -> dict[str, Any]:
@@ -91,16 +124,34 @@ def run_benchmark_100(write_reports: bool = True) -> dict[str, Any]:
     except Exception:
         pynite_ver = "not installed"
 
+    git_sha, git_dirty = _get_git_provenance()
+    ts_utc = datetime.now(timezone.utc).isoformat()
+    os_plat = platform.platform()
+
     report: dict[str, Any] = {
-        "suite": "ASEO v1.2 — 100-Model Structural V&V Benchmark Suite",
-        "git_commit": get_git_commit_sha(),
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "suite": f"ASEO v{ASEO_VERSION} — 100-Model Structural V&V Benchmark Suite",
+        "aseo_version": ASEO_VERSION,
+        "git_commit": git_sha,
+        "git_dirty": git_dirty,
+        "timestamp_utc": ts_utc,
         "duration_sec": elapsed_sec,
         "environment": {
             "python": platform.python_version(),
             "numpy": np.__version__,
             "scipy": scipy.__version__,
             "PyNiteFEA": pynite_ver,
+            "os_platform": os_plat,
+        },
+        "provenance": {
+            "aseo_version": ASEO_VERSION,
+            "git_commit": git_sha,
+            "git_dirty": git_dirty,
+            "timestamp_utc": ts_utc,
+            "os_platform": os_plat,
+            "python": platform.python_version(),
+            "numpy": np.__version__,
+            "scipy": scipy.__version__,
+            "Pynite": pynite_ver,
         },
         "summary": {
             "total_models": len(all_results),
@@ -122,14 +173,22 @@ def run_benchmark_100(write_reports: bool = True) -> dict[str, Any]:
 def _render_markdown(report: dict[str, Any]) -> str:
     s = report["summary"]
     t1, t2, t3 = s["tier1_analytical"], s["tier2_pynite"], s["tier3_staad"]
+    prov = report.get("provenance", {})
     env = report["environment"]
+    ver_str = prov.get("aseo_version", report.get("aseo_version", ASEO_VERSION))
+    sha_str = prov.get("git_commit", report["git_commit"])
+    dirty_str = "dirty" if prov.get("git_dirty", report.get("git_dirty", False)) else "clean"
+    os_str = prov.get("os_platform", env.get("os_platform", platform.platform()))
+    pynite_str = prov.get("Pynite", env.get("PyNiteFEA", "unknown"))
     lines = [
-        "# ASEO v1.2 — 100-Model Structural V&V Benchmark Report",
+        f"# ASEO v{ver_str} — 100-Model Structural V&V Benchmark Report",
         "",
-        f"- **Git Commit:** `{report['git_commit']}`",
-        f"- **Generated (UTC):** `{report['timestamp_utc']}`",
+        f"- **ASEO Version:** `{ver_str}`",
+        f"- **Git Commit:** `{sha_str}` (`{dirty_str}`)",
+        f"- **Generated (UTC):** `{prov.get('timestamp_utc', report['timestamp_utc'])}`",
+        f"- **OS / Platform:** `{os_str}`",
         f"- **Total Runtime:** `{report['duration_sec']:.2f} s`",
-        f"- **Environment:** Python `{env['python']}`, NumPy `{env['numpy']}`, SciPy `{env['scipy']}`, PyNiteFEA `{env['PyNiteFEA']}`",
+        f"- **Environment:** Python `{env['python']}`, NumPy `{env['numpy']}`, SciPy `{env['scipy']}`, PyNiteFEA `{pynite_str}`",
         "",
         "## Per-Tier Scorecard",
         "",
