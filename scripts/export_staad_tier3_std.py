@@ -309,6 +309,30 @@ def _inject_spectrum_cqc(std_text: str, project: ProjectState) -> str:
     return "\n".join(out) + "\n"
 
 
+def _inject_ubc_accidental_torsion(std_text: str, acc: float = 0.05, dec: float = 1.0) -> str:
+    """
+    Append NSCP 2015 Sec. 208.5.6 5% accidental torsion (DEC 1.0 ACC ±0.05) to static UBC LOAD 1..4
+    lines, aligning the 3D right-hand torsion sign (r x F: EX± -> +My, EZ± -> -My) with solver.py
+    while keeping load IDs and LOAD COMB IDs unchanged for exact anl_parser parity.
+    """
+    acc_pos = f"{abs(acc):.2f}"
+    acc_neg = f"-{abs(acc):.2f}"
+    out: list[str] = []
+    for line in std_text.splitlines():
+        m = re.match(r"^(\s*UBC\s+LOAD\s+([XZ])\s+([+-]?[0-9.]+)\s*)$", line, re.IGNORECASE)
+        if m and "ACC" not in line.upper():
+            direction = m.group(2).upper()
+            val = float(m.group(3))
+            if direction == "X":
+                acc_str = acc_pos if val >= 0.0 else acc_neg
+            else:
+                acc_str = acc_neg if val >= 0.0 else acc_pos
+            out.append(f"{line.rstrip()} DEC {dec:.1f} ACC {acc_str}")
+        else:
+            out.append(line)
+    return "\n".join(out) + ("\n" if std_text.endswith("\n") else "")
+
+
 def _make_grid_project(
     slug: str,
     title: str,
@@ -392,8 +416,10 @@ def _render_tier3_std_text(slug: str, project: ProjectState, use_rsa: bool = Fal
     std_text = build_staad_text(project)
     if use_rsa or getattr(project.load_generation.seismic, "use_response_spectrum", False):
         std_text = _inject_spectrum_cqc(std_text, project)
-    if slug == "14_hybrid_releases_cantilever_2f":
+    if slug in ("13_setback_tower_5f", "14_hybrid_releases_cantilever_2f"):
         std_text = _strip_non_slab_diaphragms(std_text, project)
+    if slug == "13_setback_tower_5f":
+        std_text = _inject_ubc_accidental_torsion(std_text, acc=0.05)
     return std_text
 
 

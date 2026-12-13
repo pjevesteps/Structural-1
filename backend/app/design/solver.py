@@ -1058,6 +1058,33 @@ def solve_frame_dsm(project: ProjectState, include_shear_deformation: bool = Tru
             }
         )
 
+    diaphragm_floors: set[str] = {
+        sp.floor_level
+        for sp in (model.slab_panels or [])
+        if sp.slab_action != "void" and len(sp.polygon_m) >= 4
+    }
+
+    def _story_node_weights(floor_level: str, target_nodes: list[AnalyticalNode]) -> list[float]:
+        """
+        Return normalized per-node seismic lateral force weights summing to 1.0:
+          - Rigid/diaphragm floors (with non-void slab panels): uniform 1 / N.
+          - Non-diaphragm floors (e.g., open/flexible framing): proportional to nodal
+            tributary dead-load weight (-F_glob[uy, DL]), falling back to 1 / N if <= 1e-6 kN.
+        """
+        n_t = len(target_nodes)
+        if n_t == 0:
+            return []
+        if floor_level in diaphragm_floors:
+            return [1.0 / n_t] * n_t
+        raw_w = [
+            max(0.0, float(-F_glob[node_idx[nd.node_id] * 6 + 1, PRIMARY_IDX["DL"]]))
+            for nd in target_nodes
+        ]
+        sum_w = sum(raw_w)
+        if sum_w > 1e-6:
+            return [w / sum_w for w in raw_w]
+        return [1.0 / n_t] * n_t
+
     def _apply_seismic_story_forces(
         story_forces_map: dict[str, tuple[float, float]],
         ax_map: dict[str, tuple[float, float]] | None = None,
@@ -1084,8 +1111,7 @@ def solve_frame_dsm(project: ProjectState, include_shear_deformation: bool = Tru
             if not target_nodes:
                 continue
             n_t = len(target_nodes)
-            fx_per = fx_story / n_t
-            fz_per = fz_story / n_t
+            weights = _story_node_weights(st.floor_level, target_nodes)
             zc = sum(n.z_m for n in target_nodes) / n_t
             xc = sum(n.x_m for n in target_nodes) / n_t
             lz_span = max(n.z_m for n in target_nodes) - min(n.z_m for n in target_nodes)
@@ -1095,14 +1121,16 @@ def solve_frame_dsm(project: ProjectState, include_shear_deformation: bool = Tru
             m_ta_x = ax_x * 0.05 * lz_span * fx_story
             m_ta_z = ax_z * 0.05 * lx_span * fz_story
 
-            for n in target_nodes:
+            for n, w_frac in zip(target_nodes, weights):
                 base_dof = node_idx[n.node_id] * 6
+                fx_node = fx_story * w_frac
+                fz_node = fz_story * w_frac
                 dfx_tor = (m_ta_x * (n.z_m - zc) / sum_dz2) if sum_dz2 > 1e-6 else 0.0
                 dfz_tor = (m_ta_z * (n.x_m - xc) / sum_dx2) if sum_dx2 > 1e-6 else 0.0
-                F_glob[base_dof + 0, PRIMARY_IDX["EX+"]] += fx_per + dfx_tor
-                F_glob[base_dof + 0, PRIMARY_IDX["EX-"]] -= fx_per - dfx_tor
-                F_glob[base_dof + 2, PRIMARY_IDX["EZ+"]] += fz_per + dfz_tor
-                F_glob[base_dof + 2, PRIMARY_IDX["EZ-"]] -= fz_per - dfz_tor
+                F_glob[base_dof + 0, PRIMARY_IDX["EX+"]] += fx_node + dfx_tor
+                F_glob[base_dof + 0, PRIMARY_IDX["EX-"]] -= fx_node - dfx_tor
+                F_glob[base_dof + 2, PRIMARY_IDX["EZ+"]] += fz_node + dfz_tor
+                F_glob[base_dof + 2, PRIMARY_IDX["EZ-"]] -= fz_node - dfz_tor
 
     def _build_modal_rhs_matrix(
         floor_levels: list[str],
@@ -1131,6 +1159,7 @@ def solve_frame_dsm(project: ProjectState, include_shear_deformation: bool = Tru
             if not target_nodes:
                 continue
             n_t = len(target_nodes)
+            weights = _story_node_weights(st.floor_level, target_nodes)
             zc = sum(n.z_m for n in target_nodes) / n_t
             xc = sum(n.x_m for n in target_nodes) / n_t
             lz_span = max(n.z_m for n in target_nodes) - min(n.z_m for n in target_nodes)
@@ -1139,21 +1168,19 @@ def solve_frame_dsm(project: ProjectState, include_shear_deformation: bool = Tru
             sum_dx2 = sum((n.x_m - xc) ** 2 for n in target_nodes)
             f_modes_k = modal_story_forces_kn[:, k_st]
             if direction == "X":
-                f_per = f_modes_k / n_t
                 m_ta = ax_x * 0.05 * lz_span * f_modes_k
-                for nd in target_nodes:
+                for nd, w_frac in zip(target_nodes, weights):
                     base_dof = node_idx[nd.node_id] * 6
                     if base_dof + 0 not in restrained_set:
                         dfx_tor = (m_ta * (nd.z_m - zc) / sum_dz2) if sum_dz2 > 1e-6 else 0.0
-                        rhs_mod[base_dof + 0, :] += f_per + dfx_tor
+                        rhs_mod[base_dof + 0, :] += f_modes_k * w_frac + dfx_tor
             else:
-                f_per = f_modes_k / n_t
                 m_ta = ax_z * 0.05 * lx_span * f_modes_k
-                for nd in target_nodes:
+                for nd, w_frac in zip(target_nodes, weights):
                     base_dof = node_idx[nd.node_id] * 6
                     if base_dof + 2 not in restrained_set:
                         dfz_tor = (m_ta * (nd.x_m - xc) / sum_dx2) if sum_dx2 > 1e-6 else 0.0
-                        rhs_mod[base_dof + 2, :] += f_per + dfz_tor
+                        rhs_mod[base_dof + 2, :] += f_modes_k * w_frac + dfz_tor
         return rhs_mod
 
     def _solve_rsa_modal_system(

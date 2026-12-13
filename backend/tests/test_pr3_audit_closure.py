@@ -25,6 +25,7 @@ from backend.app.design.response_spectrum import (
 )
 from backend.app.design.solver import (
     PRIMARY_IDX,
+    _equivalent_nodal_loads_local,
     _local_stiffness_12x12,
     _shear_areas_m2,
     _rotation_matrix_3x3,
@@ -478,6 +479,11 @@ def test_independent_numerical_rsa_member_forces_reactions_and_closely_spaced_mo
     n_dof = len(nodes) * 6
 
     K_ind = np.zeros((n_dof, n_dof), dtype=float)
+    F_dl_ind = np.zeros(n_dof, dtype=float)
+    dl_loads_by_mid: dict[int, list] = {}
+    for bl in p.load_generation.beam_loads:
+        if bl.load_case == "DL":
+            dl_loads_by_mid.setdefault(bl.member_id, []).append(bl)
     elems = []
     for m in members:
         na, nb = node_by_id[m.start_node], node_by_id[m.end_node]
@@ -493,11 +499,26 @@ def test_independent_numerical_rsa_member_forces_reactions_and_closely_spaced_mo
         r3, L = _rotation_matrix_3x3(na, nb, asgn.beta_angle_deg)
         T = _transform_12x12(r3)
         a_sy, a_sz = _shear_areas_m2(b_m, h_m)
+        phi_y = (12.0 * e_mod * iz) / (g_mod * a_sy * L * L) if (g_mod > 0.0 and a_sy > 0.0 and L > 0.0) else 0.0
+        phi_z = (12.0 * e_mod * iy) / (g_mod * a_sz * L * L) if (g_mod > 0.0 and a_sz > 0.0 and L > 0.0) else 0.0
         k_loc = _local_stiffness_12x12(e_mod, g_mod, b_m * h_m, j_val, iy, iz, L, a_sy_m2=a_sy, a_sz_m2=a_sz)
+        w_sw = -(b_m * h_m) * mat.density_kn_m3
+        f_dl_loc = _equivalent_nodal_loads_local(L, r3, w_sw, w_sw, 0.0, L, phi_y=phi_y, phi_z=phi_z)
+        for bld in dl_loads_by_mid.get(m.member_id, []):
+            if bld.load_shape == "UNI":
+                d1 = 0.0 if (abs(bld.d1_m) <= 1e-4 and abs(bld.d2_m) <= 1e-4) else bld.d1_m
+                d2 = L if (abs(bld.d1_m) <= 1e-4 and abs(bld.d2_m) <= 1e-4) else min(L, bld.d2_m)
+                w1, w2 = bld.w1_kn_m, bld.w1_kn_m
+            else:
+                d1 = max(0.0, min(L, bld.d1_m))
+                d2 = max(d1, min(L, bld.d2_m))
+                w1, w2 = bld.w1_kn_m, bld.w2_kn_m
+            f_dl_loc = f_dl_loc + _equivalent_nodal_loads_local(L, r3, w1, w2, d1, d2, phi_y=phi_y, phi_z=phi_z)
         ia, ib = node_idx[m.start_node] * 6, node_idx[m.end_node] * 6
         dofs = list(range(ia, ia + 6)) + list(range(ib, ib + 6))
         k_g = T.T @ k_loc @ T
         K_ind[np.ix_(dofs, dofs)] += k_g
+        F_dl_ind[dofs] += T.T @ f_dl_loc
         elems.append((m, dofs, T, k_loc))
 
     restrained = set()
@@ -560,9 +581,12 @@ def test_independent_numerical_rsa_member_forces_reactions_and_closely_spaced_mo
         sum_dz2 = sum((nd.z_m - zc) ** 2 for nd in lvl_nodes)
         fm_k = f_modal_mat[:, k_st]
         m_ta = ax_x * 0.05 * lz_span * fm_k
-        for nd in lvl_nodes:
+        raw_w = [max(0.0, float(-F_dl_ind[node_idx[nd.node_id] * 6 + 1])) for nd in lvl_nodes]
+        sum_w = sum(raw_w)
+        weights = [w / sum_w for w in raw_w] if sum_w > 1e-6 else [1.0 / len(lvl_nodes)] * len(lvl_nodes)
+        for nd, w_frac in zip(lvl_nodes, weights):
             b = node_idx[nd.node_id] * 6
-            F_modes[b + 0, :] += fm_k / len(lvl_nodes) + m_ta * (nd.z_m - zc) / sum_dz2
+            F_modes[b + 0, :] += fm_k * w_frac + m_ta * (nd.z_m - zc) / sum_dz2
 
     U_modes = np.zeros((n_dof, n_s), dtype=float)
     U_modes[free_dofs, :] = np.linalg.solve(K_ff, F_modes[free_dofs, :])

@@ -93,7 +93,7 @@ def test_tier3_all_15_staad_benchmarks():
     assert len(results) == 15
     fails = [r for r in results if r.status == "FAIL"]
     assert not fails, [(r.model_id, r.notes, r.metrics) for r in fails]
-    assert sum(1 for r in results if r.status == "PASS") >= 11
+    assert sum(1 for r in results if r.status == "PASS") == 15
     existing_pass_or_close = [r for r in results[:6] if r.status in ("PASS", "CLOSE")]
     assert len(existing_pass_or_close) == 6
 
@@ -107,13 +107,13 @@ def test_run_full_100_model_suite_and_generate_reports():
     assert summary["tier1_analytical"]["pass"] == 30
     assert summary["tier2_pynite"]["pass"] == 55
     assert summary["tier3_staad"]["total"] == 15
-    assert summary["tier3_staad"]["pass"] >= 11
+    assert summary["tier3_staad"]["pass"] == 15
     total_pass = (
         summary["tier1_analytical"]["pass"]
         + summary["tier2_pynite"]["pass"]
         + summary["tier3_staad"]["pass"]
     )
-    assert total_pass >= 96
+    assert total_pass == 100
     assert summary["total_fail"] == 0
     assert REPORT_JSON_PATH.is_file()
     assert REPORT_MD_PATH.is_file()

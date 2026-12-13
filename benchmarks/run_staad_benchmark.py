@@ -46,37 +46,13 @@ TOLERANCE_SPECS = [
 ]
 
 # Documented formulation-based CLOSE exceptions (strictly capped by |diff_pct|).
-# Non-listed metrics MUST meet strict MATCH tolerances in CI.
-_DRIFT_EXC_REASON = (
-    "NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns "
-    "from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight "
-    "for UBC base shear)."
-)
-ALLOWED_CLOSE_EXCEPTIONS: dict[tuple[str, str], dict[str, Any]] = {
-    ("01_portal_1f", "max_drift_ratio"): {
-        "max_abs_diff_pct": 20.0,
-        "reason": f"W_aseo=414.85 kN vs W_staad=504.23 kN (-17.72% V); {_DRIFT_EXC_REASON}",
-    },
-    ("06_retaining_wall_foundation", "max_drift_ratio"): {
-        "max_abs_diff_pct": 18.5,
-        "reason": f"W_aseo=477.67 kN vs W_staad=568.45 kN (-15.97% V); {_DRIFT_EXC_REASON}",
-    },
-}
+# Non-listed metrics MUST meet strict MATCH tolerances in CI (all 6 core models now strictly MATCH).
+ALLOWED_CLOSE_EXCEPTIONS: dict[tuple[str, str], dict[str, Any]] = {}
 
 MIN_PARITY_FORCE_KN = 5.0
 MIN_PARITY_MOMENT_KNM = 5.0
 
-ALLOWED_MEMBER_PARITY_EXCEPTIONS: dict[tuple[str, str, str], dict[str, Any]] = {
-    ("06_retaining_wall_foundation", "columns", "pu_max_kn"): {
-        "max_median_abs_diff_pct": 11.0,
-        "reason": (
-            "4 of 8 columns are lightly-loaded 2F roof-stub columns (Pu ~ 36.6 kN) governed by "
-            "seismic overturning (1.464 DL + 1 EX + 0.5 LL), reflecting the documented -15.97% "
-            "NSCP Sec. 208.5.2.1 vs. STAAD LOAD R1 seismic weight difference; the 4 primary BASE "
-            "columns match within 4.82%-5.14%."
-        ),
-    },
-}
+ALLOWED_MEMBER_PARITY_EXCEPTIONS: dict[tuple[str, str, str], dict[str, Any]] = {}
 
 
 def _summarize_metric(

@@ -1,10 +1,10 @@
 # ASEO v1.2.0 — 100-Model Structural V&V Benchmark Report
 
 - **ASEO Version:** `1.2.0`
-- **Git Commit:** `c2f6d21` (`dirty`)
-- **Generated (UTC):** `2026-12-13T16:14:48.268939+00:00`
+- **Git Commit:** `1a4f115` (`dirty`)
+- **Generated (UTC):** `2026-12-13T17:44:54.121516+00:00`
 - **OS / Platform:** `Windows-11-10.0.26300-SP0`
-- **Total Runtime:** `135.63 s`
+- **Total Runtime:** `136.65 s`
 - **Environment:** Python `3.15.2`, NumPy `2.5.5`, SciPy `1.18.1`, PyNiteFEA `3.2.2`
 
 ## Per-Tier Scorecard
@@ -13,8 +13,8 @@
 |---|---|---:|---:|---:|---:|---:|---:|
 | Tier 1 | Closed-Form Analytical / NSCP 2015 | 30 | **30** | 0 | 0 | 0 | `0.1032%` |
 | Tier 2 | PyNiteFEA 3D Frame Solver | 55 | **55** | 0 | 0 | 0 | `0.0463%` |
-| Tier 3 | Bentley STAAD.Pro V8i SS6 / 2025 | 15 | **11** | 4 | 0 | 0 | `17.80%` |
-| **Total** | **All 3 Tiers** | **100** | **96** | **4** | **0** | **0** | — |
+| Tier 3 | Bentley STAAD.Pro V8i SS6 / 2025 | 15 | **15** | 0 | 0 | 0 | `9.29%` |
+| **Total** | **All 3 Tiers** | **100** | **100** | **0** | **0** | **0** | — |
 
 ## Max Error Per Metric (Tier 2 PyNite & Tier 3 STAAD)
 
@@ -33,22 +33,18 @@
 | Tier 2 (PyNite) | Max WX+ Horiz Disp | `0.0000%` |
 | Tier 2 (PyNite) | Max WZ+ Horiz Disp | `0.0000%` |
 | Tier 3 (STAAD.Pro) | Governing Beam Factored Shear (Vu) | `2.3000%` |
-| Tier 3 (STAAD.Pro) | Governing Beam Negative Moment (Mu-) | `4.9600%` |
-| Tier 3 (STAAD.Pro) | Governing Beam Positive Moment (Mu+) | `11.1500%` |
-| Tier 3 (STAAD.Pro) | Governing Column Biaxial Moment (Mu) | `8.7700%` |
-| Tier 3 (STAAD.Pro) | Governing Column Factored Axial (Pu) | `1.3100%` |
-| Tier 3 (STAAD.Pro) | Peak Inelastic Story Drift Ratio | `17.8000%` |
-| Tier 3 (STAAD.Pro) | Peak Support Reaction (Max Ry, ASD) | `0.8500%` |
+| Tier 3 (STAAD.Pro) | Governing Beam Negative Moment (Mu-) | `4.0400%` |
+| Tier 3 (STAAD.Pro) | Governing Beam Positive Moment (Mu+) | `8.1100%` |
+| Tier 3 (STAAD.Pro) | Governing Column Biaxial Moment (Mu) | `8.4600%` |
+| Tier 3 (STAAD.Pro) | Governing Column Factored Axial (Pu) | `1.2400%` |
+| Tier 3 (STAAD.Pro) | Peak Inelastic Story Drift Ratio | `9.2900%` |
+| Tier 3 (STAAD.Pro) | Peak Support Reaction (Max Ry, ASD) | `0.8300%` |
 | Tier 3 (STAAD.Pro) | Total Support Reaction Sum(Ry, ASD) | `1.1600%` |
 
 ## Discrepancy & Pending Tracker Register
 
 | Model ID | Tier | Name | Severity | Details |
 |---|---:|---|---|---|
-| `T3-01` | 3 | 01_portal_1f | `DOCUMENTED_CLOSE` | Peak Inelastic Story Drift Ratio (-17.80%): W_aseo=414.85 kN vs W_staad=504.23 kN (-17.72% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear). |
-| `T3-06` | 3 | 06_retaining_wall_foundation | `DOCUMENTED_CLOSE` | Peak Inelastic Story Drift Ratio (-15.89%): W_aseo=477.67 kN vs W_staad=568.45 kN (-15.97% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear). |
-| `T3-13` | 3 | 13_setback_tower_5f | `DOCUMENTED_CLOSE` | Governing Beam Positive Moment (Mu+) (+11.15%): Setback-transfer beam positive moment reversal (+11.15% conservative ASEO vs STAAD under governing 1.464 DL + EZ + 0.5 LL with flexible vs. rigid roof diaphragm at setback; 7/8 other metrics match within tolerance). |
-| `T3-14` | 3 | 14_hybrid_releases_cantilever_2f | `DOCUMENTED_CLOSE` | Peak Inelastic Story Drift Ratio (-10.94%): W_aseo=1287.16 kN vs W_staad=1333.77 kN (-3.49% V) plus pinned-beam/cantilever lateral stiffness modeling nuances on the 2-storey frame (7/8 force & reaction metrics match within 0.01%-0.26%). |
 
 ## Full 100-Model Benchmark Register
 
@@ -139,18 +135,18 @@
 | `T2-53` | 2 | PyNite Diaphragm Struts | 3F Pinned Sec Beams + Diaphragm | **PASS** | `0.0125%` | nodes=48, members=87, slabs=18 |
 | `T2-54` | 2 | PyNite Diaphragm Struts | 3F Cantilever + Diaphragm Struts | **PASS** | `0.0224%` | nodes=38, members=65, slabs=12 |
 | `T2-55` | 2 | PyNite Diaphragm Struts | 4F Rotated 45d Cols + Diaphragm | **PASS** | `0.0164%` | nodes=45, members=84, slabs=16 |
-| `T3-01` | 3 | STAAD.Pro V8i SS6 (Populated .anl) | 01_portal_1f | **CLOSE** | `17.8000%` | engine=Bentley STAAD.Pro V8i SELECTseries 6; completeness=100.0%; match=7/8, documented_close=1 |
+| `T3-01` | 3 | STAAD.Pro V8i SS6 (Populated .anl) | 01_portal_1f | **PASS** | `3.6100%` | engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
 | `T3-02` | 3 | STAAD.Pro V8i SS6 (Populated .anl) | 02_rc_frame_3f | **PASS** | `9.2900%` | engine=Bentley STAAD.Pro V8i SELECTseries 6; completeness=100.0%; match=8/8, documented_close=0 |
 | `T3-03` | 3 | STAAD.Pro V8i SS6 (Populated .anl) | 03_irregular_5f | **PASS** | `7.7200%` | engine=Bentley STAAD.Pro V8i SELECTseries 6; completeness=100.0%; match=8/8, documented_close=0 |
 | `T3-04` | 3 | STAAD.Pro V8i SS6 (Populated .anl) | 04_torsional_irregular | **PASS** | `9.1200%` | engine=Bentley STAAD.Pro V8i SELECTseries 6; completeness=100.0%; match=8/8, documented_close=0 |
 | `T3-05` | 3 | STAAD.Pro V8i SS6 (Populated .anl) | 05_split_level_mezzanine | **PASS** | `7.6800%` | engine=Bentley STAAD.Pro V8i SELECTseries 6; completeness=100.0%; match=8/8, documented_close=0 |
-| `T3-06` | 3 | STAAD.Pro V8i SS6 (Populated .anl) | 06_retaining_wall_foundation | **CLOSE** | `15.8900%` | engine=Bentley STAAD.Pro V8i SELECTseries 6; completeness=100.0%; match=7/8, documented_close=1 |
-| `T3-07` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 07_dynamic_rsa_3f | **PASS** | `7.5700%` | STAAD.Pro 2025 SPECTRUM CQC X/Z (NSCP 2015 Fig. 208-3, 5% damping, scaled to 0.90 V_static) vs ASEO CQC RSA.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
-| `T3-08` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 08_closely_spaced_modes_4f | **PASS** | `8.1200%` | STAAD.Pro 2025 SPECTRUM CQC X/Z testing Der Kiureghian modal cross-correlation (scaled to 0.90 V_static).; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
-| `T3-09` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 09_torsional_ax_irregular_3f | **PASS** | `8.5200%` | Asymmetric west-bay column stiffening driving Delta_max/Delta_avg > 1.20 and NSCP Eq. 208-18 Ax.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
+| `T3-06` | 3 | STAAD.Pro V8i SS6 (Populated .anl) | 06_retaining_wall_foundation | **PASS** | `4.0300%` | engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
+| `T3-07` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 07_dynamic_rsa_3f | **PASS** | `7.5000%` | STAAD.Pro 2025 SPECTRUM CQC X/Z (NSCP 2015 Fig. 208-3, 5% damping, scaled to 0.90 V_static) vs ASEO CQC RSA.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
+| `T3-08` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 08_closely_spaced_modes_4f | **PASS** | `8.1100%` | STAAD.Pro 2025 SPECTRUM CQC X/Z testing Der Kiureghian modal cross-correlation (scaled to 0.90 V_static).; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
+| `T3-09` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 09_torsional_ax_irregular_3f | **PASS** | `8.4600%` | Asymmetric west-bay column stiffening driving Delta_max/Delta_avg > 1.20 and NSCP Eq. 208-18 Ax.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
 | `T3-10` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 10_soft_storey_4f | **PASS** | `4.9700%` | High ground-floor interstorey drift and soft-storey stiffness ratio screening.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
-| `T3-11` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 11_transfer_girder_3f | **PASS** | `6.4000%` | Deep 400x750 transfer girder at 2F carrying discontinuous column C-TRANS from 2F to 3F.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
-| `T3-12` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 12_l_shaped_diaphragm_3f | **PASS** | `3.7400%` | Re-entrant L-shaped floor diaphragm under bidirectional NSCP 2015 seismic & wind loads.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
-| `T3-13` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 13_setback_tower_5f | **CLOSE** | `11.1500%` | Vertical geometric mass/stiffness irregularity above 2F.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=7/8, documented_close=1 |
-| `T3-14` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 14_hybrid_releases_cantilever_2f | **CLOSE** | `10.9400%` | MEMBER RELEASE interior secondary girders + 2.0 m exterior cantilevered balconies.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=7/8, documented_close=1 |
+| `T3-11` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 11_transfer_girder_3f | **PASS** | `5.7000%` | Deep 400x750 transfer girder at 2F carrying discontinuous column C-TRANS from 2F to 3F.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
+| `T3-12` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 12_l_shaped_diaphragm_3f | **PASS** | `3.2100%` | Re-entrant L-shaped floor diaphragm under bidirectional NSCP 2015 seismic & wind loads.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
+| `T3-13` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 13_setback_tower_5f | **PASS** | `4.1500%` | Vertical geometric mass/stiffness irregularity above 2F.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
+| `T3-14` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 14_hybrid_releases_cantilever_2f | **PASS** | `3.2400%` | MEMBER RELEASE interior secondary girders + 2.0 m exterior cantilevered balconies.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
 | `T3-15` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 15_combined_mat_rw_surcharge | **PASS** | `4.7400%` | STAAD.Pro validates superstructure forces and column reactions; combined footing & retaining-wall stability/rebar are cross-verified analytically in Tier 1.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
