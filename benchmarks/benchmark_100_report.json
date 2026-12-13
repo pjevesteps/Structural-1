@@ -1,10 +1,10 @@
 {
   "suite": "ASEO v1.2.0 \u2014 100-Model Structural V&V Benchmark Suite",
   "aseo_version": "1.2.0",
-  "git_commit": "017aa25",
+  "git_commit": "c2f6d21",
   "git_dirty": true,
-  "timestamp_utc": "2026-12-13T15:41:44.909552+00:00",
-  "duration_sec": 133.88,
+  "timestamp_utc": "2026-12-13T16:14:48.268939+00:00",
+  "duration_sec": 135.63,
   "environment": {
     "python": "3.15.2",
     "numpy": "2.5.5",
@@ -14,9 +14,9 @@
   },
   "provenance": {
     "aseo_version": "1.2.0",
-    "git_commit": "017aa25",
+    "git_commit": "c2f6d21",
     "git_dirty": true,
-    "timestamp_utc": "2026-12-13T15:41:44.909552+00:00",
+    "timestamp_utc": "2026-12-13T16:14:48.268939+00:00",
     "os_platform": "Windows-11-10.0.26300-SP0",
     "python": "3.15.2",
     "numpy": "2.5.5",
@@ -154,28 +154,28 @@
       "tier": 3,
       "name": "01_portal_1f",
       "severity": "DOCUMENTED_CLOSE",
-      "summary": "Peak Inelastic Story Drift Ratio (-17.80%): W_aseo=414.85 kN vs W_staad=504.23 kN (-17.72% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
+      "summary": "Peak Inelastic Story Drift Ratio (-17.80%): W_aseo=414.85 kN vs W_staad=504.23 kN (-17.72% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear)."
     },
     {
       "model_id": "T3-06",
       "tier": 3,
       "name": "06_retaining_wall_foundation",
       "severity": "DOCUMENTED_CLOSE",
-      "summary": "Peak Inelastic Story Drift Ratio (-15.89%): W_aseo=477.67 kN vs W_staad=568.45 kN (-15.97% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
+      "summary": "Peak Inelastic Story Drift Ratio (-15.89%): W_aseo=477.67 kN vs W_staad=568.45 kN (-15.97% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear)."
     },
     {
       "model_id": "T3-13",
       "tier": 3,
       "name": "13_setback_tower_5f",
       "severity": "DOCUMENTED_CLOSE",
-      "summary": "Governing Beam Positive Moment (Mu+) (+11.15%): Setback-transfer beam positive moment reversal (+11.23% conservative ASEO vs STAAD under governing 1.464 DL + EZ + 0.5 LL with Euler-Bernoulli vs. Timoshenko shear stiffness and flexible vs. rigid roof diaphragm at setback; 7/8 other metrics match within tolerance)."
+      "summary": "Governing Beam Positive Moment (Mu+) (+11.15%): Setback-transfer beam positive moment reversal (+11.15% conservative ASEO vs STAAD under governing 1.464 DL + EZ + 0.5 LL with flexible vs. rigid roof diaphragm at setback; 7/8 other metrics match within tolerance)."
     },
     {
       "model_id": "T3-14",
       "tier": 3,
       "name": "14_hybrid_releases_cantilever_2f",
       "severity": "DOCUMENTED_CLOSE",
-      "summary": "Peak Inelastic Story Drift Ratio (-10.94%): W_aseo=1287.16 kN vs W_staad=1333.77 kN (-3.49% V) plus Euler-Bernoulli vs. Timoshenko shear deformation on pinned-beam 2-storey frame (7/8 force & reaction metrics match within 0.01%-0.26%)."
+      "summary": "Peak Inelastic Story Drift Ratio (-10.94%): W_aseo=1287.16 kN vs W_staad=1333.77 kN (-3.49% V) plus pinned-beam/cantilever lateral stiffness modeling nuances on the 2-storey frame (7/8 force & reaction metrics match within 0.01%-0.26%)."
     }
   ],
   "models": [
@@ -8697,7 +8697,7 @@
           "diff_pct": -17.8,
           "tol_pct": 10.0,
           "status": "CLOSE",
-          "note": "W_aseo=414.85 kN vs W_staad=504.23 kN (-17.72% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
+          "note": "W_aseo=414.85 kN vs W_staad=504.23 kN (-17.72% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear)."
         },
         {
           "name": "Governing Beam Negative Moment (Mu-)",
@@ -9172,7 +9172,7 @@
           "diff_pct": -15.89,
           "tol_pct": 10.0,
           "status": "CLOSE",
-          "note": "W_aseo=477.67 kN vs W_staad=568.45 kN (-15.97% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
+          "note": "W_aseo=477.67 kN vs W_staad=568.45 kN (-15.97% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear)."
         },
         {
           "name": "Governing Beam Negative Moment (Mu-)",
@@ -9863,7 +9863,7 @@
           "diff_pct": 11.15,
           "tol_pct": 10.0,
           "status": "CLOSE",
-          "note": "Setback-transfer beam positive moment reversal (+11.23% conservative ASEO vs STAAD under governing 1.464 DL + EZ + 0.5 LL with Euler-Bernoulli vs. Timoshenko shear stiffness and flexible vs. rigid roof diaphragm at setback; 7/8 other metrics match within tolerance)."
+          "note": "Setback-transfer beam positive moment reversal (+11.15% conservative ASEO vs STAAD under governing 1.464 DL + EZ + 0.5 LL with flexible vs. rigid roof diaphragm at setback; 7/8 other metrics match within tolerance)."
         },
         {
           "name": "Governing Beam Factored Shear (Vu)",
@@ -9939,7 +9939,7 @@
           "diff_pct": -10.94,
           "tol_pct": 10.0,
           "status": "CLOSE",
-          "note": "W_aseo=1287.16 kN vs W_staad=1333.77 kN (-3.49% V) plus Euler-Bernoulli vs. Timoshenko shear deformation on pinned-beam 2-storey frame (7/8 force & reaction metrics match within 0.01%-0.26%)."
+          "note": "W_aseo=1287.16 kN vs W_staad=1333.77 kN (-3.49% V) plus pinned-beam/cantilever lateral stiffness modeling nuances on the 2-storey frame (7/8 force & reaction metrics match within 0.01%-0.26%)."
         },
         {
           "name": "Governing Beam Negative Moment (Mu-)",

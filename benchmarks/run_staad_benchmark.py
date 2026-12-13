@@ -50,20 +50,12 @@ TOLERANCE_SPECS = [
 _DRIFT_EXC_REASON = (
     "NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns "
     "from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight "
-    "for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
+    "for UBC base shear)."
 )
 ALLOWED_CLOSE_EXCEPTIONS: dict[tuple[str, str], dict[str, Any]] = {
     ("01_portal_1f", "max_drift_ratio"): {
         "max_abs_diff_pct": 20.0,
         "reason": f"W_aseo=414.85 kN vs W_staad=504.23 kN (-17.72% V); {_DRIFT_EXC_REASON}",
-    },
-    ("02_rc_frame_3f", "max_drift_ratio"): {
-        "max_abs_diff_pct": 12.0,
-        "reason": f"W_aseo=2428.01 kN vs W_staad=2679.95 kN (-9.40% V); {_DRIFT_EXC_REASON}",
-    },
-    ("04_torsional_irregular", "max_drift_ratio"): {
-        "max_abs_diff_pct": 12.0,
-        "reason": f"W_aseo=2622.32 kN vs W_staad=2885.99 kN (-9.14% V); {_DRIFT_EXC_REASON}",
     },
     ("06_retaining_wall_foundation", "max_drift_ratio"): {
         "max_abs_diff_pct": 18.5,

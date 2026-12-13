@@ -20,16 +20,16 @@ TIER3_CLOSE_EXCEPTIONS: dict[tuple[str, str], dict[str, object]] = {
     ("13_setback_tower_5f", "max_beam_mu_pos_knm"): {
         "max_abs_diff_pct": 12.5,
         "reason": (
-            "Setback-transfer beam positive moment reversal (+11.23% conservative ASEO vs STAAD under "
-            "governing 1.464 DL + EZ + 0.5 LL with Euler-Bernoulli vs. Timoshenko shear stiffness and "
-            "flexible vs. rigid roof diaphragm at setback; 7/8 other metrics match within tolerance)."
+            "Setback-transfer beam positive moment reversal (+11.15% conservative ASEO vs STAAD under "
+            "governing 1.464 DL + EZ + 0.5 LL with flexible vs. rigid roof diaphragm at setback; "
+            "7/8 other metrics match within tolerance)."
         ),
     },
     ("14_hybrid_releases_cantilever_2f", "max_drift_ratio"): {
         "max_abs_diff_pct": 13.0,
         "reason": (
-            "W_aseo=1287.16 kN vs W_staad=1333.77 kN (-3.49% V) plus Euler-Bernoulli vs. Timoshenko shear "
-            "deformation on pinned-beam 2-storey frame (7/8 force & reaction metrics match within 0.01%-0.26%)."
+            "W_aseo=1287.16 kN vs W_staad=1333.77 kN (-3.49% V) plus pinned-beam/cantilever lateral "
+            "stiffness modeling nuances on the 2-storey frame (7/8 force & reaction metrics match within 0.01%-0.26%)."
         ),
     },
 }

@@ -1,10 +1,10 @@
 # ASEO v1.2.0 — 100-Model Structural V&V Benchmark Report
 
 - **ASEO Version:** `1.2.0`
-- **Git Commit:** `017aa25` (`dirty`)
-- **Generated (UTC):** `2026-12-13T15:41:44.909552+00:00`
+- **Git Commit:** `c2f6d21` (`dirty`)
+- **Generated (UTC):** `2026-12-13T16:14:48.268939+00:00`
 - **OS / Platform:** `Windows-11-10.0.26300-SP0`
-- **Total Runtime:** `133.88 s`
+- **Total Runtime:** `135.63 s`
 - **Environment:** Python `3.15.2`, NumPy `2.5.5`, SciPy `1.18.1`, PyNiteFEA `3.2.2`
 
 ## Per-Tier Scorecard
@@ -45,10 +45,10 @@
 
 | Model ID | Tier | Name | Severity | Details |
 |---|---:|---|---|---|
-| `T3-01` | 3 | 01_portal_1f | `DOCUMENTED_CLOSE` | Peak Inelastic Story Drift Ratio (-17.80%): W_aseo=414.85 kN vs W_staad=504.23 kN (-17.72% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation. |
-| `T3-06` | 3 | 06_retaining_wall_foundation | `DOCUMENTED_CLOSE` | Peak Inelastic Story Drift Ratio (-15.89%): W_aseo=477.67 kN vs W_staad=568.45 kN (-15.97% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation. |
-| `T3-13` | 3 | 13_setback_tower_5f | `DOCUMENTED_CLOSE` | Governing Beam Positive Moment (Mu+) (+11.15%): Setback-transfer beam positive moment reversal (+11.23% conservative ASEO vs STAAD under governing 1.464 DL + EZ + 0.5 LL with Euler-Bernoulli vs. Timoshenko shear stiffness and flexible vs. rigid roof diaphragm at setback; 7/8 other metrics match within tolerance). |
-| `T3-14` | 3 | 14_hybrid_releases_cantilever_2f | `DOCUMENTED_CLOSE` | Peak Inelastic Story Drift Ratio (-10.94%): W_aseo=1287.16 kN vs W_staad=1333.77 kN (-3.49% V) plus Euler-Bernoulli vs. Timoshenko shear deformation on pinned-beam 2-storey frame (7/8 force & reaction metrics match within 0.01%-0.26%). |
+| `T3-01` | 3 | 01_portal_1f | `DOCUMENTED_CLOSE` | Peak Inelastic Story Drift Ratio (-17.80%): W_aseo=414.85 kN vs W_staad=504.23 kN (-17.72% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear). |
+| `T3-06` | 3 | 06_retaining_wall_foundation | `DOCUMENTED_CLOSE` | Peak Inelastic Story Drift Ratio (-15.89%): W_aseo=477.67 kN vs W_staad=568.45 kN (-15.97% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear). |
+| `T3-13` | 3 | 13_setback_tower_5f | `DOCUMENTED_CLOSE` | Governing Beam Positive Moment (Mu+) (+11.15%): Setback-transfer beam positive moment reversal (+11.15% conservative ASEO vs STAAD under governing 1.464 DL + EZ + 0.5 LL with flexible vs. rigid roof diaphragm at setback; 7/8 other metrics match within tolerance). |
+| `T3-14` | 3 | 14_hybrid_releases_cantilever_2f | `DOCUMENTED_CLOSE` | Peak Inelastic Story Drift Ratio (-10.94%): W_aseo=1287.16 kN vs W_staad=1333.77 kN (-3.49% V) plus pinned-beam/cantilever lateral stiffness modeling nuances on the 2-storey frame (7/8 force & reaction metrics match within 0.01%-0.26%). |
 
 ## Full 100-Model Benchmark Register
 
