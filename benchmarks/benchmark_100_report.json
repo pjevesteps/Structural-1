@@ -1,23 +1,23 @@
 {
   "suite": "ASEO v1.2.0 \u2014 100-Model Structural V&V Benchmark Suite",
   "aseo_version": "1.2.0",
-  "git_commit": "b16105f",
+  "git_commit": "017aa25",
   "git_dirty": true,
-  "timestamp_utc": "2026-12-10T00:25:41.769288+00:00",
-  "duration_sec": 138.65,
+  "timestamp_utc": "2026-12-13T15:41:44.909552+00:00",
+  "duration_sec": 133.88,
   "environment": {
     "python": "3.15.2",
     "numpy": "2.5.5",
     "scipy": "1.18.1",
     "PyNiteFEA": "3.2.2",
-    "os_platform": "Windows-11-10.0.26200-SP0"
+    "os_platform": "Windows-11-10.0.26300-SP0"
   },
   "provenance": {
     "aseo_version": "1.2.0",
-    "git_commit": "b16105f",
+    "git_commit": "017aa25",
     "git_dirty": true,
-    "timestamp_utc": "2026-12-10T00:25:41.769288+00:00",
-    "os_platform": "Windows-11-10.0.26200-SP0",
+    "timestamp_utc": "2026-12-13T15:41:44.909552+00:00",
+    "os_platform": "Windows-11-10.0.26300-SP0",
     "python": "3.15.2",
     "numpy": "2.5.5",
     "scipy": "1.18.1",
@@ -130,20 +130,20 @@
     },
     "tier3_staad": {
       "total": 15,
-      "pass": 9,
-      "close": 6,
+      "pass": 11,
+      "close": 4,
       "fail": 0,
       "pending_staad_anl": 0,
-      "max_abs_diff_pct": 18.77,
+      "max_abs_diff_pct": 17.8,
       "max_error_per_metric": {
-        "Total Support Reaction Sum(Ry, ASD)": 1.15,
-        "Peak Support Reaction (Max Ry, ASD)": 0.88,
-        "Peak Inelastic Story Drift Ratio": 18.77,
-        "Governing Beam Negative Moment (Mu-)": 4.69,
-        "Governing Beam Positive Moment (Mu+)": 11.23,
-        "Governing Beam Factored Shear (Vu)": 2.25,
-        "Governing Column Factored Axial (Pu)": 1.3,
-        "Governing Column Biaxial Moment (Mu)": 8.64
+        "Total Support Reaction Sum(Ry, ASD)": 1.16,
+        "Peak Support Reaction (Max Ry, ASD)": 0.85,
+        "Peak Inelastic Story Drift Ratio": 17.8,
+        "Governing Beam Negative Moment (Mu-)": 4.96,
+        "Governing Beam Positive Moment (Mu+)": 11.15,
+        "Governing Beam Factored Shear (Vu)": 2.3,
+        "Governing Column Factored Axial (Pu)": 1.31,
+        "Governing Column Biaxial Moment (Mu)": 8.77
       }
     },
     "total_fail": 0
@@ -154,42 +154,28 @@
       "tier": 3,
       "name": "01_portal_1f",
       "severity": "DOCUMENTED_CLOSE",
-      "summary": "Peak Inelastic Story Drift Ratio (-18.77%): W_aseo=414.85 kN vs W_staad=504.23 kN (-17.72% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
-    },
-    {
-      "model_id": "T3-02",
-      "tier": 3,
-      "name": "02_rc_frame_3f",
-      "severity": "DOCUMENTED_CLOSE",
-      "summary": "Peak Inelastic Story Drift Ratio (-10.25%): W_aseo=2428.01 kN vs W_staad=2679.95 kN (-9.40% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
-    },
-    {
-      "model_id": "T3-04",
-      "tier": 3,
-      "name": "04_torsional_irregular",
-      "severity": "DOCUMENTED_CLOSE",
-      "summary": "Peak Inelastic Story Drift Ratio (-10.15%): W_aseo=2622.32 kN vs W_staad=2885.99 kN (-9.14% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
+      "summary": "Peak Inelastic Story Drift Ratio (-17.80%): W_aseo=414.85 kN vs W_staad=504.23 kN (-17.72% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
     },
     {
       "model_id": "T3-06",
       "tier": 3,
       "name": "06_retaining_wall_foundation",
       "severity": "DOCUMENTED_CLOSE",
-      "summary": "Peak Inelastic Story Drift Ratio (-17.00%): W_aseo=477.67 kN vs W_staad=568.45 kN (-15.97% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
+      "summary": "Peak Inelastic Story Drift Ratio (-15.89%): W_aseo=477.67 kN vs W_staad=568.45 kN (-15.97% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
     },
     {
       "model_id": "T3-13",
       "tier": 3,
       "name": "13_setback_tower_5f",
       "severity": "DOCUMENTED_CLOSE",
-      "summary": "Governing Beam Positive Moment (Mu+) (+11.23%): Setback-transfer beam positive moment reversal (+11.23% conservative ASEO vs STAAD under governing 1.464 DL + EZ + 0.5 LL with Euler-Bernoulli vs. Timoshenko shear stiffness and flexible vs. rigid roof diaphragm at setback; 7/8 other metrics match within tolerance)."
+      "summary": "Governing Beam Positive Moment (Mu+) (+11.15%): Setback-transfer beam positive moment reversal (+11.23% conservative ASEO vs STAAD under governing 1.464 DL + EZ + 0.5 LL with Euler-Bernoulli vs. Timoshenko shear stiffness and flexible vs. rigid roof diaphragm at setback; 7/8 other metrics match within tolerance)."
     },
     {
       "model_id": "T3-14",
       "tier": 3,
       "name": "14_hybrid_releases_cantilever_2f",
       "severity": "DOCUMENTED_CLOSE",
-      "summary": "Peak Inelastic Story Drift Ratio (-11.55%): W_aseo=1287.16 kN vs W_staad=1333.77 kN (-3.49% V) plus Euler-Bernoulli vs. Timoshenko shear deformation on pinned-beam 2-storey frame (7/8 force & reaction metrics match within 0.01%-0.26%)."
+      "summary": "Peak Inelastic Story Drift Ratio (-10.94%): W_aseo=1287.16 kN vs W_staad=1333.77 kN (-3.49% V) plus Euler-Bernoulli vs. Timoshenko shear deformation on pinned-beam 2-storey frame (7/8 force & reaction metrics match within 0.01%-0.26%)."
     }
   ],
   "models": [
@@ -8681,12 +8667,12 @@
       "name": "01_portal_1f",
       "category": "STAAD.Pro V8i SS6 (Populated .anl)",
       "status": "CLOSE",
-      "max_abs_diff_pct": 18.77,
+      "max_abs_diff_pct": 17.8,
       "metrics": [
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 642.44,
-          "actual": 637.76,
+          "actual": 637.73,
           "unit": "kN",
           "diff_pct": -0.73,
           "tol_pct": 2.0,
@@ -8696,9 +8682,9 @@
         {
           "name": "Peak Support Reaction (Max Ry, ASD)",
           "expected": 160.62,
-          "actual": 159.52,
+          "actual": 159.51,
           "unit": "kN",
-          "diff_pct": -0.68,
+          "diff_pct": -0.69,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -8706,9 +8692,9 @@
         {
           "name": "Peak Inelastic Story Drift Ratio",
           "expected": 0.618,
-          "actual": 0.502,
+          "actual": 0.508,
           "unit": "ratio",
-          "diff_pct": -18.77,
+          "diff_pct": -17.8,
           "tol_pct": 10.0,
           "status": "CLOSE",
           "note": "W_aseo=414.85 kN vs W_staad=504.23 kN (-17.72% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
@@ -8716,9 +8702,9 @@
         {
           "name": "Governing Beam Negative Moment (Mu-)",
           "expected": 91.91,
-          "actual": 87.6,
+          "actual": 87.35,
           "unit": "kN-m",
-          "diff_pct": -4.69,
+          "diff_pct": -4.96,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -8726,9 +8712,9 @@
         {
           "name": "Governing Beam Positive Moment (Mu+)",
           "expected": 90.11,
-          "actual": 89.55,
+          "actual": 89.78,
           "unit": "kN-m",
-          "diff_pct": -0.62,
+          "diff_pct": -0.37,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -8736,9 +8722,9 @@
         {
           "name": "Governing Beam Factored Shear (Vu)",
           "expected": 97.17,
-          "actual": 95.66,
+          "actual": 95.65,
           "unit": "kN",
-          "diff_pct": -1.55,
+          "diff_pct": -1.56,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -8746,9 +8732,9 @@
         {
           "name": "Governing Column Factored Axial (Pu)",
           "expected": 171.04,
-          "actual": 169.04,
+          "actual": 169.03,
           "unit": "kN",
-          "diff_pct": -1.17,
+          "diff_pct": -1.18,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -8756,9 +8742,9 @@
         {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 91.91,
-          "actual": 87.69,
+          "actual": 87.44,
           "unit": "kN-m",
-          "diff_pct": -4.59,
+          "diff_pct": -4.86,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -8775,15 +8761,15 @@
       "tier": 3,
       "name": "02_rc_frame_3f",
       "category": "STAAD.Pro V8i SS6 (Populated .anl)",
-      "status": "CLOSE",
-      "max_abs_diff_pct": 10.25,
+      "status": "PASS",
+      "max_abs_diff_pct": 9.29,
       "metrics": [
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 3566.88,
-          "actual": 3541.83,
+          "actual": 3541.57,
           "unit": "kN",
-          "diff_pct": -0.7,
+          "diff_pct": -0.71,
           "tol_pct": 2.0,
           "status": "PASS",
           "note": ""
@@ -8791,9 +8777,9 @@
         {
           "name": "Peak Support Reaction (Max Ry, ASD)",
           "expected": 569.04,
-          "actual": 568.63,
+          "actual": 568.93,
           "unit": "kN",
-          "diff_pct": -0.07,
+          "diff_pct": -0.02,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -8801,19 +8787,19 @@
         {
           "name": "Peak Inelastic Story Drift Ratio",
           "expected": 1.044,
-          "actual": 0.937,
+          "actual": 0.947,
           "unit": "ratio",
-          "diff_pct": -10.25,
+          "diff_pct": -9.29,
           "tol_pct": 10.0,
-          "status": "CLOSE",
-          "note": "W_aseo=2428.01 kN vs W_staad=2679.95 kN (-9.40% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
+          "status": "PASS",
+          "note": ""
         },
         {
           "name": "Governing Beam Negative Moment (Mu-)",
           "expected": 158.84,
-          "actual": 152.67,
+          "actual": 152.56,
           "unit": "kN-m",
-          "diff_pct": -3.88,
+          "diff_pct": -3.95,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -8821,9 +8807,9 @@
         {
           "name": "Governing Beam Positive Moment (Mu+)",
           "expected": 63.99,
-          "actual": 62.35,
+          "actual": 62.47,
           "unit": "kN-m",
-          "diff_pct": -2.56,
+          "diff_pct": -2.38,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -8831,9 +8817,9 @@
         {
           "name": "Governing Beam Factored Shear (Vu)",
           "expected": 106.99,
-          "actual": 104.62,
+          "actual": 104.63,
           "unit": "kN",
-          "diff_pct": -2.22,
+          "diff_pct": -2.21,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -8841,9 +8827,9 @@
         {
           "name": "Governing Column Factored Axial (Pu)",
           "expected": 631.09,
-          "actual": 630.8,
+          "actual": 631.17,
           "unit": "kN",
-          "diff_pct": -0.05,
+          "diff_pct": 0.01,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -8851,9 +8837,9 @@
         {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 130.83,
-          "actual": 127.88,
+          "actual": 127.97,
           "unit": "kN-m",
-          "diff_pct": -2.25,
+          "diff_pct": -2.19,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -8862,7 +8848,7 @@
       "notes": [
         "engine=Bentley STAAD.Pro V8i SELECTseries 6",
         "completeness=100.0%",
-        "match=7/8, documented_close=1"
+        "match=8/8, documented_close=0"
       ]
     },
     {
@@ -8871,14 +8857,14 @@
       "name": "03_irregular_5f",
       "category": "STAAD.Pro V8i SS6 (Populated .anl)",
       "status": "PASS",
-      "max_abs_diff_pct": 8.66,
+      "max_abs_diff_pct": 7.72,
       "metrics": [
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 7545.73,
-          "actual": 7459.0,
+          "actual": 7458.49,
           "unit": "kN",
-          "diff_pct": -1.15,
+          "diff_pct": -1.16,
           "tol_pct": 2.0,
           "status": "PASS",
           "note": ""
@@ -8886,9 +8872,9 @@
         {
           "name": "Peak Support Reaction (Max Ry, ASD)",
           "expected": 1558.0,
-          "actual": 1544.36,
+          "actual": 1544.77,
           "unit": "kN",
-          "diff_pct": -0.88,
+          "diff_pct": -0.85,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -8896,9 +8882,9 @@
         {
           "name": "Peak Inelastic Story Drift Ratio",
           "expected": 2.966,
-          "actual": 2.709,
+          "actual": 2.737,
           "unit": "ratio",
-          "diff_pct": -8.66,
+          "diff_pct": -7.72,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -8906,9 +8892,9 @@
         {
           "name": "Governing Beam Negative Moment (Mu-)",
           "expected": 658.92,
-          "actual": 633.8,
+          "actual": 632.33,
           "unit": "kN-m",
-          "diff_pct": -3.81,
+          "diff_pct": -4.04,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -8916,9 +8902,9 @@
         {
           "name": "Governing Beam Positive Moment (Mu+)",
           "expected": 308.71,
-          "actual": 317.07,
+          "actual": 316.73,
           "unit": "kN-m",
-          "diff_pct": 2.71,
+          "diff_pct": 2.6,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -8926,9 +8912,9 @@
         {
           "name": "Governing Beam Factored Shear (Vu)",
           "expected": 288.25,
-          "actual": 281.76,
+          "actual": 281.63,
           "unit": "kN",
-          "diff_pct": -2.25,
+          "diff_pct": -2.3,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -8936,9 +8922,9 @@
         {
           "name": "Governing Column Factored Axial (Pu)",
           "expected": 1925.72,
-          "actual": 1900.87,
+          "actual": 1901.32,
           "unit": "kN",
-          "diff_pct": -1.29,
+          "diff_pct": -1.27,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -8946,9 +8932,9 @@
         {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 484.89,
-          "actual": 469.64,
+          "actual": 470.19,
           "unit": "kN-m",
-          "diff_pct": -3.15,
+          "diff_pct": -3.03,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -8965,13 +8951,13 @@
       "tier": 3,
       "name": "04_torsional_irregular",
       "category": "STAAD.Pro V8i SS6 (Populated .anl)",
-      "status": "CLOSE",
-      "max_abs_diff_pct": 10.15,
+      "status": "PASS",
+      "max_abs_diff_pct": 9.12,
       "metrics": [
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 3806.13,
-          "actual": 3784.14,
+          "actual": 3783.97,
           "unit": "kN",
           "diff_pct": -0.58,
           "tol_pct": 2.0,
@@ -8981,9 +8967,9 @@
         {
           "name": "Peak Support Reaction (Max Ry, ASD)",
           "expected": 802.67,
-          "actual": 798.55,
+          "actual": 798.74,
           "unit": "kN",
-          "diff_pct": -0.51,
+          "diff_pct": -0.49,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -8991,19 +8977,19 @@
         {
           "name": "Peak Inelastic Story Drift Ratio",
           "expected": 1.359,
-          "actual": 1.221,
+          "actual": 1.235,
           "unit": "ratio",
-          "diff_pct": -10.15,
+          "diff_pct": -9.12,
           "tol_pct": 10.0,
-          "status": "CLOSE",
-          "note": "W_aseo=2622.32 kN vs W_staad=2885.99 kN (-9.14% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
+          "status": "PASS",
+          "note": ""
         },
         {
           "name": "Governing Beam Negative Moment (Mu-)",
           "expected": 433.0,
-          "actual": 417.98,
+          "actual": 416.66,
           "unit": "kN-m",
-          "diff_pct": -3.47,
+          "diff_pct": -3.77,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9011,9 +8997,9 @@
         {
           "name": "Governing Beam Positive Moment (Mu+)",
           "expected": 242.99,
-          "actual": 240.96,
+          "actual": 242.23,
           "unit": "kN-m",
-          "diff_pct": -0.84,
+          "diff_pct": -0.31,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9021,9 +9007,9 @@
         {
           "name": "Governing Beam Factored Shear (Vu)",
           "expected": 234.54,
-          "actual": 230.52,
+          "actual": 230.47,
           "unit": "kN",
-          "diff_pct": -1.71,
+          "diff_pct": -1.74,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9031,9 +9017,9 @@
         {
           "name": "Governing Column Factored Axial (Pu)",
           "expected": 939.57,
-          "actual": 932.29,
+          "actual": 932.52,
           "unit": "kN",
-          "diff_pct": -0.77,
+          "diff_pct": -0.75,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9041,9 +9027,9 @@
         {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 282.22,
-          "actual": 274.62,
+          "actual": 273.16,
           "unit": "kN-m",
-          "diff_pct": -2.69,
+          "diff_pct": -3.21,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9052,7 +9038,7 @@
       "notes": [
         "engine=Bentley STAAD.Pro V8i SELECTseries 6",
         "completeness=100.0%",
-        "match=7/8, documented_close=1"
+        "match=8/8, documented_close=0"
       ]
     },
     {
@@ -9061,14 +9047,14 @@
       "name": "05_split_level_mezzanine",
       "category": "STAAD.Pro V8i SS6 (Populated .anl)",
       "status": "PASS",
-      "max_abs_diff_pct": 8.83,
+      "max_abs_diff_pct": 7.68,
       "metrics": [
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 2273.85,
-          "actual": 2265.42,
+          "actual": 2265.15,
           "unit": "kN",
-          "diff_pct": -0.37,
+          "diff_pct": -0.38,
           "tol_pct": 2.0,
           "status": "PASS",
           "note": ""
@@ -9076,9 +9062,9 @@
         {
           "name": "Peak Support Reaction (Max Ry, ASD)",
           "expected": 479.32,
-          "actual": 477.74,
+          "actual": 477.98,
           "unit": "kN",
-          "diff_pct": -0.33,
+          "diff_pct": -0.28,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9086,9 +9072,9 @@
         {
           "name": "Peak Inelastic Story Drift Ratio",
           "expected": 0.521,
-          "actual": 0.475,
+          "actual": 0.481,
           "unit": "ratio",
-          "diff_pct": -8.83,
+          "diff_pct": -7.68,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9096,9 +9082,9 @@
         {
           "name": "Governing Beam Negative Moment (Mu-)",
           "expected": 156.81,
-          "actual": 153.58,
+          "actual": 153.1,
           "unit": "kN-m",
-          "diff_pct": -2.06,
+          "diff_pct": -2.37,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9106,9 +9092,9 @@
         {
           "name": "Governing Beam Positive Moment (Mu+)",
           "expected": 76.49,
-          "actual": 76.16,
+          "actual": 76.64,
           "unit": "kN-m",
-          "diff_pct": -0.43,
+          "diff_pct": 0.2,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9116,9 +9102,9 @@
         {
           "name": "Governing Beam Factored Shear (Vu)",
           "expected": 110.39,
-          "actual": 109.21,
+          "actual": 109.17,
           "unit": "kN",
-          "diff_pct": -1.07,
+          "diff_pct": -1.11,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9126,9 +9112,9 @@
         {
           "name": "Governing Column Factored Axial (Pu)",
           "expected": 555.22,
-          "actual": 552.6,
+          "actual": 552.86,
           "unit": "kN",
-          "diff_pct": -0.47,
+          "diff_pct": -0.43,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9136,9 +9122,9 @@
         {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 125.16,
-          "actual": 123.86,
+          "actual": 122.72,
           "unit": "kN-m",
-          "diff_pct": -1.04,
+          "diff_pct": -1.95,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9156,12 +9142,12 @@
       "name": "06_retaining_wall_foundation",
       "category": "STAAD.Pro V8i SS6 (Populated .anl)",
       "status": "CLOSE",
-      "max_abs_diff_pct": 17.0,
+      "max_abs_diff_pct": 15.89,
       "metrics": [
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 725.32,
-          "actual": 718.96,
+          "actual": 718.92,
           "unit": "kN",
           "diff_pct": -0.88,
           "tol_pct": 2.0,
@@ -9171,9 +9157,9 @@
         {
           "name": "Peak Support Reaction (Max Ry, ASD)",
           "expected": 181.34,
-          "actual": 179.92,
+          "actual": 179.91,
           "unit": "kN",
-          "diff_pct": -0.78,
+          "diff_pct": -0.79,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9181,9 +9167,9 @@
         {
           "name": "Peak Inelastic Story Drift Ratio",
           "expected": 0.453,
-          "actual": 0.376,
+          "actual": 0.381,
           "unit": "ratio",
-          "diff_pct": -17.0,
+          "diff_pct": -15.89,
           "tol_pct": 10.0,
           "status": "CLOSE",
           "note": "W_aseo=477.67 kN vs W_staad=568.45 kN (-15.97% V); NSCP 2015 Sec. 208.5.2.1 excludes y=0 grade tie beams and lower half of 1F columns from seismic weight W (whereas STAAD LOAD R1 SELFWEIGHT Y -1.0 includes all self-weight for UBC base shear), plus ~1.1% Euler-Bernoulli vs. Timoshenko shear deformation."
@@ -9191,9 +9177,9 @@
         {
           "name": "Governing Beam Negative Moment (Mu-)",
           "expected": 99.62,
-          "actual": 95.51,
+          "actual": 95.31,
           "unit": "kN-m",
-          "diff_pct": -4.13,
+          "diff_pct": -4.33,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9201,9 +9187,9 @@
         {
           "name": "Governing Beam Positive Moment (Mu+)",
           "expected": 58.58,
-          "actual": 58.03,
+          "actual": 58.17,
           "unit": "kN-m",
-          "diff_pct": -0.94,
+          "diff_pct": -0.7,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9211,9 +9197,9 @@
         {
           "name": "Governing Beam Factored Shear (Vu)",
           "expected": 89.39,
-          "actual": 87.85,
+          "actual": 87.83,
           "unit": "kN",
-          "diff_pct": -1.72,
+          "diff_pct": -1.75,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9221,9 +9207,9 @@
         {
           "name": "Governing Column Factored Axial (Pu)",
           "expected": 199.78,
-          "actual": 197.18,
+          "actual": 197.16,
           "unit": "kN",
-          "diff_pct": -1.3,
+          "diff_pct": -1.31,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9231,9 +9217,9 @@
         {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 70.3,
-          "actual": 66.73,
+          "actual": 66.52,
           "unit": "kN-m",
-          "diff_pct": -5.08,
+          "diff_pct": -5.38,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9251,14 +9237,14 @@
       "name": "07_dynamic_rsa_3f",
       "category": "STAAD.Pro 2025 (Evaluated .anl)",
       "status": "PASS",
-      "max_abs_diff_pct": 7.52,
+      "max_abs_diff_pct": 7.57,
       "metrics": [
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 3743.67,
-          "actual": 3742.16,
+          "actual": 3741.85,
           "unit": "kN",
-          "diff_pct": -0.04,
+          "diff_pct": -0.05,
           "tol_pct": 2.0,
           "status": "PASS",
           "note": ""
@@ -9266,9 +9252,9 @@
         {
           "name": "Peak Support Reaction (Max Ry, ASD)",
           "expected": 621.79,
-          "actual": 621.35,
+          "actual": 621.73,
           "unit": "kN",
-          "diff_pct": -0.07,
+          "diff_pct": -0.01,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9276,9 +9262,9 @@
         {
           "name": "Peak Inelastic Story Drift Ratio",
           "expected": 0.86,
-          "actual": 0.849,
+          "actual": 0.859,
           "unit": "ratio",
-          "diff_pct": -1.28,
+          "diff_pct": -0.12,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9286,9 +9272,9 @@
         {
           "name": "Governing Beam Negative Moment (Mu-)",
           "expected": 158.59,
-          "actual": 158.68,
+          "actual": 158.55,
           "unit": "kN-m",
-          "diff_pct": 0.06,
+          "diff_pct": -0.03,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9296,9 +9282,9 @@
         {
           "name": "Governing Beam Positive Moment (Mu+)",
           "expected": 65.21,
-          "actual": 65.13,
+          "actual": 65.23,
           "unit": "kN-m",
-          "diff_pct": -0.12,
+          "diff_pct": 0.03,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9306,9 +9292,9 @@
         {
           "name": "Governing Beam Factored Shear (Vu)",
           "expected": 107.86,
-          "actual": 107.86,
+          "actual": 107.85,
           "unit": "kN",
-          "diff_pct": 0.0,
+          "diff_pct": -0.01,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9316,9 +9302,9 @@
         {
           "name": "Governing Column Factored Axial (Pu)",
           "expected": 748.44,
-          "actual": 748.14,
+          "actual": 748.61,
           "unit": "kN",
-          "diff_pct": -0.04,
+          "diff_pct": 0.02,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9326,9 +9312,9 @@
         {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 118.56,
-          "actual": 127.48,
+          "actual": 127.53,
           "unit": "kN-m",
-          "diff_pct": 7.52,
+          "diff_pct": 7.57,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9347,14 +9333,14 @@
       "name": "08_closely_spaced_modes_4f",
       "category": "STAAD.Pro 2025 (Evaluated .anl)",
       "status": "PASS",
-      "max_abs_diff_pct": 8.32,
+      "max_abs_diff_pct": 8.12,
       "metrics": [
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 5238.33,
-          "actual": 5232.04,
+          "actual": 5231.51,
           "unit": "kN",
-          "diff_pct": -0.12,
+          "diff_pct": -0.13,
           "tol_pct": 2.0,
           "status": "PASS",
           "note": ""
@@ -9362,9 +9348,9 @@
         {
           "name": "Peak Support Reaction (Max Ry, ASD)",
           "expected": 838.6,
-          "actual": 837.98,
+          "actual": 838.45,
           "unit": "kN",
-          "diff_pct": -0.07,
+          "diff_pct": -0.02,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9372,9 +9358,9 @@
         {
           "name": "Peak Inelastic Story Drift Ratio",
           "expected": 1.508,
-          "actual": 1.476,
+          "actual": 1.491,
           "unit": "ratio",
-          "diff_pct": -2.12,
+          "diff_pct": -1.13,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9382,9 +9368,9 @@
         {
           "name": "Governing Beam Negative Moment (Mu-)",
           "expected": 175.58,
-          "actual": 174.75,
+          "actual": 174.53,
           "unit": "kN-m",
-          "diff_pct": -0.47,
+          "diff_pct": -0.6,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9392,9 +9378,9 @@
         {
           "name": "Governing Beam Positive Moment (Mu+)",
           "expected": 80.06,
-          "actual": 86.72,
+          "actual": 86.56,
           "unit": "kN-m",
-          "diff_pct": 8.32,
+          "diff_pct": 8.12,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9402,9 +9388,9 @@
         {
           "name": "Governing Beam Factored Shear (Vu)",
           "expected": 112.42,
-          "actual": 112.06,
+          "actual": 112.01,
           "unit": "kN",
-          "diff_pct": -0.32,
+          "diff_pct": -0.36,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9412,9 +9398,9 @@
         {
           "name": "Governing Column Factored Axial (Pu)",
           "expected": 1011.85,
-          "actual": 1011.4,
+          "actual": 1011.97,
           "unit": "kN",
-          "diff_pct": -0.04,
+          "diff_pct": 0.01,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9422,9 +9408,9 @@
         {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 175.31,
-          "actual": 185.07,
+          "actual": 185.19,
           "unit": "kN-m",
-          "diff_pct": 5.57,
+          "diff_pct": 5.64,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9443,14 +9429,14 @@
       "name": "09_torsional_ax_irregular_3f",
       "category": "STAAD.Pro 2025 (Evaluated .anl)",
       "status": "PASS",
-      "max_abs_diff_pct": 8.45,
+      "max_abs_diff_pct": 8.52,
       "metrics": [
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 4916.41,
-          "actual": 4907.42,
+          "actual": 4907.17,
           "unit": "kN",
-          "diff_pct": -0.18,
+          "diff_pct": -0.19,
           "tol_pct": 2.0,
           "status": "PASS",
           "note": ""
@@ -9458,57 +9444,7 @@
         {
           "name": "Peak Support Reaction (Max Ry, ASD)",
           "expected": 565.68,
-          "actual": 565.29,
-          "unit": "kN",
-          "diff_pct": -0.07,
-          "tol_pct": 5.0,
-          "status": "PASS",
-          "note": ""
-        },
-        {
-          "name": "Peak Inelastic Story Drift Ratio",
-          "expected": 0.985,
-          "actual": 0.952,
-          "unit": "ratio",
-          "diff_pct": -3.35,
-          "tol_pct": 10.0,
-          "status": "PASS",
-          "note": ""
-        },
-        {
-          "name": "Governing Beam Negative Moment (Mu-)",
-          "expected": 141.1,
-          "actual": 142.06,
-          "unit": "kN-m",
-          "diff_pct": 0.68,
-          "tol_pct": 10.0,
-          "status": "PASS",
-          "note": ""
-        },
-        {
-          "name": "Governing Beam Positive Moment (Mu+)",
-          "expected": 54.28,
-          "actual": 57.91,
-          "unit": "kN-m",
-          "diff_pct": 6.69,
-          "tol_pct": 10.0,
-          "status": "PASS",
-          "note": ""
-        },
-        {
-          "name": "Governing Beam Factored Shear (Vu)",
-          "expected": 98.05,
-          "actual": 98.92,
-          "unit": "kN",
-          "diff_pct": 0.89,
-          "tol_pct": 10.0,
-          "status": "PASS",
-          "note": ""
-        },
-        {
-          "name": "Governing Column Factored Axial (Pu)",
-          "expected": 676.3,
-          "actual": 676.14,
+          "actual": 565.54,
           "unit": "kN",
           "diff_pct": -0.02,
           "tol_pct": 5.0,
@@ -9516,11 +9452,61 @@
           "note": ""
         },
         {
+          "name": "Peak Inelastic Story Drift Ratio",
+          "expected": 0.985,
+          "actual": 0.962,
+          "unit": "ratio",
+          "diff_pct": -2.34,
+          "tol_pct": 10.0,
+          "status": "PASS",
+          "note": ""
+        },
+        {
+          "name": "Governing Beam Negative Moment (Mu-)",
+          "expected": 141.1,
+          "actual": 141.91,
+          "unit": "kN-m",
+          "diff_pct": 0.57,
+          "tol_pct": 10.0,
+          "status": "PASS",
+          "note": ""
+        },
+        {
+          "name": "Governing Beam Positive Moment (Mu+)",
+          "expected": 54.28,
+          "actual": 57.82,
+          "unit": "kN-m",
+          "diff_pct": 6.52,
+          "tol_pct": 10.0,
+          "status": "PASS",
+          "note": ""
+        },
+        {
+          "name": "Governing Beam Factored Shear (Vu)",
+          "expected": 98.05,
+          "actual": 98.88,
+          "unit": "kN",
+          "diff_pct": 0.85,
+          "tol_pct": 10.0,
+          "status": "PASS",
+          "note": ""
+        },
+        {
+          "name": "Governing Column Factored Axial (Pu)",
+          "expected": 676.3,
+          "actual": 676.41,
+          "unit": "kN",
+          "diff_pct": 0.02,
+          "tol_pct": 5.0,
+          "status": "PASS",
+          "note": ""
+        },
+        {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 135.42,
-          "actual": 146.86,
+          "actual": 146.96,
           "unit": "kN-m",
-          "diff_pct": 8.45,
+          "diff_pct": 8.52,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9539,14 +9525,14 @@
       "name": "10_soft_storey_4f",
       "category": "STAAD.Pro 2025 (Evaluated .anl)",
       "status": "PASS",
-      "max_abs_diff_pct": 5.02,
+      "max_abs_diff_pct": 4.97,
       "metrics": [
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 5740.8,
-          "actual": 5724.81,
+          "actual": 5724.39,
           "unit": "kN",
-          "diff_pct": -0.28,
+          "diff_pct": -0.29,
           "tol_pct": 2.0,
           "status": "PASS",
           "note": ""
@@ -9554,9 +9540,9 @@
         {
           "name": "Peak Support Reaction (Max Ry, ASD)",
           "expected": 894.6,
-          "actual": 893.94,
+          "actual": 894.53,
           "unit": "kN",
-          "diff_pct": -0.07,
+          "diff_pct": -0.01,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9564,9 +9550,9 @@
         {
           "name": "Peak Inelastic Story Drift Ratio",
           "expected": 2.067,
-          "actual": 2.003,
+          "actual": 2.021,
           "unit": "ratio",
-          "diff_pct": -3.1,
+          "diff_pct": -2.23,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9574,9 +9560,9 @@
         {
           "name": "Governing Beam Negative Moment (Mu-)",
           "expected": 248.0,
-          "actual": 244.88,
+          "actual": 244.57,
           "unit": "kN-m",
-          "diff_pct": -1.26,
+          "diff_pct": -1.38,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9584,9 +9570,9 @@
         {
           "name": "Governing Beam Positive Moment (Mu+)",
           "expected": 138.92,
-          "actual": 145.9,
+          "actual": 145.76,
           "unit": "kN-m",
-          "diff_pct": 5.02,
+          "diff_pct": 4.92,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9594,9 +9580,9 @@
         {
           "name": "Governing Beam Factored Shear (Vu)",
           "expected": 142.2,
-          "actual": 140.97,
+          "actual": 140.91,
           "unit": "kN",
-          "diff_pct": -0.86,
+          "diff_pct": -0.91,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9604,9 +9590,9 @@
         {
           "name": "Governing Column Factored Axial (Pu)",
           "expected": 1074.13,
-          "actual": 1073.66,
+          "actual": 1074.38,
           "unit": "kN",
-          "diff_pct": -0.04,
+          "diff_pct": 0.02,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9614,9 +9600,9 @@
         {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 260.07,
-          "actual": 272.68,
+          "actual": 273.0,
           "unit": "kN-m",
-          "diff_pct": 4.85,
+          "diff_pct": 4.97,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9635,14 +9621,14 @@
       "name": "11_transfer_girder_3f",
       "category": "STAAD.Pro 2025 (Evaluated .anl)",
       "status": "PASS",
-      "max_abs_diff_pct": 7.2,
+      "max_abs_diff_pct": 6.4,
       "metrics": [
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 3622.36,
-          "actual": 3615.53,
+          "actual": 3614.01,
           "unit": "kN",
-          "diff_pct": -0.19,
+          "diff_pct": -0.23,
           "tol_pct": 2.0,
           "status": "PASS",
           "note": ""
@@ -9650,9 +9636,9 @@
         {
           "name": "Peak Support Reaction (Max Ry, ASD)",
           "expected": 562.76,
-          "actual": 562.42,
+          "actual": 562.72,
           "unit": "kN",
-          "diff_pct": -0.06,
+          "diff_pct": -0.01,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9660,9 +9646,9 @@
         {
           "name": "Peak Inelastic Story Drift Ratio",
           "expected": 1.103,
-          "actual": 1.068,
+          "actual": 1.079,
           "unit": "ratio",
-          "diff_pct": -3.17,
+          "diff_pct": -2.18,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9670,9 +9656,9 @@
         {
           "name": "Governing Beam Negative Moment (Mu-)",
           "expected": 300.0,
-          "actual": 296.22,
+          "actual": 294.01,
           "unit": "kN-m",
-          "diff_pct": -1.26,
+          "diff_pct": -2.0,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9680,9 +9666,9 @@
         {
           "name": "Governing Beam Positive Moment (Mu+)",
           "expected": 254.85,
-          "actual": 253.9,
+          "actual": 252.34,
           "unit": "kN-m",
-          "diff_pct": -0.37,
+          "diff_pct": -0.98,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9690,9 +9676,9 @@
         {
           "name": "Governing Beam Factored Shear (Vu)",
           "expected": 230.52,
-          "actual": 228.94,
+          "actual": 227.68,
           "unit": "kN",
-          "diff_pct": -0.69,
+          "diff_pct": -1.23,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9700,9 +9686,9 @@
         {
           "name": "Governing Column Factored Axial (Pu)",
           "expected": 674.47,
-          "actual": 674.27,
+          "actual": 674.64,
           "unit": "kN",
-          "diff_pct": -0.03,
+          "diff_pct": 0.03,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9710,9 +9696,9 @@
         {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 149.95,
-          "actual": 160.75,
+          "actual": 159.54,
           "unit": "kN-m",
-          "diff_pct": 7.2,
+          "diff_pct": 6.4,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9731,12 +9717,12 @@
       "name": "12_l_shaped_diaphragm_3f",
       "category": "STAAD.Pro 2025 (Evaluated .anl)",
       "status": "PASS",
-      "max_abs_diff_pct": 3.63,
+      "max_abs_diff_pct": 3.74,
       "metrics": [
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 2715.9,
-          "actual": 2717.1,
+          "actual": 2716.92,
           "unit": "kN",
           "diff_pct": 0.04,
           "tol_pct": 2.0,
@@ -9746,9 +9732,9 @@
         {
           "name": "Peak Support Reaction (Max Ry, ASD)",
           "expected": 457.99,
-          "actual": 457.7,
+          "actual": 457.94,
           "unit": "kN",
-          "diff_pct": -0.06,
+          "diff_pct": -0.01,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9756,9 +9742,9 @@
         {
           "name": "Peak Inelastic Story Drift Ratio",
           "expected": 0.836,
-          "actual": 0.81,
+          "actual": 0.819,
           "unit": "ratio",
-          "diff_pct": -3.11,
+          "diff_pct": -2.03,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9766,9 +9752,9 @@
         {
           "name": "Governing Beam Negative Moment (Mu-)",
           "expected": 126.59,
-          "actual": 128.23,
+          "actual": 128.01,
           "unit": "kN-m",
-          "diff_pct": 1.3,
+          "diff_pct": 1.12,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9776,9 +9762,9 @@
         {
           "name": "Governing Beam Positive Moment (Mu+)",
           "expected": 50.9,
-          "actual": 50.8,
+          "actual": 50.87,
           "unit": "kN-m",
-          "diff_pct": -0.2,
+          "diff_pct": -0.06,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9786,9 +9772,9 @@
         {
           "name": "Governing Beam Factored Shear (Vu)",
           "expected": 92.34,
-          "actual": 94.1,
+          "actual": 94.04,
           "unit": "kN",
-          "diff_pct": 1.91,
+          "diff_pct": 1.84,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9796,9 +9782,9 @@
         {
           "name": "Governing Column Factored Axial (Pu)",
           "expected": 545.0,
-          "actual": 544.84,
+          "actual": 545.13,
           "unit": "kN",
-          "diff_pct": -0.03,
+          "diff_pct": 0.02,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9806,9 +9792,9 @@
         {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 115.4,
-          "actual": 119.59,
+          "actual": 119.72,
           "unit": "kN-m",
-          "diff_pct": 3.63,
+          "diff_pct": 3.74,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9827,14 +9813,14 @@
       "name": "13_setback_tower_5f",
       "category": "STAAD.Pro 2025 (Evaluated .anl)",
       "status": "CLOSE",
-      "max_abs_diff_pct": 11.23,
+      "max_abs_diff_pct": 11.15,
       "metrics": [
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 8672.53,
-          "actual": 8655.3,
+          "actual": 8654.37,
           "unit": "kN",
-          "diff_pct": -0.2,
+          "diff_pct": -0.21,
           "tol_pct": 2.0,
           "status": "PASS",
           "note": ""
@@ -9842,9 +9828,9 @@
         {
           "name": "Peak Support Reaction (Max Ry, ASD)",
           "expected": 1103.88,
-          "actual": 1102.52,
+          "actual": 1102.86,
           "unit": "kN",
-          "diff_pct": -0.12,
+          "diff_pct": -0.09,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9852,9 +9838,9 @@
         {
           "name": "Peak Inelastic Story Drift Ratio",
           "expected": 2.129,
-          "actual": 2.061,
+          "actual": 2.085,
           "unit": "ratio",
-          "diff_pct": -3.19,
+          "diff_pct": -2.07,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9862,9 +9848,9 @@
         {
           "name": "Governing Beam Negative Moment (Mu-)",
           "expected": 260.78,
-          "actual": 258.94,
+          "actual": 258.98,
           "unit": "kN-m",
-          "diff_pct": -0.71,
+          "diff_pct": -0.69,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9872,9 +9858,9 @@
         {
           "name": "Governing Beam Positive Moment (Mu+)",
           "expected": 143.04,
-          "actual": 159.11,
+          "actual": 158.99,
           "unit": "kN-m",
-          "diff_pct": 11.23,
+          "diff_pct": 11.15,
           "tol_pct": 10.0,
           "status": "CLOSE",
           "note": "Setback-transfer beam positive moment reversal (+11.23% conservative ASEO vs STAAD under governing 1.464 DL + EZ + 0.5 LL with Euler-Bernoulli vs. Timoshenko shear stiffness and flexible vs. rigid roof diaphragm at setback; 7/8 other metrics match within tolerance)."
@@ -9882,9 +9868,9 @@
         {
           "name": "Governing Beam Factored Shear (Vu)",
           "expected": 210.52,
-          "actual": 209.68,
+          "actual": 209.77,
           "unit": "kN",
-          "diff_pct": -0.4,
+          "diff_pct": -0.36,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9892,9 +9878,9 @@
         {
           "name": "Governing Column Factored Axial (Pu)",
           "expected": 1352.69,
-          "actual": 1350.87,
+          "actual": 1351.24,
           "unit": "kN",
-          "diff_pct": -0.13,
+          "diff_pct": -0.11,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9902,9 +9888,9 @@
         {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 328.0,
-          "actual": 356.34,
+          "actual": 356.77,
           "unit": "kN-m",
-          "diff_pct": 8.64,
+          "diff_pct": 8.77,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9923,12 +9909,12 @@
       "name": "14_hybrid_releases_cantilever_2f",
       "category": "STAAD.Pro 2025 (Evaluated .anl)",
       "status": "CLOSE",
-      "max_abs_diff_pct": 11.55,
+      "max_abs_diff_pct": 10.94,
       "metrics": [
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 1719.39,
-          "actual": 1715.17,
+          "actual": 1715.05,
           "unit": "kN",
           "diff_pct": -0.25,
           "tol_pct": 2.0,
@@ -9938,9 +9924,9 @@
         {
           "name": "Peak Support Reaction (Max Ry, ASD)",
           "expected": 282.38,
-          "actual": 282.24,
+          "actual": 282.29,
           "unit": "kN",
-          "diff_pct": -0.05,
+          "diff_pct": -0.03,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9948,9 +9934,9 @@
         {
           "name": "Peak Inelastic Story Drift Ratio",
           "expected": 0.987,
-          "actual": 0.873,
+          "actual": 0.879,
           "unit": "ratio",
-          "diff_pct": -11.55,
+          "diff_pct": -10.94,
           "tol_pct": 10.0,
           "status": "CLOSE",
           "note": "W_aseo=1287.16 kN vs W_staad=1333.77 kN (-3.49% V) plus Euler-Bernoulli vs. Timoshenko shear deformation on pinned-beam 2-storey frame (7/8 force & reaction metrics match within 0.01%-0.26%)."
@@ -9958,9 +9944,9 @@
         {
           "name": "Governing Beam Negative Moment (Mu-)",
           "expected": 104.65,
-          "actual": 104.59,
+          "actual": 104.45,
           "unit": "kN-m",
-          "diff_pct": -0.06,
+          "diff_pct": -0.19,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9978,9 +9964,9 @@
         {
           "name": "Governing Beam Factored Shear (Vu)",
           "expected": 85.77,
-          "actual": 85.68,
+          "actual": 85.65,
           "unit": "kN",
-          "diff_pct": -0.1,
+          "diff_pct": -0.14,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9988,9 +9974,9 @@
         {
           "name": "Governing Column Factored Axial (Pu)",
           "expected": 338.3,
-          "actual": 338.23,
+          "actual": 338.29,
           "unit": "kN",
-          "diff_pct": -0.02,
+          "diff_pct": -0.0,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -9998,9 +9984,9 @@
         {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 75.84,
-          "actual": 76.04,
+          "actual": 75.99,
           "unit": "kN-m",
-          "diff_pct": 0.26,
+          "diff_pct": 0.2,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -10019,14 +10005,14 @@
       "name": "15_combined_mat_rw_surcharge",
       "category": "STAAD.Pro 2025 (Evaluated .anl)",
       "status": "PASS",
-      "max_abs_diff_pct": 5.79,
+      "max_abs_diff_pct": 4.74,
       "metrics": [
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 924.36,
-          "actual": 919.56,
+          "actual": 918.06,
           "unit": "kN",
-          "diff_pct": -0.52,
+          "diff_pct": -0.68,
           "tol_pct": 2.0,
           "status": "PASS",
           "note": ""
@@ -10034,9 +10020,9 @@
         {
           "name": "Peak Support Reaction (Max Ry, ASD)",
           "expected": 192.24,
-          "actual": 192.72,
+          "actual": 192.31,
           "unit": "kN",
-          "diff_pct": 0.25,
+          "diff_pct": 0.04,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -10044,9 +10030,9 @@
         {
           "name": "Peak Inelastic Story Drift Ratio",
           "expected": 0.38,
-          "actual": 0.358,
+          "actual": 0.362,
           "unit": "ratio",
-          "diff_pct": -5.79,
+          "diff_pct": -4.74,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -10054,9 +10040,9 @@
         {
           "name": "Governing Beam Negative Moment (Mu-)",
           "expected": 82.99,
-          "actual": 82.13,
+          "actual": 82.21,
           "unit": "kN-m",
-          "diff_pct": -1.04,
+          "diff_pct": -0.94,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -10064,9 +10050,9 @@
         {
           "name": "Governing Beam Positive Moment (Mu+)",
           "expected": 47.78,
-          "actual": 47.67,
+          "actual": 47.76,
           "unit": "kN-m",
-          "diff_pct": -0.23,
+          "diff_pct": -0.04,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -10074,9 +10060,9 @@
         {
           "name": "Governing Beam Factored Shear (Vu)",
           "expected": 79.24,
-          "actual": 79.16,
+          "actual": 79.22,
           "unit": "kN",
-          "diff_pct": -0.1,
+          "diff_pct": -0.03,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -10084,9 +10070,9 @@
         {
           "name": "Governing Column Factored Axial (Pu)",
           "expected": 242.31,
-          "actual": 243.3,
+          "actual": 242.53,
           "unit": "kN",
-          "diff_pct": 0.41,
+          "diff_pct": 0.09,
           "tol_pct": 5.0,
           "status": "PASS",
           "note": ""
@@ -10094,9 +10080,9 @@
         {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 59.27,
-          "actual": 58.69,
+          "actual": 58.39,
           "unit": "kN-m",
-          "diff_pct": -0.98,
+          "diff_pct": -1.48,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""

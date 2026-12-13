@@ -369,7 +369,8 @@ def _vv04_portal_frame_exact_sway() -> dict[str, Any]:
         ),
     )
     p.member_sizing.options.include_cracked_modifiers = False
-    res = solve_frame_dsm(p)
+    # Closed-form Chopra/Hibbeler 24EI/h^3 sway stiffness is Euler-Bernoulli
+    res = solve_frame_dsm(p, include_shear_deformation=False)
     dx_mm = abs(res.seismic_displacements_mm["EX+"][3][0])
     m_col = max(res.column_envelopes[1].mux_max_knm, res.column_envelopes[1].muy_max_knm)
     err_dx = abs(dx_mm - target_delta_mm) / target_delta_mm * 100.0

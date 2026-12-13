@@ -587,6 +587,20 @@ def _torsional_j(b_m: float, h_m: float) -> float:
     return a * (c ** 3) * (1.0 / 3.0 - 0.21 * ratio * (1.0 - (ratio ** 4) / 12.0))
 
 
+def _shear_areas_m2(b_m: float, h_m: float, shape: str = "rectangular") -> tuple[float, float]:
+    """
+    Effective Timoshenko shear areas (A_sy, A_sz) in m^2:
+      - Rectangular sections: kappa = 5/6 -> A_sy = A_sz = (5/6) * b * h
+      - Circular sections:    kappa = 0.9 -> A_sy = A_sz = 0.9 * (pi/4) * d^2
+    """
+    if str(shape).lower() == "circular":
+        area = math.pi * (b_m ** 2) / 4.0
+        a_s = 0.9 * area
+        return a_s, a_s
+    a_s = (5.0 / 6.0) * b_m * h_m
+    return a_s, a_s
+
+
 def _local_stiffness_12x12(
     e_kn_m2: float,
     g_kn_m2: float,
@@ -595,6 +609,9 @@ def _local_stiffness_12x12(
     iy_m4: float,
     iz_m4: float,
     length_m: float,
+    a_sy_m2: float | None = None,
+    a_sz_m2: float | None = None,
+    include_shear_deformation: bool = True,
 ) -> np.ndarray:
     L = length_m
     L2 = L * L
@@ -611,23 +628,35 @@ def _local_stiffness_12x12(
     k[3, 3] = k[9, 9] = gj
     k[3, 9] = k[9, 3] = -gj
 
-    # Bending in x-y plane about local z (DOFs 1, 5, 7, 11)
+    # Bending in x-y plane about local z (DOFs 1, 5, 7, 11) with Timoshenko shear parameter phi_y
     eiz = e_kn_m2 * iz_m4
-    k[1, 1] = k[7, 7] = 12.0 * eiz / L3
-    k[1, 7] = k[7, 1] = -12.0 * eiz / L3
-    k[1, 5] = k[5, 1] = k[1, 11] = k[11, 1] = 6.0 * eiz / L2
-    k[5, 7] = k[7, 5] = k[7, 11] = k[11, 7] = -6.0 * eiz / L2
-    k[5, 5] = k[11, 11] = 4.0 * eiz / L
-    k[5, 11] = k[11, 5] = 2.0 * eiz / L
+    phi_y = (
+        (12.0 * eiz) / (g_kn_m2 * a_sy_m2 * L2)
+        if (include_shear_deformation and g_kn_m2 > 0.0 and a_sy_m2 is not None and a_sy_m2 > 0.0)
+        else 0.0
+    )
+    denom_y = 1.0 + phi_y
+    k[1, 1] = k[7, 7] = 12.0 * eiz / (denom_y * L3)
+    k[1, 7] = k[7, 1] = -12.0 * eiz / (denom_y * L3)
+    k[1, 5] = k[5, 1] = k[1, 11] = k[11, 1] = 6.0 * eiz / (denom_y * L2)
+    k[5, 7] = k[7, 5] = k[7, 11] = k[11, 7] = -6.0 * eiz / (denom_y * L2)
+    k[5, 5] = k[11, 11] = (4.0 + phi_y) * eiz / (denom_y * L)
+    k[5, 11] = k[11, 5] = (2.0 - phi_y) * eiz / (denom_y * L)
 
-    # Bending in x-z plane about local y (DOFs 2, 4, 8, 10)
+    # Bending in x-z plane about local y (DOFs 2, 4, 8, 10) with Timoshenko shear parameter phi_z
     eiy = e_kn_m2 * iy_m4
-    k[2, 2] = k[8, 8] = 12.0 * eiy / L3
-    k[2, 8] = k[8, 2] = -12.0 * eiy / L3
-    k[2, 4] = k[4, 2] = k[2, 10] = k[10, 2] = -6.0 * eiy / L2
-    k[4, 8] = k[8, 4] = k[8, 10] = k[10, 8] = 6.0 * eiy / L2
-    k[4, 4] = k[10, 10] = 4.0 * eiy / L
-    k[4, 10] = k[10, 4] = 2.0 * eiy / L
+    phi_z = (
+        (12.0 * eiy) / (g_kn_m2 * a_sz_m2 * L2)
+        if (include_shear_deformation and g_kn_m2 > 0.0 and a_sz_m2 is not None and a_sz_m2 > 0.0)
+        else 0.0
+    )
+    denom_z = 1.0 + phi_z
+    k[2, 2] = k[8, 8] = 12.0 * eiy / (denom_z * L3)
+    k[2, 8] = k[8, 2] = -12.0 * eiy / (denom_z * L3)
+    k[2, 4] = k[4, 2] = k[2, 10] = k[10, 2] = -6.0 * eiy / (denom_z * L2)
+    k[4, 8] = k[8, 4] = k[8, 10] = k[10, 8] = 6.0 * eiy / (denom_z * L2)
+    k[4, 4] = k[10, 10] = (4.0 + phi_z) * eiy / (denom_z * L)
+    k[4, 10] = k[10, 4] = (2.0 - phi_z) * eiy / (denom_z * L)
 
     return k
 
@@ -668,6 +697,8 @@ def _equivalent_nodal_loads_local(
     w2_gy: float,
     d1_m: float,
     d2_m: float,
+    phi_y: float = 0.0,
+    phi_z: float = 0.0,
 ) -> np.ndarray:
     """
     Compute exact consistent equivalent nodal load vector f_eq (12,) in local coordinates
@@ -728,26 +759,33 @@ def _equivalent_nodal_loads_local(
         wz = w_gy * ez_y
 
         na1 = 1.0 - s
-        n3 = 3.0 * s2 - 2.0 * s3
-        n1 = 1.0 - n3
-        n2 = L * (s - 2.0 * s2 + s3)
-        n4 = L * (-s2 + s3)
+        inv_py = 1.0 / (1.0 + phi_y)
+        n3y = (3.0 * s2 - 2.0 * s3 + phi_y * s) * inv_py
+        n1y = 1.0 - n3y
+        n2y = L * (s - 2.0 * s2 + s3 + 0.5 * phi_y * (s - s2)) * inv_py
+        n4y = L * (-s2 + s3 - 0.5 * phi_y * (s - s2)) * inv_py
+
+        inv_pz = 1.0 / (1.0 + phi_z)
+        n3z = (3.0 * s2 - 2.0 * s3 + phi_z * s) * inv_pz
+        n1z = 1.0 - n3z
+        n2z = L * (s - 2.0 * s2 + s3 + 0.5 * phi_z * (s - s2)) * inv_pz
+        n4z = L * (-s2 + s3 - 0.5 * phi_z * (s - s2)) * inv_pz
 
         dx_w = jac * wt
         f0 += na1 * wx * dx_w
         f6 += s * wx * dx_w
 
         wy_w = wy * dx_w
-        f1 += n1 * wy_w
-        f5 += n2 * wy_w
-        f7 += n3 * wy_w
-        f11 += n4 * wy_w
+        f1 += n1y * wy_w
+        f5 += n2y * wy_w
+        f7 += n3y * wy_w
+        f11 += n4y * wy_w
 
         wz_w = wz * dx_w
-        f2 += n1 * wz_w
-        f4 -= n2 * wz_w
-        f8 += n3 * wz_w
-        f10 -= n4 * wz_w
+        f2 += n1z * wz_w
+        f4 -= n2z * wz_w
+        f8 += n3z * wz_w
+        f10 -= n4z * wz_w
 
     return np.array([f0, f1, f2, 0.0, f4, f5, f6, f7, f8, 0.0, f10, f11], dtype=float)
 
@@ -825,7 +863,7 @@ def _max_positive_span_moment(
     return max_pos
 
 
-def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
+def solve_frame_dsm(project: ProjectState, include_shear_deformation: bool = True) -> AnalysisResults:
     """
     Run 3D linear elastic Direct Stiffness Method (DSM) analysis for all 11 primary
     NSCP 2015 load cases and linearly superpose all Phase 5 LRFD & ASD combinations.
@@ -905,9 +943,31 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
         iy = (h_m * (b_m ** 3) / 12.0) * (sec.cracked_iy if use_cracked else 1.0)
         j_val = _torsional_j(b_m, h_m) * (sec.cracked_ix if use_cracked else 1.0)
 
+        a_sy, a_sz = _shear_areas_m2(b_m, h_m, getattr(sec, "shape", "rectangular"))
         r3, L = _rotation_matrix_3x3(na, nb, asgn.beta_angle_deg)
         T = _transform_12x12(r3)
-        k_loc = _local_stiffness_12x12(e_mod, g_mod, area, j_val, iy, iz, L)
+        k_loc = _local_stiffness_12x12(
+            e_mod,
+            g_mod,
+            area,
+            j_val,
+            iy,
+            iz,
+            L,
+            a_sy_m2=a_sy,
+            a_sz_m2=a_sz,
+            include_shear_deformation=include_shear_deformation,
+        )
+        phi_y_elem = (
+            (12.0 * e_mod * iz) / (g_mod * a_sy * L * L)
+            if (include_shear_deformation and g_mod > 0.0 and a_sy > 0.0 and L > 0.0)
+            else 0.0
+        )
+        phi_z_elem = (
+            (12.0 * e_mod * iy) / (g_mod * a_sz * L * L)
+            if (include_shear_deformation and g_mod > 0.0 and a_sz > 0.0 and L > 0.0)
+            else 0.0
+        )
 
         # Build local fixed-end reaction matrix f_fe_raw (12, n_prim) and track local wy segments for midspan M+
         f_fe_raw = np.zeros((12, n_prim), dtype=float)
@@ -917,7 +977,9 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
 
         # Self-weight in DL (global Y downward)
         w_sw = -area * density
-        f_eq_sw = _equivalent_nodal_loads_local(L, r3, w_sw, w_sw, 0.0, L)
+        f_eq_sw = _equivalent_nodal_loads_local(
+            L, r3, w_sw, w_sw, 0.0, L, phi_y=phi_y_elem, phi_z=phi_z_elem
+        )
         f_fe_raw[:, PRIMARY_IDX["DL"]] -= f_eq_sw
         applied_vert["DL"] += abs(w_sw) * L
         ey_y = r3[1, 1]
@@ -936,7 +998,7 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
                 d2 = max(d1, min(L, bld.d2_m))
                 w1, w2 = bld.w1_kn_m, bld.w2_kn_m
 
-            f_eq = _equivalent_nodal_loads_local(L, r3, w1, w2, d1, d2)
+            f_eq = _equivalent_nodal_loads_local(L, r3, w1, w2, d1, d2, phi_y=phi_y_elem, phi_z=phi_z_elem)
             f_fe_raw[:, c_idx] -= f_eq
             if bld.load_case in applied_vert:
                 applied_vert[bld.load_case] += 0.5 * (abs(w1) + abs(w2)) * max(d2 - d1, 0.0)
@@ -2009,6 +2071,7 @@ def solve_frame_dsm(project: ProjectState) -> AnalysisResults:
 def compute_lateral_story_displacements(
     project: ProjectState,
     story_forces: list[tuple[str, float, float, float]],
+    include_shear_deformation: bool = True,
 ) -> dict[str, tuple[float, float]]:
     """
     Fast elastic 3D frame lateral solve for NSCP Sec. 208.5.2.2 Method B (Rayleigh period).
@@ -2068,9 +2131,21 @@ def compute_lateral_story_displacements(
         iz = (b_m * (h_m ** 3) / 12.0) * (sec.cracked_iz if use_cracked else 1.0)
         iy = (h_m * (b_m ** 3) / 12.0) * (sec.cracked_iy if use_cracked else 1.0)
         j_val = _torsional_j(b_m, h_m) * (sec.cracked_ix if use_cracked else 1.0)
+        a_sy, a_sz = _shear_areas_m2(b_m, h_m, getattr(sec, "shape", "rectangular"))
         r3, L = _rotation_matrix_3x3(na, nb, asgn.beta_angle_deg)
         T = _transform_12x12(r3)
-        k_loc = _local_stiffness_12x12(e_mod, g_mod, area, j_val, iy, iz, L)
+        k_loc = _local_stiffness_12x12(
+            e_mod,
+            g_mod,
+            area,
+            j_val,
+            iy,
+            iz,
+            L,
+            a_sy_m2=a_sy,
+            a_sz_m2=a_sz,
+            include_shear_deformation=include_shear_deformation,
+        )
         if asgn.release_start_moment or asgn.release_end_moment:
             k_eff, *_ = _condense_releases(
                 k_loc, zero_fe, asgn.release_start_moment, asgn.release_end_moment

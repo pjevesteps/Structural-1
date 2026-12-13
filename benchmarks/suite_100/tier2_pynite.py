@@ -80,7 +80,8 @@ def verify_rotated_column_axis_parity(angles: tuple[float, ...] = (0.0, 30.0, 45
                 combinations=[LoadCombinationDef(combo_id=1, name="1.0 WX+ + 1.0 WZ+", design_basis="LRFD", factors={"WX+": 1.0, "WZ+": 1.0})],
             ),
         )
-        res_aseo = solve_frame_dsm(p)
+        # PyNiteFEA Member3D is strictly Euler-Bernoulli (no shear area); match physics for Tier 2 parity
+        res_aseo = solve_frame_dsm(p, include_shear_deformation=False)
         wx_d = res_aseo.case_displacements_mm["WX+"][2]
         wz_d = res_aseo.case_displacements_mm["WZ+"][2]
         dx_aseo = wx_d[0] + wz_d[0]
@@ -768,7 +769,8 @@ def build_tier2_specs() -> list[dict[str, Any]]:
 
 def evaluate_tier2_model(spec: dict[str, Any]) -> BenchmarkResult:
     p = _build_3d_frame_project(spec)
-    res_aseo: AnalysisResults = solve_frame_dsm(p)
+    # PyNiteFEA Member3D is strictly Euler-Bernoulli (no shear area); match physics for Tier 2 parity
+    res_aseo: AnalysisResults = solve_frame_dsm(p, include_shear_deformation=False)
     pyn_out = _solve_with_pynite(p)
 
     # Extract identical aggregate quantities from ASEO AnalysisResults

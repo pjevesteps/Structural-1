@@ -129,7 +129,8 @@ def _run_beam_project(
             combinations=[LoadCombinationDef(combo_id=1, name="1.0 DL", design_basis="LRFD", factors={"DL": 1.0})],
         ),
     )
-    return p, solve_frame_dsm(p)
+    # Textbook closed-form beam benchmarks compare against Euler-Bernoulli theory
+    return p, solve_frame_dsm(p, include_shear_deformation=False)
 
 
 def _res_to_dict(res_metrics: list[MetricResult], model_id: str, name: str, category: str, notes: list[str] | None = None) -> BenchmarkResult:
@@ -200,7 +201,8 @@ def _t1_02() -> BenchmarkResult:
         base_shear_x_kn=P,
         stories=[StoryWindResult(floor_level="2F", elevation_m=H, kz=1.0, qz_kpa=1.0, fx_kn=P, fz_kn=0.0)],
     )
-    res = solve_frame_dsm(p)
+    # Textbook cantilever tip deflection P*H^3/(3*E*I) is Euler-Bernoulli
+    res = solve_frame_dsm(p, include_shear_deformation=False)
     e_mod, iz = _rect_props(b_mm=b_mm, h_mm=h_mm)
     col = res.column_envelopes[1]
     disp_top = abs(res.case_displacements_mm["WX+"][2][0])
@@ -484,7 +486,8 @@ def _make_2d_portal(pid: str, base_type: str, H_load: float = 40.0, span: float 
             combinations=[LoadCombinationDef(combo_id=1, name="1.0 EX+", design_basis="LRFD", factors={"EX+": 1.0})],
         ),
     )
-    res = solve_frame_dsm(p)
+    # Textbook slope-deflection portal sway formulas (T1-13, T1-14) are Euler-Bernoulli
+    res = solve_frame_dsm(p, include_shear_deformation=False)
     e_c, ic = _rect_props(400.0, 400.0)
     _, ib = _rect_props(300.0, 500.0)
     return p, res, e_c, ic, ib

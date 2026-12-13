@@ -26,6 +26,7 @@ from backend.app.design.response_spectrum import (
 from backend.app.design.solver import (
     PRIMARY_IDX,
     _local_stiffness_12x12,
+    _shear_areas_m2,
     _rotation_matrix_3x3,
     _transform_12x12,
     solve_frame_dsm,
@@ -491,7 +492,8 @@ def test_independent_numerical_rsa_member_forces_reactions_and_closely_spaced_mo
         )
         r3, L = _rotation_matrix_3x3(na, nb, asgn.beta_angle_deg)
         T = _transform_12x12(r3)
-        k_loc = _local_stiffness_12x12(e_mod, g_mod, b_m * h_m, j_val, iy, iz, L)
+        a_sy, a_sz = _shear_areas_m2(b_m, h_m)
+        k_loc = _local_stiffness_12x12(e_mod, g_mod, b_m * h_m, j_val, iy, iz, L, a_sy_m2=a_sy, a_sz_m2=a_sz)
         ia, ib = node_idx[m.start_node] * 6, node_idx[m.end_node] * 6
         dofs = list(range(ia, ia + 6)) + list(range(ib, ib + 6))
         k_g = T.T @ k_loc @ T
