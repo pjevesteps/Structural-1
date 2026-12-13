@@ -92,7 +92,7 @@ HISTORY_MAX_ENTRIES = 25
 @lru_cache(maxsize=1)
 def get_git_commit_sha() -> str:
     """Return short git commit SHA for build provenance & stale-verification detection."""
-    env_sha = os.getenv("GIT_COMMIT", "").strip() or os.getenv("GITHUB_SHA", "").strip()
+    env_sha = os.getenv("GIT_COMMIT", "").strip() or os.getenv("GITHUB_SHA", "").strip() or os.getenv("RAILWAY_GIT_COMMIT_SHA", "").strip()
     if env_sha:
         return env_sha[:8]
     try:
@@ -591,7 +591,8 @@ def _vv10_rsa_modal_scaling() -> dict[str, Any]:
     p = _make_portal_project(n_storeys=2, use_rsa=True)
     res = solve_frame_dsm(p)
     rsa = res.response_spectrum_summary
-    assert rsa is not None
+    if rsa is None:
+        raise RuntimeError("RSA summary missing")
     v_stat = rsa.v_static_x_kn
     target_min_v = 0.90 * v_stat
     t1_x = rsa.modes_x[0].period_sec if rsa.modes_x else 0.0
@@ -1075,7 +1076,8 @@ def build_verification_pdf(run_record: dict[str, Any]) -> bytes:
     ]))
     story.append(kpi_tbl)
     story.append(Spacer(1, 3 * mm))
-    story.append(Paragraph(f"<b>Gate Determination:</b> {run_record.get('gate_reason', '')}", cell_style))
+    from xml.sax.saxutils import escape as _xml_esc
+    story.append(Paragraph(f"<b>Gate Determination:</b> {_xml_esc(str(run_record.get('gate_reason', '')))}", cell_style))
 
     story.append(Paragraph("Independent Analytical Benchmark Evidence", h2_style))
     rows: list[list[Any]] = [[
@@ -1090,13 +1092,13 @@ def build_verification_pdf(run_record: dict[str, Any]) -> bytes:
     for b in run_record.get("benchmarks", []):
         st_color = "#065f46" if b.get("status") == "PASS" else "#991b1b"
         rows.append([
-            Paragraph(f"<b>{b.get('benchmark_id', '')}</b>", cell_style),
-            Paragraph(f"<b>{b.get('category', '')}</b>: {b.get('title', '')}<br/><font color='#64748b'>{b.get('notes', '')}</font>", cell_style),
-            Paragraph(str(b.get("code_ref", "")), cell_style),
-            Paragraph(f"{b.get('analytical_target', 0)} {b.get('unit', '')}", cell_style),
-            Paragraph(f"{b.get('computed_value', 0)} {b.get('unit', '')}", cell_style),
+            Paragraph(f"<b>{_xml_esc(str(b.get('benchmark_id', '')))}</b>", cell_style),
+            Paragraph(f"<b>{_xml_esc(str(b.get('category', '')))}</b>: {_xml_esc(str(b.get('title', '')))}<br/><font color='#64748b'>{_xml_esc(str(b.get('notes', '')))}</font>", cell_style),
+            Paragraph(_xml_esc(str(b.get("code_ref", ""))), cell_style),
+            Paragraph(f"{_xml_esc(str(b.get('analytical_target', 0)))} {_xml_esc(str(b.get('unit', '')))}", cell_style),
+            Paragraph(f"{_xml_esc(str(b.get('computed_value', 0)))} {_xml_esc(str(b.get('unit', '')))}", cell_style),
             Paragraph(f"{b.get('error_pct', 0):.2f}% / {b.get('tolerance_pct', 0):.1f}%", cell_style),
-            Paragraph(f"<b><font color='{st_color}'>{b.get('status', 'FAIL')}</font></b>", cell_style),
+            Paragraph(f"<b><font color='{st_color}'>{_xml_esc(str(b.get('status', 'FAIL')))}</font></b>", cell_style),
         ])
 
     tbl = Table(rows, colWidths=[14 * mm, 64 * mm, 29 * mm, 19 * mm, 19 * mm, 19 * mm, 14 * mm], repeatRows=1)

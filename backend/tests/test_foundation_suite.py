@@ -109,7 +109,7 @@ def test_soil_parameters_and_water_table_affect_qnet_and_footing_sizes(tmp_path,
     reloaded = storage_mod.load_project(p.project_info.project_id)
     q_wet, _, _ = compute_net_bearing_kpa(reloaded, 400.0)
     assert q_wet < q_dry
-    assert q_wet >= 50.0  # floored at 0.5 * qa = 50 kPa
+    assert 10.0 <= q_wet < 50.0  # true water-table overburden deduction (not clamped at 0.5 * qa)
 
     wet_avg_b = sum(f.b_m for f in reloaded.analysis_design.footing_designs) / len(
         reloaded.analysis_design.footing_designs

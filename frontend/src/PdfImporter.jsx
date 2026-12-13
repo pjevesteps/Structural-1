@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { handleInteractiveKeyDown, useDialogA11y } from "./utils/useDialogA11y.js";
+import { pdfImportApiJson } from "./api/pdfImportApi.js";
 
 const UNITS = ["mm", "cm", "m", "ft", "in"];
 const METHODS = [
   { value: "auto", label: "Auto (Vector / Raster)" },
   { value: "vector", label: "Vector (PyMuPDF)" },
   { value: "raster", label: "Raster (OpenCV)" },
-  { value: "vlm", label: "Experimental VLM (Placeholder)" },
+  ...(import.meta.env.DEV ? [{ value: "vlm", label: "Experimental VLM (Placeholder)" }] : []),
 ];
 const SHEET_TYPE_OPTIONS = [
   { value: "floor_plan", label: "Floor Plan" },
@@ -98,7 +99,7 @@ function nextGridLabel(current, axis) {
   return raw;
 }
 
-export default function PdfImporter({ project, onClose, onTransferred }) {
+export default function PdfImporter({ project, onClose, onTransferred, onOpenGeometry }) {
   const pid = encodeURIComponent(project.project_id);
   const viewportRef = useRef(null);
   const svgRef = useRef(null);
@@ -117,11 +118,18 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
   // inspect | calibrate | draw_region | set_origin | trace_grid_x | trace_grid_y | stamp_master_grid | place_column | trace_opening
   const [mode, setMode] = useState("inspect");
   const [busy, setBusy] = useState(false);
+  const [busyOp, setBusyOp] = useState("");
+  const abortCtrlRef = useRef(null);
+  const [imgLoadState, setImgLoadState] = useState("loading");
+  const [lastTransferred, setLastTransferred] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [clearGridsConfirm, setClearGridsConfirm] = useState(null);
   const clearGridsModalRef = useRef(null);
   useDialogA11y(Boolean(clearGridsConfirm), () => setClearGridsConfirm(null), clearGridsModalRef);
+  const [deleteImportConfirm, setDeleteImportConfirm] = useState(null);
+  const deleteImportModalRef = useRef(null);
+  useDialogA11y(Boolean(deleteImportConfirm), () => setDeleteImportConfirm(null), deleteImportModalRef);
 
   // Zoom & Pan state
   const [zoom, setZoom] = useState(1);
@@ -130,6 +138,17 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
   const [shiftPressed, setShiftPressed] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
   const [hoverPt, setHoverPt] = useState(null);
+  // P1-6: Plan opacity, layer visibility toggles, and Ghost-Floor overlay
+  const [planOpacity, setPlanOpacity] = useState(100);
+  const [hideRejected, setHideRejected] = useState(false);
+  const [layerVis, setLayerVis] = useState({
+    grids: true,
+    columns: true,
+    beams: true,
+    openings: true,
+    chb: true,
+  });
+  const [ghostRegionId, setGhostRegionId] = useState("");
 
   // Calibration draft state
   const [calP1, setCalP1] = useState(null);
@@ -220,21 +239,50 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
   const [showCadLayers, setShowCadLayers] = useState(false);
   const [cadLayerDraft, setCadLayerDraft] = useState([]);
 
-  async function apiJson(url, options) {
-    const res = await fetch(url, options);
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(body.detail || `Request failed (${res.status})`);
+  function startBusy(label = "Working...") {
+    if (abortCtrlRef.current) {
+      try {
+        abortCtrlRef.current.abort();
+      } catch {
+        // ignore prior abort error
+      }
     }
-    return body;
+    const ctrl = new AbortController();
+    abortCtrlRef.current = ctrl;
+    setBusyOp(label);
+    setBusy(true);
+    return ctrl.signal;
   }
 
-  async function loadImportsList(selectDocId = null) {
+  function stopBusy() {
+    abortCtrlRef.current = null;
+    setBusyOp("");
+    setBusy(false);
+  }
+
+  function cancelBusy() {
+    if (abortCtrlRef.current) {
+      abortCtrlRef.current.abort();
+      abortCtrlRef.current = null;
+    }
+    setBusyOp("");
+    setBusy(false);
+    setNotice("Operation cancelled.");
+  }
+
+  async function apiJson(url, options = {}) {
+    return pdfImportApiJson(url, options, abortCtrlRef.current ? abortCtrlRef.current.signal : null);
+  }
+
+  async function loadImportsList(selectDocId = null, preloadedDoc = null) {
     try {
       const list = await apiJson(`/api/projects/${pid}/pdf-imports`);
       setImports(list);
       const targetId = selectDocId || (list.length > 0 ? list[0].doc_id : null);
-      if (targetId) {
+      if (preloadedDoc && preloadedDoc.doc_id === targetId) {
+        setDoc(preloadedDoc);
+        setPageNum((prev) => Math.min(Math.max(1, prev), preloadedDoc.page_count));
+      } else if (targetId) {
         const full = await apiJson(`/api/projects/${pid}/pdf-imports/${encodeURIComponent(targetId)}`);
         setDoc(full);
         setPageNum((prev) => Math.min(Math.max(1, prev), full.page_count));
@@ -242,6 +290,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
         setDoc(null);
       }
     } catch (e) {
+      if (e?.name === "AbortError") return;
       setError(e.message);
     }
   }
@@ -463,6 +512,10 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
     setRegionCorner1(null);
     setOpeningVertices([]);
     setHoverPt(null);
+    setImgLoadState("loading");
+  }, [doc?.doc_id, pageNum]);
+
+  useEffect(() => {
     if (pageRegions.length > 0) {
       if (!pageRegions.some((r) => r.region_id === activeRegionId)) {
         setActiveRegionId(pageRegions[0].region_id);
@@ -560,6 +613,17 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
           handleRedoGrid();
           return;
         }
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const hk = e.key.toLowerCase();
+        if (hk === "v") { setMode("inspect"); return; }
+        if (hk === "x") { setMode("trace_grid_x"); setRegionCorner1(null); setOpeningVertices([]); return; }
+        if (hk === "y") { setMode("trace_grid_y"); setRegionCorner1(null); setOpeningVertices([]); return; }
+        if (hk === "c") { setMode("place_column"); setRegionCorner1(null); setOpeningVertices([]); setBeamStartPt(null); return; }
+        if (hk === "b") { setMode("place_beam"); setRegionCorner1(null); setOpeningVertices([]); setBeamStartPt(null); return; }
+        if (hk === "o") { setMode("trace_opening"); setRegionCorner1(null); setOpeningVertices([]); setChbStartPt(null); return; }
+        if (hk === "w") { setMode("trace_chb_wall"); setRegionCorner1(null); setOpeningVertices([]); setChbStartPt(null); return; }
       }
 
       if (e.key === "Escape") {
@@ -742,22 +806,34 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
     setError("");
     try {
       const label = openingLabel.trim() || `${openingCategory.toUpperCase()}-${pageOpenings.length + 1}`;
+      const prevIds = new Set((doc.openings || []).map((o) => o.opening_id));
+      const payload = {
+        page_number: activePage.page_number,
+        region_id: activeRegionId || null,
+        floor_level: activeRegion?.floor_level || activeRegion?.name || "",
+        category: openingCategory,
+        label,
+        polygon_px: verts.map((v) => ({ x_px: v.x_px, y_px: v.y_px })),
+      };
       const updated = await apiJson(
         `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/openings`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            page_number: activePage.page_number,
-            region_id: activeRegionId || null,
-            floor_level: activeRegion?.floor_level || activeRegion?.name || "",
-            category: openingCategory,
-            label,
-            polygon_px: verts.map((v) => ({ x_px: v.x_px, y_px: v.y_px })),
-          }),
+          body: JSON.stringify(payload),
         }
       );
       setDoc(updated);
+      const created =
+        (updated.openings || []).find((o) => !prevIds.has(o.opening_id)) ||
+        updated.openings?.[updated.openings.length - 1];
+      if (created?.opening_id) {
+        setUndoStack((prev) => [
+          ...prev,
+          { action: "add_opening", element_id: created.opening_id, payload, label },
+        ]);
+        setRedoStack([]);
+      }
       setOpeningVertices([]);
       setNotice(`Saved ${openingCategory} opening '${label}' (${verts.length} vertices).`);
     } catch (err) {
@@ -1010,26 +1086,37 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
       try {
         const w = parseFloat(manualWidthMm) || 400;
         const d = parseFloat(manualDepthMm) || 400;
+        const prevIds = new Set((doc.column_candidates || []).map((c) => c.id));
+        const payload = {
+          page_number: activePage.page_number,
+          region_id: activeRegionId || null,
+          x_px: targetPt.x_px,
+          y_px: targetPt.y_px,
+          grid: gridRef,
+          width_mm: w,
+          depth_mm: d,
+          status: "approved",
+        };
         const updated = await apiJson(
           `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/candidates/columns`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              page_number: activePage.page_number,
-              region_id: activeRegionId || null,
-              x_px: targetPt.x_px,
-              y_px: targetPt.y_px,
-              grid: gridRef,
-              width_mm: w,
-              depth_mm: d,
-              status: "approved",
-            }),
+            body: JSON.stringify(payload),
           }
         );
         setDoc(updated);
-        const newest = updated.column_candidates[updated.column_candidates.length - 1];
+        const newest =
+          (updated.column_candidates || []).find((c) => !prevIds.has(c.id)) ||
+          updated.column_candidates[updated.column_candidates.length - 1];
         setSelectedId(newest?.id || null);
+        if (newest?.id) {
+          setUndoStack((prev) => [
+            ...prev,
+            { action: "add_column", element_id: newest.id, payload, label: newest.column_id || gridRef || "column" },
+          ]);
+          setRedoStack([]);
+        }
         setNotice(
           snappedIntersection
             ? `Placed column ${newest?.column_id || ""} snapped to ${gridRef}.`
@@ -1063,26 +1150,37 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
       }
       setBusy(true);
       try {
+        const prevIds = new Set((doc.beam_candidates || []).map((b) => b.id));
+        const payload = {
+          page_number: activePage.page_number,
+          region_id: activeRegionId || null,
+          x1_px: beamStartPt.x_px,
+          y1_px: beamStartPt.y_px,
+          x2_px: clickPt.x_px,
+          y2_px: clickPt.y_px,
+          member_type: newBeamType,
+          status: "approved",
+        };
         const updated = await apiJson(
           `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/candidates/beams`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              page_number: activePage.page_number,
-              region_id: activeRegionId || null,
-              x1_px: beamStartPt.x_px,
-              y1_px: beamStartPt.y_px,
-              x2_px: clickPt.x_px,
-              y2_px: clickPt.y_px,
-              member_type: newBeamType,
-              status: "approved",
-            }),
+            body: JSON.stringify(payload),
           }
         );
         setDoc(updated);
-        const newest = updated.beam_candidates?.[updated.beam_candidates.length - 1];
+        const newest =
+          (updated.beam_candidates || []).find((b) => !prevIds.has(b.id)) ||
+          updated.beam_candidates?.[updated.beam_candidates.length - 1];
         setSelectedId(newest?.id || null);
+        if (newest?.id) {
+          setUndoStack((prev) => [
+            ...prev,
+            { action: "add_beam", element_id: newest.id, payload, label: newest.beam_id || "beam" },
+          ]);
+          setRedoStack([]);
+        }
         setBeamStartPt(null);
         setNotice(
           `Added diagonal beam ${newest?.beam_id || ""} (${newest?.length_m != null ? `${newest.length_m.toFixed(2)} m` : `${newest?.angle_deg || 0}°`}).`
@@ -1113,25 +1211,37 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
       try {
         const reg = pageRegions.find((r) => r.region_id === activeRegionId);
         const hVal = Math.max(0.5, Math.min(12.0, Number(chbHeightM) || 2.8));
+        const prevIds = new Set((doc.chb_walls || []).map((w) => w.wall_id));
+        const payload = {
+          page_number: activePage.page_number,
+          region_id: activeRegionId || null,
+          floor_level: reg?.floor_level || "",
+          start_px: { x_px: chbStartPt.x_px, y_px: chbStartPt.y_px },
+          end_px: { x_px: clickPt.x_px, y_px: clickPt.y_px },
+          thickness_mm: Number(chbThicknessMm),
+          height_m: hVal,
+          plastered: true,
+          label: `${chbThicknessMm}mm CHB`,
+        };
         const updated = await apiJson(
           `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/chb-walls`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              page_number: activePage.page_number,
-              region_id: activeRegionId || null,
-              floor_level: reg?.floor_level || "",
-              start_px: { x_px: chbStartPt.x_px, y_px: chbStartPt.y_px },
-              end_px: { x_px: clickPt.x_px, y_px: clickPt.y_px },
-              thickness_mm: Number(chbThicknessMm),
-              height_m: hVal,
-              plastered: true,
-              label: `${chbThicknessMm}mm CHB`,
-            }),
+            body: JSON.stringify(payload),
           }
         );
         setDoc(updated);
+        const newest =
+          (updated.chb_walls || []).find((w) => !prevIds.has(w.wall_id)) ||
+          updated.chb_walls?.[updated.chb_walls.length - 1];
+        if (newest?.wall_id) {
+          setUndoStack((prev) => [
+            ...prev,
+            { action: "add_chb_wall", element_id: newest.wall_id, payload, label: payload.label },
+          ]);
+          setRedoStack([]);
+        }
         setChbStartPt(null);
         setNotice(`Tagged ${chbThicknessMm} mm CHB wall line (H=${hVal.toFixed(2)} m).`);
       } catch (err) {
@@ -1171,15 +1281,17 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    setBusy(true);
+    const signal = startBusy(`Uploading ${file.name}...`);
     setError("");
     setNotice("");
+    setLastTransferred(false);
     try {
       const fd = new FormData();
       fd.append("file", file);
       const uploaded = await apiJson(`/api/projects/${pid}/pdf-imports`, {
         method: "POST",
         body: fd,
+        signal,
       });
       setDoc(uploaded);
       const firstFloor = uploaded.pages.find(
@@ -1190,11 +1302,11 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
       setNotice(
         `Uploaded ${uploaded.filename} (${uploaded.page_count} page${uploaded.page_count > 1 ? "s" : ""}, ${uploaded.regions?.length || 0} auto-region(s)).`
       );
-      await loadImportsList(uploaded.doc_id);
+      await loadImportsList(uploaded.doc_id, uploaded);
     } catch (err) {
-      setError(err.message);
+      if (err?.name !== "AbortError") setError(err.message);
     } finally {
-      setBusy(false);
+      stopBusy();
     }
   }
 
@@ -1203,7 +1315,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
     e.target.value = "";
     if (!file || !doc) return;
     const prevCount = doc.page_count || doc.pages?.length || 0;
-    setBusy(true);
+    const signal = startBusy(`Appending pages from ${file.name}...`);
     setError("");
     setNotice("");
     try {
@@ -1214,6 +1326,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
         {
           method: "POST",
           body: fd,
+          signal,
         }
       );
       setDoc(updated);
@@ -1225,11 +1338,11 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
       setNotice(
         `Appended ${added} page${added === 1 ? "" : "s"} from ${file.name} (total: ${updated.page_count} pages). Existing tracings preserved.`
       );
-      await loadImportsList(updated.doc_id);
+      await loadImportsList(updated.doc_id, updated);
     } catch (err) {
-      setError(err.message);
+      if (err?.name !== "AbortError") setError(err.message);
     } finally {
-      setBusy(false);
+      stopBusy();
     }
   }
 
@@ -1237,15 +1350,17 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    setBusy(true);
+    const signal = startBusy(`Importing CAD ${file.name}...`);
     setError("");
     setNotice("");
+    setLastTransferred(false);
     try {
       const fd = new FormData();
       fd.append("file", file);
       const uploaded = await apiJson(`/api/projects/${pid}/pdf-imports/upload-cad`, {
         method: "POST",
         body: fd,
+        signal,
       });
       setDoc(uploaded);
       setPageNum(1);
@@ -1255,11 +1370,11 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
           `${uploaded.column_candidates?.length || 0} column(s), ${uploaded.openings?.length || 0} opening(s) ` +
           `extracted at exact CAD precision (scale pre-confirmed).`
       );
-      await loadImportsList(uploaded.doc_id);
+      await loadImportsList(uploaded.doc_id, uploaded);
     } catch (err) {
-      setError(err.message);
+      if (err?.name !== "AbortError") setError(err.message);
     } finally {
-      setBusy(false);
+      stopBusy();
     }
   }
 
@@ -1267,15 +1382,17 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    setBusy(true);
+    const signal = startBusy(`Importing STAAD ${file.name}...`);
     setError("");
     setNotice("");
+    setLastTransferred(false);
     try {
       const fd = new FormData();
       fd.append("file", file);
       const uploaded = await apiJson(`/api/projects/${pid}/pdf-imports/upload-staad`, {
         method: "POST",
         body: fd,
+        signal,
       });
       setDoc(uploaded);
       setPageNum(1);
@@ -1286,11 +1403,37 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
           `${uploaded.detected_levels?.length || 0} floor level(s), ${uploaded.column_candidates?.length || 0} column(s). ` +
           `Click Transfer to Project to sync exact 1:1 STAAD nodes, members, supports & sections into Module 03/04.`
       );
-      await loadImportsList(uploaded.doc_id);
+      await loadImportsList(uploaded.doc_id, uploaded);
     } catch (err) {
-      setError(err.message);
+      if (err?.name !== "AbortError") setError(err.message);
     } finally {
-      setBusy(false);
+      stopBusy();
+    }
+  }
+
+  function handleDeleteImport() {
+    if (!doc || busy) return;
+    setDeleteImportConfirm({ doc_id: doc.doc_id, filename: doc.filename });
+  }
+
+  async function executeDeleteImport(target) {
+    if (!target || busy) return;
+    setDeleteImportConfirm(null);
+    startBusy(`Deleting ${target.filename}...`);
+    setError("");
+    setNotice("");
+    try {
+      await apiJson(
+        `/api/projects/${pid}/pdf-imports/${encodeURIComponent(target.doc_id)}`,
+        { method: "DELETE" }
+      );
+      setLastTransferred(false);
+      setNotice(`Deleted import '${target.filename}'.`);
+      await loadImportsList(null);
+    } catch (err) {
+      if (err?.name !== "AbortError") setError(err.message);
+    } finally {
+      stopBusy();
     }
   }
 
@@ -1461,6 +1604,33 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
           { ...entry, element_id: recreated?.id || entry.element_id },
         ]);
         setNotice(`Restored deleted grid '${entry.payload.label}'.`);
+      } else if (entry.action === "add_column" || entry.action === "add_beam") {
+        const updated = await apiJson(
+          `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/elements/${encodeURIComponent(entry.element_id)}`,
+          { method: "DELETE" }
+        );
+        setDoc(updated);
+        setUndoStack((prev) => prev.slice(0, -1));
+        setRedoStack((prev) => [...prev, entry]);
+        setNotice(`Undid ${entry.action === "add_column" ? "column" : "beam"} '${entry.label}'.`);
+      } else if (entry.action === "add_opening") {
+        const updated = await apiJson(
+          `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/openings/${encodeURIComponent(entry.element_id)}`,
+          { method: "DELETE" }
+        );
+        setDoc(updated);
+        setUndoStack((prev) => prev.slice(0, -1));
+        setRedoStack((prev) => [...prev, entry]);
+        setNotice(`Undid opening '${entry.label}'.`);
+      } else if (entry.action === "add_chb_wall") {
+        const updated = await apiJson(
+          `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/chb-walls/${encodeURIComponent(entry.element_id)}`,
+          { method: "DELETE" }
+        );
+        setDoc(updated);
+        setUndoStack((prev) => prev.slice(0, -1));
+        setRedoStack((prev) => [...prev, entry]);
+        setNotice(`Undid CHB wall '${entry.label}'.`);
       }
     } catch (err) {
       setError(err.message);
@@ -1506,6 +1676,74 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
         setRedoStack((prev) => prev.slice(0, -1));
         setUndoStack((prev) => [...prev, entry]);
         setNotice(`Redid delete of grid '${entry.payload.label}'.`);
+      } else if (entry.action === "add_column") {
+        const prevIds = new Set((doc.column_candidates || []).map((c) => c.id));
+        const updated = await apiJson(
+          `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/candidates/columns`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(entry.payload),
+          }
+        );
+        const recreated =
+          (updated.column_candidates || []).find((c) => !prevIds.has(c.id)) ||
+          updated.column_candidates?.[updated.column_candidates.length - 1];
+        setDoc(updated);
+        setRedoStack((prev) => prev.slice(0, -1));
+        setUndoStack((prev) => [...prev, { ...entry, element_id: recreated?.id || entry.element_id }]);
+        setNotice(`Redid column '${entry.label}'.`);
+      } else if (entry.action === "add_beam") {
+        const prevIds = new Set((doc.beam_candidates || []).map((b) => b.id));
+        const updated = await apiJson(
+          `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/candidates/beams`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(entry.payload),
+          }
+        );
+        const recreated =
+          (updated.beam_candidates || []).find((b) => !prevIds.has(b.id)) ||
+          updated.beam_candidates?.[updated.beam_candidates.length - 1];
+        setDoc(updated);
+        setRedoStack((prev) => prev.slice(0, -1));
+        setUndoStack((prev) => [...prev, { ...entry, element_id: recreated?.id || entry.element_id }]);
+        setNotice(`Redid beam '${entry.label}'.`);
+      } else if (entry.action === "add_opening") {
+        const prevIds = new Set((doc.openings || []).map((o) => o.opening_id));
+        const updated = await apiJson(
+          `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/openings`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(entry.payload),
+          }
+        );
+        const recreated =
+          (updated.openings || []).find((o) => !prevIds.has(o.opening_id)) ||
+          updated.openings?.[updated.openings.length - 1];
+        setDoc(updated);
+        setRedoStack((prev) => prev.slice(0, -1));
+        setUndoStack((prev) => [...prev, { ...entry, element_id: recreated?.opening_id || entry.element_id }]);
+        setNotice(`Redid opening '${entry.label}'.`);
+      } else if (entry.action === "add_chb_wall") {
+        const prevIds = new Set((doc.chb_walls || []).map((w) => w.wall_id));
+        const updated = await apiJson(
+          `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/chb-walls`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(entry.payload),
+          }
+        );
+        const recreated =
+          (updated.chb_walls || []).find((w) => !prevIds.has(w.wall_id)) ||
+          updated.chb_walls?.[updated.chb_walls.length - 1];
+        setDoc(updated);
+        setRedoStack((prev) => prev.slice(0, -1));
+        setUndoStack((prev) => [...prev, { ...entry, element_id: recreated?.wall_id || entry.element_id }]);
+        setNotice(`Redid CHB wall '${entry.label}'.`);
       }
     } catch (err) {
       setError(err.message);
@@ -2126,6 +2364,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
       );
       setDoc(res.document);
       setNotice(res.notice);
+      setLastTransferred(true);
       if (onTransferred) {
         onTransferred(res);
       }
@@ -2275,14 +2514,50 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
               ))}
             </select>
           )}
+          {doc && (
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={handleDeleteImport}
+              title="Permanently delete this imported PDF/CAD document"
+            >
+              Delete Import
+            </button>
+          )}
           <button className="secondary" onClick={onClose}>
             Back to Dashboard
           </button>
         </div>
       </div>
 
-      {error && <div className="pdf-alert error">{error}</div>}
-      {notice && <div className="notice">{notice}</div>}
+      {busy && busyOp && (
+        <div
+          className="notice"
+          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}
+        >
+          <span>{busyOp}</span>
+          <button type="button" className="secondary" onClick={cancelBusy}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {error && <div className="pdf-alert error" role="alert" aria-live="assertive">{error}</div>}
+      {notice && (
+        <div
+          className="notice"
+          role="status"
+          aria-live="polite"
+          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}
+        >
+          <span>{notice}</span>
+          {lastTransferred && onOpenGeometry && (
+            <button type="button" className="primary" onClick={onOpenGeometry}>
+              Open Module 03: 3D Geometry →
+            </button>
+          )}
+        </div>
+      )}
 
       {!doc || !activePage ? (
         <div className="pdf-empty">
@@ -2849,20 +3124,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                           >
                             Lock as Master Grid
                           </button>
-                          <button
-                            type="button"
-                            className="mini-btn on-reject"
-                            disabled={
-                              busy ||
-                              !(doc.grid_candidates || []).some(
-                                (g) => g.region_id === activeRegion.region_id
-                              )
-                            }
-                            onClick={handleClearRegionGrids}
-                            title="Clear all grid lines in this active region (keeps columns and openings)"
-                          >
-                            Clear Grids
-                          </button>
+
                         </>
                       )}
                     </div>
@@ -2953,9 +3215,14 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                         return (
                           <div
                             key={reg.region_id}
+                            role="button"
+                            tabIndex={0}
                             className={`pdf-region-card ${isAct ? "active" : ""}`}
                             style={isElevReg ? { borderLeftColor: "#f59e0b" } : undefined}
                             onClick={() => setActiveRegionId(reg.region_id)}
+                            onKeyDown={(ev) =>
+                              handleInteractiveKeyDown(ev, () => setActiveRegionId(reg.region_id))
+                            }
                           >
                             <div className="pdf-region-card-main">
                               <strong>
@@ -3597,6 +3864,72 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                 </>
               )}
 
+              {/* P1-6: View, Plan Opacity, Layer Visibility & Ghost-Floor Overlay Bar */}
+              <div
+                className="pdf-toolbar"
+                style={{ gap: 10, flexWrap: "wrap", padding: "6px 10px", fontSize: "0.82rem" }}
+                aria-label="Canvas View and Layer Controls"
+              >
+                <label className="pdf-field-chip" title="Adjust architectural plan image opacity">
+                  <span>Plan Opacity ({planOpacity}%)</span>
+                  <input
+                    type="range"
+                    min="20"
+                    max="100"
+                    step="5"
+                    value={planOpacity}
+                    onChange={(e) => setPlanOpacity(Number(e.target.value))}
+                    style={{ width: 84 }}
+                  />
+                </label>
+                {[
+                  ["grids", "Grids"],
+                  ["columns", "Cols"],
+                  ["beams", "Beams"],
+                  ["openings", "Openings"],
+                  ["chb", "CHB"],
+                ].map(([k, lbl]) => (
+                  <label key={k} className="pdf-check-chip">
+                    <input
+                      type="checkbox"
+                      checked={layerVis[k]}
+                      onChange={(e) => setLayerVis((prev) => ({ ...prev, [k]: e.target.checked }))}
+                    />
+                    <span>{lbl}</span>
+                  </label>
+                ))}
+                <label className="pdf-check-chip">
+                  <input
+                    type="checkbox"
+                    checked={hideRejected}
+                    onChange={(e) => setHideRejected(e.target.checked)}
+                  />
+                  <span>Hide Rejected</span>
+                </label>
+                {(doc.regions || []).filter((r) => (r.region_type || "plan") === "plan" && r.region_id !== activeRegionId).length > 0 && (
+                  <label className="pdf-field-chip" title="Overlay columns from another floor region as translucent cyan guides">
+                    <span>Ghost Floor</span>
+                    <select
+                      className="pdf-select pdf-compact-select"
+                      value={ghostRegionId}
+                      onChange={(e) => setGhostRegionId(e.target.value)}
+                    >
+                      <option value="">None</option>
+                      {(doc.regions || [])
+                        .filter((r) => (r.region_type || "plan") === "plan" && r.region_id !== activeRegionId)
+                        .map((r) => (
+                          <option key={r.region_id} value={r.region_id}>
+                            {r.name || r.floor_level || r.region_id} (P{r.page_number})
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                )}
+                <span style={{ color: "#94a3b8", fontSize: "0.75rem" }}>
+                  Hotkeys: V Inspect · X/Y Grid · C Col · B Beam · O Opening · W CHB
+                </span>
+              </div>
+
               {/* Precision Zoom & Pan Viewport */}
               <div
                 ref={viewportRef}
@@ -3617,8 +3950,37 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                     src={imageUrl}
                     alt={`${doc.filename} page ${activePage.page_number}`}
                     className="pdf-page-img"
+                    style={{ opacity: planOpacity / 100 }}
                     draggable={false}
+                    onLoad={() => setImgLoadState("loaded")}
+                    onError={() => setImgLoadState("error")}
                   />
+                  {imgLoadState === "error" && (
+                    <div
+                      className="pdf-alert error"
+                      style={{
+                        position: "absolute",
+                        top: 16,
+                        left: 16,
+                        zIndex: 20,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 10,
+                      }}
+                    >
+                      <span>Failed to load rendered page image.</span>
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => {
+                          setImgLoadState("loading");
+                          setImgRevision((v) => v + 1);
+                        }}
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
                   <svg
                     ref={svgRef}
                     className="pdf-overlay-svg"
@@ -3627,6 +3989,53 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                     onClick={handleCanvasClick}
                     onDoubleClick={handleCanvasDoubleClick}
                   >
+                    {/* P1-6: Calibration rubber-band preview line */}
+                    {mode === "calibrate" && calP1 && !calP2 && hoverPt && (
+                      <line
+                        x1={calP1.x_px}
+                        y1={calP1.y_px}
+                        x2={hoverPt.x_px}
+                        y2={hoverPt.y_px}
+                        stroke="#38bdf8"
+                        strokeWidth={Math.max(activePage.width_px * 0.002, 1.5) * invZ}
+                        strokeDasharray={`${6 * invZ} ${4 * invZ}`}
+                        pointerEvents="none"
+                      />
+                    )}
+                    {/* P1-6: Ghost Floor Reference Columns Overlay */}
+                    {ghostRegionId && (() => {
+                      const gReg = (doc.regions || []).find((r) => r.region_id === ghostRegionId);
+                      if (!gReg) return null;
+                      const gCal = doc.calibrations?.[String(gReg.page_number)];
+                      const gOrig = gReg.origin_px || gCal?.origin_px;
+                      const aOrig = activeRegion?.origin_px || activeCalibration?.origin_px;
+                      const gPpm = gCal?.pixels_per_m || 0;
+                      const aPpm = activeCalibration?.pixels_per_m || 0;
+                      const scaleR = gPpm > 0 && aPpm > 0 ? aPpm / gPpm : 1;
+                      const ghostCols = (doc.column_candidates || []).filter(
+                        (c) => c.region_id === ghostRegionId && c.status !== "rejected"
+                      );
+                      return ghostCols.map((gc) => {
+                        const gx = gOrig && aOrig ? aOrig.x_px + (gc.x_px - gOrig.x_px) * scaleR : gc.x_px;
+                        const gy = gOrig && aOrig ? aOrig.y_px + (gc.y_px - gOrig.y_px) * scaleR : gc.y_px;
+                        const gw = Math.max(8, (gc.width_px || 16) * scaleR);
+                        const gh = Math.max(8, (gc.height_px || 16) * scaleR);
+                        return (
+                          <rect
+                            key={`ghost-${gc.id}`}
+                            x={gx - gw / 2}
+                            y={gy - gh / 2}
+                            width={gw}
+                            height={gh}
+                            fill="rgba(56, 189, 248, 0.16)"
+                            stroke="#38bdf8"
+                            strokeWidth={1.6 * invZ}
+                            strokeDasharray={`${4 * invZ} ${3 * invZ}`}
+                            pointerEvents="none"
+                          />
+                        );
+                      });
+                    })()}
                     {/* Saved PlanRegion Boxes & (0,0) Origin Crosshairs */}
                     {pageRegions.map((reg) => {
                       const isActiveReg = reg.region_id === activeRegionId;
@@ -3715,7 +4124,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                     })}
 
                     {/* Saved Tagged CHB Wall Lines */}
-                    {pageChbWalls.map((w) => {
+                    {layerVis.chb && pageChbWalls.map((w) => {
                       const isSel = selectedId === w.wall_id || selectedIds.includes(w.wall_id);
                       const col = isSel
                         ? "#f43f5e"
@@ -3731,6 +4140,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       return (
                         <g
                           key={w.wall_id}
+                          data-layer="chb"
                           style={mode === "inspect" ? { cursor: "pointer" } : undefined}
                           onClick={(ev) => {
                             if (mode !== "inspect") return;
@@ -3778,7 +4188,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                     )}
 
                     {/* Saved Polygon Floor Openings */}
-                    {pageOpenings.map((op) => {
+                    {layerVis.openings && pageOpenings.map((op) => {
                       const isSel = selectedId === op.opening_id || selectedIds.includes(op.opening_id);
                       const col = isSel ? "#f43f5e" : openingColor(op.category);
                       const strokeW = Math.max(activePage.width_px * 0.0022, 1.8) * invZ;
@@ -3793,6 +4203,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       return (
                         <g
                           key={op.opening_id}
+                          data-layer="openings"
                           style={mode === "inspect" ? { cursor: "pointer" } : undefined}
                           onClick={(ev) => {
                             if (mode !== "inspect") return;
@@ -3907,7 +4318,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                     )}
 
                     {/* Elevation / Section Horizontal Structural Floor Levels */}
-                    {pageLevels.map((lvl) => {
+                    {pageLevels.filter((lvl) => !hideRejected || lvl.review_status !== "rejected").map((lvl) => {
                       const isSel = selectedId === lvl.level_id || selectedIds.includes(lvl.level_id);
                       const color = isSel ? "#f43f5e" : statusColor(lvl.review_status);
                       const strokeW = Math.max(activePage.width_px * 0.0022, 1.8) * invZ;
@@ -3966,7 +4377,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                     })}
 
                     {/* Grid Candidates */}
-                    {pageGrids.map((g) => {
+                    {layerVis.grids && pageGrids.filter((g) => !hideRejected || g.status !== "rejected").map((g) => {
                       const isHi = highlightedCandIds.includes(g.id);
                       const isSel = selectedId === g.id || selectedIds.includes(g.id);
                       const color = isSel ? "#f43f5e" : isHi ? "#f59e0b" : statusColor(g.status);
@@ -3985,6 +4396,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       return (
                         <g
                           key={g.id}
+                          data-layer="grids"
                           opacity={g.status === "rejected" ? 0.3 : 0.92}
                           style={mode === "inspect" ? { cursor: "pointer" } : undefined}
                           onClick={(ev) => {
@@ -4025,7 +4437,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                     })}
 
                     {/* Diagonal / Skewed Beam Candidates */}
-                    {pageBeams.map((b) => {
+                    {layerVis.beams && pageBeams.filter((b) => !hideRejected || b.status !== "rejected").map((b) => {
                       const isHi = highlightedCandIds.includes(b.id);
                       const isSel = selectedId === b.id || selectedIds.includes(b.id);
                       const color = isSel
@@ -4042,6 +4454,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       return (
                         <g
                           key={b.id}
+                          data-layer="beams"
                           opacity={b.status === "rejected" ? 0.25 : 0.95}
                           style={mode === "inspect" ? { cursor: "pointer" } : undefined}
                           onClick={(ev) => {
@@ -4102,7 +4515,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                     )}
 
                     {/* Column Candidates: outlined rect matching detected width_px × height_px + center crosshair + grid label */}
-                    {pageCols.map((c) => {
+                    {layerVis.columns && pageCols.filter((c) => !hideRejected || c.status !== "rejected").map((c) => {
                       const isHi = highlightedCandIds.includes(c.id);
                       const isSel = selectedId === c.id || selectedIds.includes(c.id);
                       const color = isSel ? "#f43f5e" : isHi ? "#f59e0b" : statusColor(c.status);
@@ -4114,6 +4527,7 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                       return (
                         <g
                           key={c.id}
+                          data-layer="columns"
                           opacity={c.status === "rejected" ? 0.28 : 0.96}
                           style={mode === "inspect" ? { cursor: "pointer" } : undefined}
                           onClick={(ev) => {
@@ -5120,6 +5534,58 @@ export default function PdfImporter({ project, onClose, onTransferred }) {
                 onClick={() => executeClearRegionGrids(clearGridsConfirm)}
               >
                 Clear {clearGridsConfirm.count} Grid Line(s)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteImportConfirm && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDeleteImportConfirm(null);
+          }}
+        >
+          <div
+            className="modal"
+            ref={deleteImportModalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-import-modal-title"
+            tabIndex={-1}
+          >
+            <div className="modal-head">
+              <h2 id="delete-import-modal-title">Delete Imported Plan?</h2>
+              <button
+                type="button"
+                className="secondary mini"
+                onClick={() => setDeleteImportConfirm(null)}
+              >
+                Close
+              </button>
+            </div>
+            <p className="pdf-hint" style={{ marginTop: "6px" }}>
+              Delete imported plan <strong>&lsquo;{deleteImportConfirm.filename}&rsquo;</strong> (
+              <code>{deleteImportConfirm.doc_id}</code>) and all its rendered pages? This cannot be
+              undone.
+            </p>
+            <div className="geom-header-actions" style={{ justifyContent: "flex-end", marginTop: "14px" }}>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => setDeleteImportConfirm(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="danger"
+                disabled={busy}
+                onClick={() => executeDeleteImport(deleteImportConfirm)}
+              >
+                Delete Import
               </button>
             </div>
           </div>

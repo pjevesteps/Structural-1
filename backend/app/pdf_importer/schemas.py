@@ -92,6 +92,7 @@ class PageInfo(BaseModel):
     sheet_title: str = ""
     sheet_type: SheetType = "unknown"
     viewport_count: int = Field(ge=1, default=1)
+    skew_deg: float = Field(default=0.0, ge=-45.0, le=45.0)
 
 
 PageMetadata = PageInfo
@@ -394,6 +395,8 @@ class ExtractionOptions(BaseModel):
     require_near_grid: bool = False
     column_probe_radius_px: float = Field(default=24.0, gt=0.0, le=200.0)
     snap_columns_to_grids: bool = True
+    detect_chb_walls: bool = False
+    detect_circular_columns: bool = False
 
 
 class ExtractRequest(BaseModel):
@@ -421,31 +424,13 @@ class ExtractRequest(BaseModel):
     require_near_grid: bool | None = None
     column_probe_radius_px: float | None = Field(default=None, gt=0.0, le=200.0)
     snap_columns_to_grids: bool | None = None
+    detect_chb_walls: bool | None = None
+    detect_circular_columns: bool | None = None
 
     def resolved_options(self) -> ExtractionOptions:
         base = self.options.model_dump() if self.options is not None else ExtractionOptions().model_dump()
-        for field_name in (
-            "border_margin_ratio",
-            "min_span_ratio",
-            "cluster_tolerance_px",
-            "merge_dashed_segments",
-            "detect_grid_labels",
-            "require_grid_label",
-            "detect_grids",
-            "detect_columns",
-            "detect_diagonal_beams",
-            "detect_openings",
-            "column_fill_mode",
-            "min_column_size_m",
-            "max_column_size_m",
-            "column_max_aspect_ratio",
-            "column_min_rectangularity",
-            "column_min_fill_ratio",
-            "require_near_grid",
-            "column_probe_radius_px",
-            "snap_columns_to_grids",
-        ):
-            val = getattr(self, field_name)
+        for field_name in ExtractionOptions.model_fields:
+            val = getattr(self, field_name, None)
             if val is not None:
                 base[field_name] = val
         return ExtractionOptions.model_validate(base)
@@ -575,6 +560,8 @@ class TransferRequest(BaseModel):
     auto_add_roof_level: bool = False
     roof_framing_style: Literal["full_grid", "perimeter_only"] = "full_grid"
     default_roof_height_m: float = Field(default=3.0, gt=0.5, le=10.0)
+    override_staad_levels: bool = False
+    dry_run: bool = False
 
 
 class TransferLevelsRequest(BaseModel):
@@ -593,6 +580,8 @@ class TransferRecord(BaseModel):
     columns_count: int = 0
     levels_count: int = 0
     openings_count: int = 0
+    beams_count: int = 0
+    chb_walls_count: int = 0
 
 
 class CadLayerInfo(BaseModel):
@@ -608,6 +597,7 @@ class CadLayerInfo(BaseModel):
 class UpdateCadLayersRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     selected_layers: list[str]
+    reextract_candidates: bool = False
 
 
 class QuickUnitScaleRequest(BaseModel):
@@ -640,6 +630,8 @@ class ImportDocumentState(BaseModel):
     transfers: list[TransferRecord] = Field(default_factory=list)
     cad_layers: list[CadLayerInfo] = Field(default_factory=list)
     detected_cad_unit: LengthUnit | None = None
+    revision: int = Field(default=1, ge=1)
+    import_warnings: list[str] = Field(default_factory=list)
 
 
 PdfDocumentRecord = ImportDocumentState
@@ -672,6 +664,8 @@ class ExtractionResponse(BaseModel):
     grids_detected: int
     columns_detected: int
     openings_detected: int = 0
+    chb_walls_detected: int = 0
+    diagnostics: dict[str, Any] | None = None
     notice: str | None = None
 
 
@@ -697,6 +691,9 @@ class SmartScanResponse(BaseModel):
     columns_detected: int = 0
     beams_detected: int = 0
     openings_detected: int = 0
+    snap_and_clean_applied: bool = False
+    scale_verified_by_dimensions: bool = False
+    scale_mismatch_warning: str = ""
     notice: str
 
 
@@ -757,6 +754,8 @@ class TransferResponse(BaseModel):
     total_project_openings: int = 0
     total_project_chb_walls: int = 0
     notice: str
+    dry_run: bool = False
+    diff_summary: dict | None = None
     project: ProjectState
     document: ImportDocumentState
 

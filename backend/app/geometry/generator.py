@@ -506,14 +506,58 @@ def generate_structural_model(
                 )
             )
 
-    # 2. Automatic stepped supports: lowest node of every continuous vertical column stack
+    # 2. Automatic base supports: lowest node of each column stack at grade/foundation level.
+    #    Planted columns starting above the lowest level must transfer load into a girder/slab
+    #    rather than receiving an artificial floating mid-air fixed support.
     node_by_id = {n.node_id: n for n in nodes}
     col_end_nodes = {m.end_node for m in members if m.member_type == "column"}
+    min_level_elev = min((lv.elevation_m for lv in levels), default=0.0)
+    # Allow stepped-base supports at below-grade and grade (GF/1F) levels when basement level(s) exist.
+    base_support_elevs: list[float] = [min_level_elev]
+    if levels:
+        lowest_id = levels[0].id.strip().upper()
+        is_basement_lowest = (
+            levels[0].elevation_m < -0.05
+            or (
+                lowest_id.startswith("B")
+                and (lowest_id in ("B", "B1", "B2", "B3", "BSMT", "BASEMENT") or "BASEMENT" in lowest_id or "BSMT" in lowest_id)
+            )
+        )
+        if is_basement_lowest and len(levels) >= 2:
+            for lv in levels[1:]:
+                lv_id = lv.id.strip().upper()
+                is_grade_or_bsmt = (
+                    lv.elevation_m <= 0.05
+                    or lv_id in ("GF", "1F", "GL", "GRADE", "B1", "B2", "BSMT", "BASEMENT")
+                    or "BASEMENT" in lv_id
+                    or "BSMT" in lv_id
+                )
+                if is_grade_or_bsmt and not any(abs(lv.elevation_m - e) <= 1e-3 for e in base_support_elevs):
+                    base_support_elevs.append(lv.elevation_m)
+            if len(base_support_elevs) == 1:
+                base_support_elevs.append(levels[1].elevation_m)
+    planted_warned_nodes: set[int] = set()
     for m in members:
         if m.member_type == "column" and m.start_node not in col_end_nodes:
             base_node = node_by_id[m.start_node]
-            base_node.is_support = True
-            base_node.support_type = opts.default_support_type
+            if any(abs(base_node.y_m - elev) <= 1e-3 for elev in base_support_elevs):
+                base_node.is_support = True
+                base_node.support_type = opts.default_support_type
+            elif base_node.node_id not in planted_warned_nodes:
+                planted_warned_nodes.add(base_node.node_id)
+                info_issues.append(
+                    GeometryCheckIssue(
+                        severity="warning",
+                        code="PLANTED_COLUMN_AT_ELEVATED_LEVEL",
+                        message=(
+                            f"Planted column at '{base_node.grid_ref}' starts at elevated level "
+                            f"'{base_node.floor_level}' (+{base_node.y_m:.2f} m); no automatic "
+                            f"floating support was assigned—verify transfer girder/beam support."
+                        ),
+                        floor_level=base_node.floor_level,
+                        entity_ids=[f"N{base_node.node_id}", f"M{m.member_id}"],
+                    )
+                )
 
     # 3. Primary beams & base tie beams per level (with opening awareness)
     level_beam_edges: dict[str, set[tuple[int, int]]] = {lv.id: set() for lv in levels}
@@ -559,7 +603,22 @@ def generate_structural_model(
             if perimeter_only_here and not is_perimeter_beam_pair(a, b, lv_nodes, tol=max(tol, 0.15)):
                 continue
             dist = round(hypot(b.x_m - a.x_m, b.z_m - a.z_m), 4)
-            if dist < 0.05 or dist > opts.max_beam_span_m:
+            if dist < 0.05:
+                continue
+            if dist > opts.max_beam_span_m:
+                info_issues.append(
+                    GeometryCheckIssue(
+                        severity="warning",
+                        code="BEAM_SKIPPED_MAX_SPAN",
+                        message=(
+                            f"Skipped column-to-column beam N{a.node_id}-N{b.node_id} on {lv.id} "
+                            f"(span {dist:.2f} m > Max Beam Span {opts.max_beam_span_m:.1f} m). "
+                            "Increase 'Max Beam Span (m)' or verify Module 02 PDF scale calibration."
+                        ),
+                        floor_level=lv.id,
+                        entity_ids=[f"N{a.node_id}", f"N{b.node_id}"],
+                    )
+                )
                 continue
             if _is_omitted_beam(a, b, lv.id):
                 continue
@@ -705,17 +764,8 @@ def generate_structural_model(
         )
         members.append(seg2)
 
-        # Duplicate any existing MemberPropertyAssignment from host beam onto split segment
-        existing_asgn = next(
-            (a for a in project.member_sizing.member_assignments if a.member_id == host_m.member_id),
-            None,
-        )
-        if existing_asgn is not None and not any(
-            a.member_id == seg2_mid for a in project.member_sizing.member_assignments
-        ):
-            project.member_sizing.member_assignments.append(
-                existing_asgn.model_copy(update={"member_id": seg2_mid})
-            )
+        # Do not mutate project.member_sizing inside pure geometry generation;
+        # downstream ensure_all_members_sized() reconciles assignments for split segments.
 
         p1 = (min(u.node_id, mid_nid), max(u.node_id, mid_nid))
         p2 = (min(mid_nid, orig_end), max(mid_nid, orig_end))

@@ -105,16 +105,29 @@ def design_slabs(
             mu_l_pos = 0.0
             t_min_mm = max(100.0, (lx * 1000.0) / 24.0)
 
-        dia = 10 if t_mm <= 130.0 else 12
-        max_s = int(min(3.0 * t_mm, 300.0))
+        # NSCP 2015 §408.7.2.2 (2-way: min(2h, 300 mm)) vs §407.7.2.3 (1-way: min(3h, 300 mm))
+        max_s = int(min(2.0 * t_mm, 300.0)) if m_ratio >= 0.50 else int(min(3.0 * t_mm, 300.0))
 
-        as_sc, ok1 = _flexural_as_per_m(mu_s_cont, t_mm, 20.0, dia, fc, fy)
-        as_sd, ok2 = _flexural_as_per_m(mu_s_disc, t_mm, 20.0, dia, fc, fy)
-        as_sp, ok3 = _flexural_as_per_m(mu_s_pos, t_mm, 20.0, dia, fc, fy)
-        as_ln, ok4 = _flexural_as_per_m(mu_l_neg, t_mm, 20.0 + dia, dia, fc, fy)
-        as_lp, ok5 = _flexural_as_per_m(mu_l_pos, t_mm, 20.0 + dia, dia, fc, fy)
+        # Auto-step rebar diameter (10 -> 12 -> 16 mm) if required As exceeds capacity at 75 mm spacing
+        candidate_dias = [10, 12, 16] if t_mm <= 130.0 else [12, 16]
+        dia = candidate_dias[0]
+        as_sc = as_sd = as_sp = as_ln = as_lp = 0.0
+        ok1 = ok2 = ok3 = ok4 = ok5 = False
+        spacing_ok = False
+        for try_dia in candidate_dias:
+            dia = try_dia
+            as_sc, ok1 = _flexural_as_per_m(mu_s_cont, t_mm, 20.0, dia, fc, fy)
+            as_sd, ok2 = _flexural_as_per_m(mu_s_disc, t_mm, 20.0, dia, fc, fy)
+            as_sp, ok3 = _flexural_as_per_m(mu_s_pos, t_mm, 20.0, dia, fc, fy)
+            as_ln, ok4 = _flexural_as_per_m(mu_l_neg, t_mm, 20.0 + dia, dia, fc, fy)
+            as_lp, ok5 = _flexural_as_per_m(mu_l_pos, t_mm, 20.0 + dia, dia, fc, fy)
+            max_as_req = max(as_sc, as_sd, as_sp, as_ln, as_lp)
+            as_cap_at_75 = (_bar_area_mm2(dia) * 1000.0) / 75.0
+            if as_cap_at_75 + 1e-6 >= max_as_req:
+                spacing_ok = True
+                break
 
-        status = "PASS" if (ok1 and ok2 and ok3 and ok4 and ok5 and t_mm >= t_min_mm - 1.0) else "FAIL"
+        status = "PASS" if (ok1 and ok2 and ok3 and ok4 and ok5 and spacing_ok and t_mm >= t_min_mm - 1.0) else "FAIL"
         out.append(
             SlabDesignSchedule(
                 panel_id=panel.panel_id,

@@ -43,6 +43,42 @@ function moduleShortName(id) {
   return row ? row[1] : id;
 }
 
+class ModuleErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, message: "" };
+  }
+  static getDerivedStateFromError(error) {
+    return { hasError: true, message: error?.message || "Unexpected rendering error." };
+  }
+  componentDidUpdate(prevProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false, message: "" });
+    }
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="panel" style={{ padding: 24, margin: 16 }}>
+          <h3 style={{ marginTop: 0, color: "#f87171" }}>Module encountered an error</h3>
+          <p style={{ color: "#cbd5e1" }}>{this.state.message}</p>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => {
+              this.setState({ hasError: false, message: "" });
+              if (this.props.onRecover) this.props.onRecover();
+            }}
+          >
+            Return to Dashboard
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   const [health, setHealth] = useState("Checking");
   const [projects, setProjects] = useState([]);
@@ -449,7 +485,13 @@ export default function App() {
         .replace(/[^A-Z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "")
         .slice(0, 24) || "PROJ";
-    const pid = `${slug}-01`;
+    const existingIds = new Set(projects.map((p) => String(p.project_id || "").toUpperCase()));
+    let seq = 1;
+    let pid = `${slug}-01`;
+    while (existingIds.has(pid.toUpperCase()) && seq < 999) {
+      seq += 1;
+      pid = `${slug}-${String(seq).padStart(2, "0")}`;
+    }
     const payload = {
       project_info: {
         project_id: pid,
@@ -470,7 +512,7 @@ export default function App() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    const b = await r.json();
+    const b = await r.json().catch(() => ({}));
     if (!r.ok) throw Error(b.detail || "Create failed");
     persistActiveProjectId(pid);
     await refresh();
@@ -539,7 +581,7 @@ export default function App() {
         a === "staad-preview"
           ? `STAAD.Pro export created: ${b.path} · ${b.nodes} nodes · ${b.members} members. ${b.notice}`
           : a === "validate"
-          ? `Schema valid. ${b.warnings.join(" ") || "No basic schema warnings."}`
+          ? `Schema valid. ${(b.warnings || []).join(" ") || "No basic schema warnings."}`
           : b.message
       );
     } catch (e) {
@@ -643,6 +685,13 @@ export default function App() {
     if (!proj || proj.corrupted) return;
     setShowModule01(false);
     setShowProfileModal(false);
+    setImportProject(null);
+    setGeometryProject(null);
+    setSizingProject(null);
+    setLoadsProject(null);
+    setDesignProject(null);
+    setCadProject(null);
+    setReportProject(null);
     persistActiveProjectId(proj.project_id);
     if (n === "02") setImportProject(proj);
     if (n === "03") setGeometryProject(proj);
@@ -831,6 +880,7 @@ export default function App() {
       </header>
 
       <main>
+      <ModuleErrorBoundary resetKey={activeProjectId} onRecover={() => { setShowModule01(false); setImportProject(null); setGeometryProject(null); setSizingProject(null); setLoadsProject(null); setDesignProject(null); setCadProject(null); setReportProject(null); }}>
       <Suspense fallback={<div className="panel" style={{ padding: 24 }}>Loading module...</div>}>
       {showModule01 ? (
         <ProjectManagement
@@ -846,8 +896,10 @@ export default function App() {
         />
       ) : importProject ? (
         <PdfImporter
+          key={importProject.project_id}
           project={importProject}
           onClose={() => setImportProject(null)}
+          onOpenGeometry={() => openModuleForProject("03", importProject)}
           onTransferred={async (res) => {
             showNotice(res.notice);
             await refresh();
@@ -855,6 +907,7 @@ export default function App() {
         />
       ) : geometryProject ? (
         <GeometryBuilder
+          key={geometryProject.project_id}
           project={geometryProject}
           onClose={() => setGeometryProject(null)}
           onUpdated={async () => {
@@ -863,6 +916,7 @@ export default function App() {
         />
       ) : sizingProject ? (
         <MemberSizing
+          key={sizingProject.project_id}
           project={sizingProject}
           userRole={authRole || "engineer"}
           onClose={() => setSizingProject(null)}
@@ -872,6 +926,7 @@ export default function App() {
         />
       ) : loadsProject ? (
         <LoadGenerator
+          key={loadsProject.project_id}
           project={loadsProject}
           userRole={authRole || "engineer"}
           onClose={() => setLoadsProject(null)}
@@ -881,6 +936,7 @@ export default function App() {
         />
       ) : designProject ? (
         <DesignReview
+          key={designProject.project_id}
           project={designProject}
           userRole={authRole || "engineer"}
           onClose={() => setDesignProject(null)}
@@ -890,6 +946,7 @@ export default function App() {
         />
       ) : cadProject ? (
         <CadDrawings
+          key={cadProject.project_id}
           project={cadProject}
           onClose={() => setCadProject(null)}
           onUpdated={async () => {
@@ -898,6 +955,7 @@ export default function App() {
         />
       ) : reportProject ? (
         <ReportBuilder
+          key={reportProject.project_id}
           project={reportProject}
           onClose={() => setReportProject(null)}
           onUpdated={async () => {
@@ -1415,6 +1473,7 @@ export default function App() {
         </>
       )}
       </Suspense>
+      </ModuleErrorBoundary>
       </main>
 
       <footer>{disclaimerText}</footer>

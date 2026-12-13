@@ -254,7 +254,12 @@ def parse_staad_std(raw_text: str) -> ParsedStaadModel:
     force_to_kn: float = 1.0
     section = ""
     current_group: str | None = None
+    current_group_kind: str = "MEMBER"
     in_material_concrete = False
+    ignored_counts: dict[str, int] = {}
+    coerced_table_sections: set[str] = set()
+    simplified_supports_count = 0
+    truss_members_count = 0
 
     for line in lines:
         up = line.upper().strip()
@@ -285,6 +290,7 @@ def parse_staad_std(raw_text: str) -> ParsedStaadModel:
             continue
         if up.startswith("ELEMENT INCIDENCES"):
             section = "OTHER"
+            ignored_counts["ELEMENT INCIDENCES (plates/solids)"] = ignored_counts.get("ELEMENT INCIDENCES (plates/solids)", 0) + 1
             continue
         if up.startswith("START GROUP DEFINITION") or up.startswith("DEFINE GROUP"):
             section = "GROUP"
@@ -314,21 +320,25 @@ def parse_staad_std(raw_text: str) -> ParsedStaadModel:
         if up.startswith("MEMBER RELEASE"):
             section = "MEMBER_RELEASE"
             continue
-        if any(up.startswith(h) for h in (
-            "LOAD ",
-            "LOAD COMB",
-            "PERFORM ANALYSIS",
-            "PARAMETER",
-            "START CONCRETE DESIGN",
-            "FINISH",
-            "DEFINE UBC",
-            "DEFINE WIND",
-            "MEMBER OFFSET",
-            "ELEMENT PROPERTY",
-            "MEMBER TRUSS",
-            "MEMBER TENSION",
-            "MEMBER COMPRESSION",
-        )):
+        if up.startswith("MEMBER TRUSS"):
+            section = "MEMBER_TRUSS"
+            continue
+        _ignored_headers = (
+            ("LOAD COMB", "LOAD COMB"),
+            ("LOAD ", "LOAD cases"),
+            ("DEFINE UBC", "DEFINE UBC"),
+            ("DEFINE WIND", "DEFINE WIND"),
+            ("MEMBER OFFSET", "MEMBER OFFSET"),
+            ("ELEMENT PROPERTY", "ELEMENT PROPERTY"),
+            ("MEMBER TENSION", "MEMBER TENSION"),
+            ("MEMBER COMPRESSION", "MEMBER COMPRESSION"),
+        )
+        _matched_ignored = next((lbl for h, lbl in _ignored_headers if up.startswith(h)), None)
+        if _matched_ignored is not None:
+            section = "OTHER"
+            ignored_counts[_matched_ignored] = ignored_counts.get(_matched_ignored, 0) + 1
+            continue
+        if any(up.startswith(h) for h in ("PERFORM ANALYSIS", "PARAMETER", "START CONCRETE DESIGN", "FINISH")):
             section = "OTHER"
             continue
 
@@ -370,18 +380,20 @@ def parse_staad_std(raw_text: str) -> ParsedStaadModel:
 
         if section == "GROUP":
             if toks[0] in ("FLOOR", "MEMBER", "JOINT", "BEAM", "COLUMN"):
+                current_group_kind = "JOINT" if toks[0] == "JOINT" else "MEMBER"
                 continue
+            group_universe = list(parsed.nodes.keys()) if current_group_kind == "JOINT" else list(parsed.members.keys())
             if toks[0].startswith("_"):
                 current_group = toks[0]
                 parsed.groups.setdefault(current_group, [])
                 rest = toks[1:]
                 if rest:
                     parsed.groups[current_group].extend(
-                        _expand_staad_id_list(rest, list(parsed.members.keys()), parsed.groups)
+                        _expand_staad_id_list(rest, group_universe, parsed.groups)
                     )
             elif current_group is not None:
                 parsed.groups[current_group].extend(
-                    _expand_staad_id_list(toks, list(parsed.members.keys()), parsed.groups)
+                    _expand_staad_id_list(toks, group_universe, parsed.groups)
                 )
             continue
 
@@ -443,6 +455,8 @@ def parse_staad_std(raw_text: str) -> ParsedStaadModel:
                 id_toks = toks[:table_idx]
                 sec_name = toks[table_idx + 2]
                 mids = _expand_staad_id_list(id_toks, list(parsed.members.keys()), parsed.groups)
+                if mids:
+                    coerced_table_sections.add(sec_name)
                 for mid in mids:
                     parsed.member_sections_mm[mid] = (200.0, 300.0, sec_name)
             continue
@@ -493,8 +507,15 @@ def parse_staad_std(raw_text: str) -> ParsedStaadModel:
                     sup_type = "PINNED"
                 elif "BUT" in sup_tail and ("MX" in sup_tail or "MY" in sup_tail or "MZ" in sup_tail):
                     sup_type = "PINNED"
+                    is_exact_pin = all(k in sup_tail for k in ("MX", "MY", "MZ")) and not any(
+                        k in sup_tail for k in ("FX", "FY", "FZ", "KFX", "KFY", "KFZ", "KMX", "KMY", "KMZ")
+                    )
+                    if not is_exact_pin:
+                        simplified_supports_count += 1
                 else:
                     sup_type = "FIXED"
+                    if "BUT" in sup_tail:
+                        simplified_supports_count += 1
                 nids = _expand_staad_id_list(etoks[:sup_idx], list(parsed.nodes.keys()), parsed.groups)
                 for nid in nids:
                     parsed.supports[nid] = sup_type
@@ -521,6 +542,29 @@ def parse_staad_std(raw_text: str) -> ParsedStaadModel:
                     prev_s, prev_e = parsed.member_releases.get(mid, (False, False))
                     parsed.member_releases[mid] = (prev_s or is_s, prev_e or is_e)
             continue
+
+        if section == "MEMBER_TRUSS":
+            mids = _expand_staad_id_list(toks, list(parsed.members.keys()), parsed.groups)
+            for mid in mids:
+                parsed.member_releases[mid] = (True, True)
+                truss_members_count += 1
+            continue
+
+    for cat, cnt in sorted(ignored_counts.items()):
+        parsed.warnings.append(f"Ignored {cnt} {cat} block(s) (not modeled by Module 02 STAAD geometry importer).")
+    if coerced_table_sections:
+        sample = ", ".join(sorted(coerced_table_sections)[:5])
+        parsed.warnings.append(
+            f"Coerced {len(coerced_table_sections)} TABLE steel section(s) ({sample}) to placeholder 200x300 mm RC."
+        )
+    if simplified_supports_count > 0:
+        parsed.warnings.append(
+            f"Simplified {simplified_supports_count} partial/spring FIXED BUT support definition(s) to binary FIXED/PINNED."
+        )
+    if truss_members_count > 0:
+        parsed.warnings.append(
+            f"Mapped {truss_members_count} MEMBER TRUSS assignment(s) to start/end moment releases."
+        )
 
     if not parsed.nodes:
         raise ValueError("No JOINT COORDINATES found in STAAD .std file.")
@@ -1414,6 +1458,7 @@ def upload_staad_model(
         beam_candidates=beam_cands,
         detected_levels=level_cands,
         detected_cad_unit=parsed.detected_unit,
+        import_warnings=list(parsed.warnings),
     )
 
     pdf_service._save_state(state)

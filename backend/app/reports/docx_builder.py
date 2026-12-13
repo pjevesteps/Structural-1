@@ -154,6 +154,7 @@ def _add_section_heading(doc: Document, title: str) -> None:
         f'<w:pBdr {nsdecls("w")}><w:bottom w:val="single" w:sz="10" w:space="3" w:color="{NAVY_HEX}"/></w:pBdr>'
     )
     pPr.append(pBdr)
+    pPr.append(parse_xml(f'<w:outlineLvl {nsdecls("w")} w:val="0"/>'))
     run = p.add_run(title)
     run.bold = True
     run.font.size = Pt(12.5)
@@ -165,6 +166,7 @@ def _add_subheading(doc: Document, title: str) -> None:
     p.paragraph_format.space_before = Pt(9)
     p.paragraph_format.space_after = Pt(3)
     p.paragraph_format.keep_with_next = True
+    p._p.get_or_add_pPr().append(parse_xml(f'<w:outlineLvl {nsdecls("w")} w:val="1"/>'))
     run = p.add_run(title)
     run.bold = True
     run.font.size = Pt(10)

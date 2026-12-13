@@ -80,7 +80,9 @@ def download_cad_dwg(project_id: str):
     except DwgConverterUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     except RuntimeError as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        import logging
+        logging.getLogger(__name__).exception("CAD DWG export failed: %s", exc)
+        raise HTTPException(status_code=500, detail="CAD DWG conversion failed.")
 
     return Response(
         content=dwg_bytes,

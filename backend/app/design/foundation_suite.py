@@ -61,10 +61,10 @@ def compute_net_bearing_kpa(
         overburden = h_dry * gamma_s + h_sub * gamma_sub + t_m * max(gamma_c - gamma_s, 0.0)
         # Terzaghi water-table bearing reduction factor Rw in [0.5, 1.0]
         rw = 0.5 + 0.5 * (h_dry / max(df, 0.1))
-        q_net = max(0.5 * qa, qa * rw - overburden)
+        q_net = max(10.0, qa * rw - overburden)
     else:
         overburden = df * gamma_s + t_m * max(gamma_c - gamma_s, 0.0)
-        q_net = max(0.5 * qa, qa - overburden)
+        q_net = max(10.0, qa - overburden)
 
     return round(q_net, 2), round(overburden, 2), round(qa, 2)
 

@@ -21,7 +21,7 @@ python -c "from backend.app.verification.engine import run_verification_suite; r
 - `VERIFIED_RELEASE` is issued **only** when `failed_count == 0` and `passed_count == total_count >= 15` on the **current git commit**.
 - Any failed, incomplete, or stale-commit run is flagged `UNVERIFIED_BUILD` across the API, UI header pill, Verification Center banner, and PDF certificate.
 
-## 3. Full Backend Test Collection (21 Files, 133 Tests)
+## 3. Full Backend Test Collection (38 Files, 273 Default Tests / 277 Total)
 
 Runs all unit, integration, geometry, sizing, load generation, analysis/design, CAD DXF, OBO PDF/DOCX report, BOM, auth, and end-to-end pipeline tests:
 

@@ -16,12 +16,21 @@ MAX_STAAD_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
 UPLOAD_CHUNK_BYTES = 64 * 1024             # 64 KB
 
 
+_WIN_RESERVED = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
 def sanitize_filename(filename: str | None, fallback: str = "upload.bin") -> str:
     """Strip directory components, null bytes, and unsafe control characters."""
-    raw = (filename or "").replace("\x00", "").strip()
+    raw = (filename or "").replace("\x00", "").replace("\\", "/").strip()
     name = Path(raw).name if raw else fallback
-    safe = "".join(ch for ch in name if ch.isalnum() or ch in "._- ()")
-    return safe or fallback
+    safe = "".join(ch for ch in name if ch.isalnum() or ch in "._- ()").strip(" .")
+    if not safe or safe in (".", "..") or Path(safe).stem.upper() in _WIN_RESERVED:
+        return fallback
+    return safe
 
 
 def validate_upload_bytes(
@@ -103,5 +112,15 @@ async def read_upload_limited(
         raise HTTPException(
             status_code=400,
             detail="Uploaded file failed PDF header validation (missing %PDF- signature).",
+        )
+    if ext == ".dwg" and not data[:4].startswith(b"AC10"):
+        raise HTTPException(
+            status_code=400,
+            detail="Uploaded .dwg file failed header validation (missing AutoCAD AC10 signature).",
+        )
+    if ext == ".std" and b"\x00" in data[:4096]:
+        raise HTTPException(
+            status_code=400,
+            detail="Uploaded .std file appears to be binary (contains NUL bytes); expected ASCII STAAD.Pro text.",
         )
     return safe_name, data

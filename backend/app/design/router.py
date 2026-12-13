@@ -3,6 +3,7 @@ from typing import Literal
 import uuid
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from starlette.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -145,7 +146,8 @@ async def upload_staad_anl(project_id: str, file: UploadFile = File(...)):
     anl_text = raw_bytes.decode("utf-8", errors="replace")
 
     try:
-        state, _ = run_design_from_anl(
+        state, _ = await run_in_threadpool(
+            run_design_from_anl,
             project,
             anl_text=anl_text,
             filename=safe_name,
@@ -599,7 +601,8 @@ async def benchmark_staad_vs_dsm(project_id: str, file: UploadFile = File(...)):
 
     try:
         staad_proj = project.model_copy(deep=True)
-        staad_state, _ = run_design_from_anl(
+        staad_state, _ = await run_in_threadpool(
+            run_design_from_anl,
             staad_proj,
             anl_text=anl_text,
             filename=safe_name,
@@ -608,7 +611,7 @@ async def benchmark_staad_vs_dsm(project_id: str, file: UploadFile = File(...)):
             dsm_state = project.analysis_design
         else:
             dsm_proj = project.model_copy(deep=True)
-            dsm_state, _ = run_analysis_and_design(dsm_proj)
+            dsm_state, _ = await run_in_threadpool(run_analysis_and_design, dsm_proj)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

@@ -217,7 +217,7 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
           <div className="geom-panel" style={{ padding: 12 }}>
             <small style={{ color: "#94a3b8" }}>Max Analytical Error</small>
             <div style={{ fontSize: 20, fontWeight: 700 }}>
-              {latest ? `${Number(latest.max_numeric_error_pct).toFixed(3)}%` : "—"}
+              {latest ? `${Number(latest.max_numeric_error_pct ?? 0).toFixed(3)}%` : "—"}
             </div>
           </div>
           <div className="geom-panel" style={{ padding: 12 }}>

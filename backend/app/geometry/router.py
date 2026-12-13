@@ -12,6 +12,7 @@ from ..models import (
     ManualBeamOverride,
     OmittedBeamOverride,
     StructuralModelState,
+    clear_design_approval,
 )
 from .generator import (
     _is_roof_level_id,
@@ -20,6 +21,12 @@ from .generator import (
     is_perimeter_beam_pair,
 )
 from .validator import validate_structural_model
+
+
+def _invalidate_downstream(project) -> None:
+    project.member_sizing.engineer_approved = False
+    project.load_generation.engineer_approved = False
+    clear_design_approval(project.analysis_design)
 
 
 def _ensure_all_members_sized(project) -> bool:
@@ -130,11 +137,13 @@ def _record_manual_beam_override(
     )
 
 
-def _revalidate_preserving_info(model: StructuralModelState) -> None:
+def _revalidate_preserving_info(model: StructuralModelState, project=None) -> None:
     prev_infos = [iss for iss in model.validation_issues if iss.severity == "info"]
     model.validation_issues = validate_structural_model(model) + prev_infos
     if any(iss.severity == "error" for iss in model.validation_issues):
         model.engineer_approved = False
+        if project is not None:
+            _invalidate_downstream(project)
 
 
 def _split_member_for_node(
@@ -260,6 +269,7 @@ def generate_geometry(
     opts = options if options is not None else GeometryGenerationOptions()
     model = generate_structural_model(project, opts)
     project.structural_model = model
+    _invalidate_downstream(project)
     storage.save_project(project)
     return model
 
@@ -473,6 +483,7 @@ def add_member(project_id: str, payload: AddMemberRequest):
             _record_manual_beam_override(model, oa, ob, payload.member_type, other_floor, ogref)
 
     model.engineer_approved = False
+    _invalidate_downstream(project)
     _revalidate_preserving_info(model)
     if project.member_sizing.generated_at is not None or project.member_sizing.sections:
         _ensure_all_members_sized(project)
@@ -614,6 +625,7 @@ def delete_member(project_id: str, member_id: int):
     _prune_stale_member_refs(project, removed_ids)
 
     model.engineer_approved = False
+    _invalidate_downstream(project)
     _revalidate_preserving_info(model)
     if project.member_sizing.generated_at is not None or project.member_sizing.sections:
         _ensure_all_members_sized(project)
@@ -668,6 +680,7 @@ def clear_interior_roof_beams(
     model.members = kept_members
     if removed_ids:
         model.engineer_approved = False
+        _invalidate_downstream(project)
         _prune_stale_member_refs(project, removed_ids)
     _revalidate_preserving_info(model)
     if project.member_sizing.generated_at is not None or project.member_sizing.sections:
@@ -765,6 +778,7 @@ def delete_duplicate_member(project_id: str, payload: DeleteDuplicateMemberReque
     model.members = [m for m in model.members if m.member_id != dup_id]
     _prune_stale_member_refs(project, {dup_id})
     model.engineer_approved = False
+    _invalidate_downstream(project)
     _revalidate_preserving_info(model)
     storage.save_project(project)
     return model
@@ -776,6 +790,7 @@ def merge_duplicate_node(project_id: str, payload: MergeDuplicateNodeRequest):
     model = project.structural_model
     _merge_duplicate_node_in_place(project, payload.primary_node_id, payload.duplicate_node_id)
     model.engineer_approved = False
+    _invalidate_downstream(project)
     _revalidate_preserving_info(model)
     storage.save_project(project)
     return model
@@ -793,6 +808,7 @@ def delete_orphan_nodes(project_id: str):
     model.nodes = [n for n in model.nodes if n.node_id in connected]
     if len(model.nodes) != before:
         model.engineer_approved = False
+        _invalidate_downstream(project)
     _revalidate_preserving_info(model)
     storage.save_project(project)
     return model
@@ -845,6 +861,7 @@ def clean_all_duplicates(project_id: str):
 
     if changed:
         model.engineer_approved = False
+        _invalidate_downstream(project)
     _revalidate_preserving_info(model)
     storage.save_project(project)
     return model
@@ -861,6 +878,7 @@ def update_node_support(project_id: str, node_id: int, payload: SupportUpdateReq
     target.support_type = payload.support_type
     target.is_support = payload.support_type != "NONE"
     model.engineer_approved = False
+    _invalidate_downstream(project)
     _revalidate_preserving_info(model)
     if project.member_sizing.generated_at is not None or project.member_sizing.sections:
         _ensure_all_members_sized(project)
@@ -939,6 +957,7 @@ def connect_chamfer_beams(
 
     if added > 0:
         model.engineer_approved = False
+        _invalidate_downstream(project)
         _revalidate_preserving_info(model)
         if project.member_sizing.generated_at is not None or project.member_sizing.sections:
             _ensure_all_members_sized(project)

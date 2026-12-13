@@ -143,9 +143,9 @@ _CV_ZONE4_BASE: dict[str, float] = {
 
 # NSCP 2015 Table 207B.3-1 exposure constants: (alpha, zg_m, z_min_m)
 _WIND_EXPOSURE: dict[str, tuple[float, float, float]] = {
-    "B": (7.0, 365.76, 4.5),
-    "C": (9.5, 274.32, 4.5),
-    "D": (11.5, 213.36, 4.5),
+    "B": (7.0, 365.76, 9.144),
+    "C": (9.5, 274.32, 4.572),
+    "D": (11.5, 213.36, 4.572),
 }
 
 
@@ -177,11 +177,12 @@ def resolve_seismic_base_elevation(levels: list) -> float:
     ordered = sorted(levels, key=lambda lv: lv.elevation_m)
     lowest = ordered[0]
     low_id = lowest.id.strip().upper()
-    is_footing_datum = (
-        low_id in ("FTG", "FOOTING", "PAD", "MAT", "PILECAP", "PC")
+    is_below_grade_datum = (
+        low_id in ("FTG", "FOOTING", "PAD", "MAT", "PILECAP", "PC", "BSMT", "BASEMENT", "B1", "B2", "B3")
         or low_id.startswith("FTG_")
+        or (low_id.startswith("B") and low_id[1:].isdigit())
     )
-    if is_footing_datum and lowest.elevation_m < -0.05 and len(ordered) >= 2:
+    if is_below_grade_datum and lowest.elevation_m < -0.05 and len(ordered) >= 2:
         for cand in ordered[1:]:
             cid = cand.id.strip().upper()
             if abs(cand.elevation_m) <= 0.25 or cid in ("GF", "GL", "NGL", "FFL", "GROUND", "1F"):
@@ -1075,7 +1076,9 @@ def generate_loads(
     if floor_loads is not None and len(floor_loads) > 0:
         active_floor_loads = [fl.model_copy(deep=True) for fl in floor_loads]
     elif prev.floor_loads:
-        active_floor_loads = [fl.model_copy(deep=True) for fl in prev.floor_loads]
+        seeded = seed_default_floor_loads(project)
+        prev_by_lvl = {fl.floor_level: fl.model_copy(deep=True) for fl in prev.floor_loads}
+        active_floor_loads = [prev_by_lvl.get(s.floor_level, s) for s in seeded]
     else:
         active_floor_loads = seed_default_floor_loads(project)
 
@@ -1163,6 +1166,8 @@ def generate_loads(
                 wux, wuz = (wx2 - wx1) / w_len, (wz2 - wz1) / w_len
                 wmx, wmz = 0.5 * (wx1 + wx2), 0.5 * (wz1 + wz2)
 
+                # Match collinear beams along this wall line without double-counting parallel adjacent beams
+                best_perp_by_collinear: list[tuple[float, AnalyticalMember, float, float, float]] = []
                 for m in lvl_beams_all:
                     na = node_by_id.get(m.start_node)
                     nb = node_by_id.get(m.end_node)
@@ -1173,7 +1178,6 @@ def generate_loads(
                     if b_len < 0.10:
                         continue
                     bux, buz = bx / b_len, bz / b_len
-                    # Must be parallel/collinear within ~25 deg and within 0.45 m transverse offset
                     if abs(wux * bux + wuz * buz) < 0.90:
                         continue
                     perp_d = abs((wmx - na.x_m) * (-buz) + (wmz - na.z_m) * bux)
@@ -1185,27 +1189,34 @@ def generate_loads(
                     ov1 = min(b_len, max(t1, t2))
                     if ov1 - ov0 < 0.20:
                         continue
-                    l_actual = _staad_member_length_3dp(m, node_by_id)
-                    if ov0 <= 0.05 and (b_len - ov1) <= 0.05:
-                        d1_m, d2_m = 0.0, 0.0
-                    else:
-                        clamped = _clamp_segment_to_member(ov0, ov1, l_actual)
-                        if clamped is None:
+                    best_perp_by_collinear.append((perp_d, m, ov0, ov1, b_len))
+
+                if best_perp_by_collinear:
+                    min_perp = min(item[0] for item in best_perp_by_collinear)
+                    for perp_d, m, ov0, ov1, b_len in best_perp_by_collinear:
+                        if perp_d > min_perp + 0.12:
                             continue
-                        d1_m, d2_m = clamped
-                    beam_loads.append(
-                        BeamDistributedLoad(
-                            member_id=m.member_id,
-                            load_case="DL",
-                            load_shape="UNI",
-                            w1_kn_m=round(-w_line, 4),
-                            w2_kn_m=0.0,
-                            d1_m=d1_m,
-                            d2_m=d2_m,
-                            source=f"chb_wall_{w.thickness_mm}mm:{w.wall_id}",
+                        l_actual = _staad_member_length_3dp(m, node_by_id)
+                        if ov0 <= 0.05 and (b_len - ov1) <= 0.05:
+                            d1_m, d2_m = 0.0, 0.0
+                        else:
+                            clamped = _clamp_segment_to_member(ov0, ov1, l_actual)
+                            if clamped is None:
+                                continue
+                            d1_m, d2_m = clamped
+                        beam_loads.append(
+                            BeamDistributedLoad(
+                                member_id=m.member_id,
+                                load_case="DL",
+                                load_shape="UNI",
+                                w1_kn_m=round(-w_line, 4),
+                                w2_kn_m=0.0,
+                                d1_m=d1_m,
+                                d2_m=d2_m,
+                                source=f"chb_wall_{w.thickness_mm}mm:{w.wall_id}",
+                            )
                         )
-                    )
-                    wall_dl_by_level[lvl] = wall_dl_by_level.get(lvl, 0.0) + w_line * (ov1 - ov0)
+                        wall_dl_by_level[lvl] = wall_dl_by_level.get(lvl, 0.0) + w_line * (ov1 - ov0)
             continue
 
         lvl_primary = [

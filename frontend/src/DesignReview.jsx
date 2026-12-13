@@ -988,7 +988,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
           >
             {ad?.engineer_approved ? "Approved ✓" : "Approve Design"}
           </button>
-          <button className="secondary" disabled={busy} onClick={onClose}>
+          <button className="secondary" onClick={onClose}>
             Back to Dashboard
           </button>
         </div>
@@ -2645,8 +2645,11 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                                       `/api/projects/${pid}/design/merge-footings/${encodeURIComponent(cf.combined_id)}`,
                                       { method: "DELETE" }
                                     );
-                                    setAd(updated);
+                                    setFullProject((prev) =>
+                                      prev ? { ...prev, analysis_design: updated } : prev
+                                    );
                                     setNotice(`Unmerged ${cf.combined_id} back into isolated footings.`);
+                                    if (onUpdated) await onUpdated();
                                   } catch (err) {
                                     setError(err.message);
                                   } finally {

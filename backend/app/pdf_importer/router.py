@@ -3,6 +3,7 @@ import logging
 
 from fastapi import APIRouter, Body, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 from .schemas import (
     ApplyMasterGridRequest,
@@ -98,7 +99,7 @@ async def upload_cad_plan_plural(project_id: str, file: UploadFile = File(...)):
         fallback_name="plan.dxf",
     )
     try:
-        return cad_importer.upload_cad_plan(project_id, safe_name, content)
+        return await run_in_threadpool(cad_importer.upload_cad_plan, project_id, safe_name, content)
     except Exception as exc:
         raise _handle_error(exc)
 
@@ -114,7 +115,7 @@ async def upload_staad_file(project_id: str, file: UploadFile = File(...)):
         fallback_name="model.std",
     )
     try:
-        return staad_importer.upload_staad_model(project_id, safe_name, content)
+        return await run_in_threadpool(staad_importer.upload_staad_model, project_id, safe_name, content)
     except Exception as exc:
         raise _handle_error(exc)
 
@@ -137,8 +138,8 @@ async def upload_pdf_plan(
     )
     try:
         if append:
-            return service.append_pdf(project_id, doc_id, safe_name, content)
-        return service.upload_pdf(project_id, safe_name, content)
+            return await run_in_threadpool(service.append_pdf, project_id, doc_id, safe_name, content)
+        return await run_in_threadpool(service.upload_pdf, project_id, safe_name, content)
     except Exception as exc:
         raise _handle_error(exc)
 
@@ -151,10 +152,34 @@ def list_pdf_imports(project_id: str):
         raise _handle_error(exc)
 
 
+@router.get("/capabilities")
+def get_import_capabilities(project_id: str):
+    from ..cad.dwg_converter import detect_dwg_converter
+    from .inspector import get_max_import_pages
+
+    dwg_info = detect_dwg_converter(direction="import")
+    return {
+        "project_id": project_id,
+        "dwg_import_available": bool(dwg_info["available"]),
+        "dwg_converter_backend": dwg_info["backend"],
+        "dwg_install_hint": dwg_info["install_hint"],
+        "max_import_pages": get_max_import_pages(),
+        "supported_formats": ["PDF", "DXF_ASCII", "DXF_BINARY", "DWG", "STAAD_STD"],
+    }
+
+
 @router.get("/{doc_id}", response_model=ImportDocumentState)
 def get_pdf_import(project_id: str, doc_id: str):
     try:
         return service.get_import(project_id, doc_id)
+    except Exception as exc:
+        raise _handle_error(exc)
+
+
+@router.delete("/{doc_id}")
+def delete_pdf_import(project_id: str, doc_id: str):
+    try:
+        return service.delete_import(project_id, doc_id)
     except Exception as exc:
         raise _handle_error(exc)
 
@@ -184,7 +209,11 @@ def update_pdf_page(
 def get_pdf_page_image(project_id: str, doc_id: str, page_number: int):
     try:
         img_path = service.get_page_image_path(project_id, doc_id, page_number)
-        return FileResponse(path=img_path, media_type="image/png")
+        return FileResponse(
+            path=img_path,
+            media_type="image/png",
+            headers={"Cache-Control": "private, no-store"},
+        )
     except Exception as exc:
         raise _handle_error(exc)
 

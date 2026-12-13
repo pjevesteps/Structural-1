@@ -219,7 +219,8 @@ def _evaluate_retaining_wall(
         q_heel = max(0.0, (v_with_surch_eff / b_base) * (1.0 - 6.0 * ecc / b_base))
         q_heel_avg = q_heel + (q_toe - q_heel) * (0.5 * b_heel / max(b_base, 1e-6))
     else:
-        contact_len = max(0.15 * b_base, 3.0 * x_net)
+        x_edge = max(0.05 * b_base, min(x_net, b_base - x_net))
+        contact_len = max(0.15 * b_base, min(b_base, 3.0 * x_edge))
         q_toe = (2.0 * v_with_surch_eff) / contact_len
         heel_contact = max(0.0, min(b_heel, contact_len - (b_toe + t_stem)))
         if heel_contact > 1e-6 and b_heel > 1e-6:

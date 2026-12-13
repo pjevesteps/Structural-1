@@ -147,43 +147,49 @@ def validate_member_sizing(project: ProjectState) -> list[PropertyCheckIssue]:
                             )
                             break
 
-            # NSCP 2015 Table 409.3.1.1 minimum beam depth for non-prestressed beams
-            if m.member_type != "column" and m.length_m > 0.5:
-                span_div = (
-                    8.0
-                    if m.member_type == "cantilever_beam"
-                    else (
-                        16.0
-                        if (asgn is not None and asgn.release_start_moment and asgn.release_end_moment)
-                        else 21.0
-                    )
-                )
-                min_h_mm = (m.length_m * 1000.0) / span_div
-                if sec.depth_mm < min_h_mm - 1e-3:
-                    issues.append(
-                        PropertyCheckIssue(
-                            severity="warning",
-                            code="BEAM_UNDER_MIN_DEPTH",
-                            message=(
-                                f"Beam M{m.member_id} ({sec.section_id}, {sec.width_mm:.0f}x{sec.depth_mm:.0f} mm, "
-                                f"L={m.length_m:.2f} m) is shallower than NSCP Table 409.3.1.1 minimum depth "
-                                f"{min_h_mm:.0f} mm (L/{span_div:g})."
-                            ),
-                            entity_ids=[f"M{m.member_id}", sec.section_id],
-                        )
-                    )
-
-        if not opts.include_cracked_modifiers:
+    # 4b. NSCP 2015 Table 409.3.1.1 minimum beam depth for non-prestressed beams (all seismic zones)
+    for m in model.members:
+        if m.member_type == "column" or m.length_m <= 0.5:
+            continue
+        asgn = assign_by_mid.get(m.member_id)
+        sec = sec_by_id.get(asgn.section_id) if asgn else None
+        if sec is None or sec.width_mm <= 0 or sec.depth_mm <= 0:
+            continue
+        span_div = (
+            8.0
+            if m.member_type == "cantilever_beam"
+            else (
+                16.0
+                if (asgn is not None and asgn.release_start_moment and asgn.release_end_moment)
+                else 21.0
+            )
+        )
+        min_h_mm = (m.length_m * 1000.0) / span_div
+        if sec.depth_mm < min_h_mm - 1e-3:
             issues.append(
                 PropertyCheckIssue(
-                    severity="info",
-                    code="CRACKED_MODIFIERS_OFF",
+                    severity="warning",
+                    code="BEAM_UNDER_MIN_DEPTH",
                     message=(
-                        "Cracked section modifiers (0.70 Ig columns / 0.35 Ig beams per NSCP 2015 "
-                        "Sec. 406.6.3.1.1) are currently disabled for this SMRF frame."
+                        f"Beam M{m.member_id} ({sec.section_id}, {sec.width_mm:.0f}x{sec.depth_mm:.0f} mm, "
+                        f"L={m.length_m:.2f} m) is shallower than NSCP Table 409.3.1.1 minimum depth "
+                        f"{min_h_mm:.0f} mm (L/{span_div:g})."
                     ),
+                    entity_ids=[f"M{m.member_id}", sec.section_id],
                 )
             )
+
+    if opts.seismic_smrf_zone4 and not opts.include_cracked_modifiers:
+        issues.append(
+            PropertyCheckIssue(
+                severity="info",
+                code="CRACKED_MODIFIERS_OFF",
+                message=(
+                    "Cracked section modifiers (0.70 Ig columns / 0.35 Ig beams per NSCP 2015 "
+                    "Sec. 406.6.3.1.1) are currently disabled for this SMRF frame."
+                ),
+            )
+        )
 
     # 4. Slab thickness checks
     for sa in sizing.slab_assignments:

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { handleInteractiveKeyDown, useEscapeKey } from "./utils/useDialogA11y.js";
+import { handleInteractiveKeyDown, useDialogA11y, useEscapeKey } from "./utils/useDialogA11y.js";
 
 const MEMBER_COLORS = {
   column: "#38bdf8",
@@ -64,6 +64,10 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
   const [skipOpenings, setSkipOpenings] = useState(true);
   const [includeRoofSlab, setIncludeRoofSlab] = useState(false);
   const [snapTol, setSnapTol] = useState("0.05");
+  const [maxBeamSpan, setMaxBeamSpan] = useState("20.0");
+  const [deleteConfirm, setDeleteConfirm] = useState(null);
+  const deleteModalRef = useRef(null);
+  useDialogA11y(Boolean(deleteConfirm), () => setDeleteConfirm(null), deleteModalRef);
   const [footingDepth, setFootingDepth] = useState("0.00");
   const [autoDetectCantilevers, setAutoDetectCantilevers] = useState(false);
   const [autoConnectEdgeBeams, setAutoConnectEdgeBeams] = useState(false);
@@ -238,6 +242,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
         setSkipOpenings(sm.options.skip_beams_through_openings ?? true);
         setIncludeRoofSlab(sm.options.include_roof_slab ?? false);
         setSnapTol(String(sm.options.snap_tolerance_m ?? 0.05));
+        setMaxBeamSpan(String(sm.options.max_beam_span_m ?? 20.0));
         setFootingDepth(Number(sm.options.footing_depth_m ?? 0).toFixed(2));
         setAutoDetectCantilevers(sm.options.auto_detect_cantilevers ?? false);
         setAutoConnectEdgeBeams(sm.options.auto_connect_edge_beams ?? false);
@@ -390,6 +395,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           snap_tolerance_m: Math.min(0.5, Math.max(0.005, parseFloat(snapTol) || 0.05)),
+          max_beam_span_m: Math.min(100.0, Math.max(1.0, parseFloat(maxBeamSpan) || 20.0)),
           default_support_type: supportType,
           include_base_tie_beams: includeBaseTies,
           skip_beams_through_openings: skipOpenings,
@@ -783,14 +789,28 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
       if (busy) return;
       if (selectedMemberIds.length > 0) {
         e.preventDefault();
-        handleDeleteMembersBatch(selectedMemberIds);
+        setDeleteConfirm({
+          kind: "members_batch",
+          ids: [...selectedMemberIds],
+          title: "Delete Selected Members?",
+          message: `Delete ${selectedMemberIds.length} selected member(s) from the structural model?`,
+        });
       } else if (selectedEntity?.type === "member") {
         e.preventDefault();
-        handleDeleteMember(selectedEntity.data.member_id);
+        setDeleteConfirm({
+          kind: "member",
+          id: selectedEntity.data.member_id,
+          title: `Delete Member M${selectedEntity.data.member_id}?`,
+          message: `Delete member M${selectedEntity.data.member_id} from the structural model?`,
+        });
       } else if (selectedEntity?.type === "retaining_wall") {
         e.preventDefault();
-        handleDeleteRetainingWall(selectedEntity.data.wall_id);
-        setSelectedEntity(null);
+        setDeleteConfirm({
+          kind: "retaining_wall",
+          id: selectedEntity.data.wall_id,
+          title: `Delete Retaining Wall ${selectedEntity.data.wall_id}?`,
+          message: `Delete retaining wall ${selectedEntity.data.wall_id}?`,
+        });
       } else if (selectedIssue?.duplicate_member_id != null) {
         e.preventDefault();
         handleDeleteDuplicateMember(
@@ -1551,6 +1571,20 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
               max="0.5"
               value={snapTol}
               onChange={(e) => setSnapTol(e.target.value)}
+            />
+          </label>
+          <label
+            className="pdf-field-chip"
+            title="Maximum column-to-column span (m) auto-connected with primary beams on each grid line"
+          >
+            <span>Max Span (m)</span>
+            <input
+              type="number"
+              step="1"
+              min="2"
+              max="100"
+              value={maxBeamSpan}
+              onChange={(e) => setMaxBeamSpan(e.target.value)}
             />
           </label>
           <label
@@ -2816,6 +2850,66 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
             </div>
           </div>
           <pre className="geom-std-code">{stdPreview.std_preview}</pre>
+        </div>
+      )}
+      {deleteConfirm && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDeleteConfirm(null);
+          }}
+        >
+          <div
+            className="modal"
+            ref={deleteModalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="geom-delete-modal-title"
+            tabIndex={-1}
+          >
+            <div className="modal-head">
+              <h2 id="geom-delete-modal-title">{deleteConfirm.title}</h2>
+              <button
+                type="button"
+                className="secondary mini"
+                onClick={() => setDeleteConfirm(null)}
+              >
+                Close
+              </button>
+            </div>
+            <p className="pdf-hint" style={{ marginTop: "6px" }}>
+              {deleteConfirm.message}
+            </p>
+            <div className="geom-header-actions" style={{ justifyContent: "flex-end", marginTop: "14px" }}>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => setDeleteConfirm(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="danger"
+                disabled={busy}
+                onClick={async () => {
+                  const pending = deleteConfirm;
+                  setDeleteConfirm(null);
+                  if (pending.kind === "members_batch") {
+                    await handleDeleteMembersBatch(pending.ids);
+                  } else if (pending.kind === "member") {
+                    await handleDeleteMember(pending.id);
+                  } else if (pending.kind === "retaining_wall") {
+                    await handleDeleteRetainingWall(pending.id);
+                    setSelectedEntity(null);
+                  }
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </section>

@@ -183,7 +183,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
     for (const lv of lvls) {
       base.push({
         key: `floor_plan:${lv.id}`,
-        label: `${lv.id} Framing (EL. ${lv.elevation_m >= 0 ? "+" : ""}${lv.elevation_m.toFixed(2)}m)`,
+        label: `${lv.id} Framing (EL. ${Number(lv.elevation_m ?? 0) >= 0 ? "+" : ""}${Number(lv.elevation_m ?? 0).toFixed(2)}m)`,
       });
     }
     return base;
@@ -472,7 +472,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
           >
             Download Sheets (.zip)
           </button>
-          <button className="secondary" disabled={busy} onClick={onClose}>
+          <button className="secondary" onClick={onClose}>
             Back to Dashboard
           </button>
         </div>

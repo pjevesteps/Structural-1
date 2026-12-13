@@ -340,7 +340,7 @@ def authenticate_request_with_method(request: Request) -> tuple[Optional[str], O
     # 2. Signed HttpOnly session cookie
     cookie_token = request.cookies.get(SESSION_COOKIE_NAME)
     cookie_user = verify_session_token(cookie_token)
-    if cookie_user and cookie_user not in revoked:
+    if cookie_user and cookie_user not in revoked and cookie_user in get_beta_users():
         return cookie_user, "cookie"
     return None, None
 
@@ -432,9 +432,9 @@ def _rate_limit_settings() -> tuple[int, int]:
 def get_client_ip(request: Request) -> str:
     xff = (request.headers.get("x-forwarded-for") or "").strip()
     if xff:
-        first = xff.split(",")[0].strip()
-        if first:
-            return first
+        parts = [p.strip() for p in xff.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
@@ -464,6 +464,12 @@ def record_login_failure(client_ip: str, now: Optional[float] = None) -> None:
     ts = now if now is not None else time.monotonic()
     cutoff = ts - window_sec
     with _LOGIN_RATE_LOCK:
+        if len(_LOGIN_FAILURES) > 10000:
+            stale_keys = [k for k, v in _LOGIN_FAILURES.items() if not v or v[-1] <= cutoff]
+            for k in stale_keys:
+                _LOGIN_FAILURES.pop(k, None)
+            if len(_LOGIN_FAILURES) > 10000:
+                _LOGIN_FAILURES.pop(next(iter(_LOGIN_FAILURES)), None)
         dq = _LOGIN_FAILURES.setdefault(client_ip, deque())
         while dq and dq[0] <= cutoff:
             dq.popleft()

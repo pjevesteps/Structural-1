@@ -63,13 +63,13 @@ def parse_staad_anl(anl_text: str, project: ProjectState) -> AnalysisResults:
             if section != "DISP":
                 section = "DISP"
                 cur_node = None
-            if "MM" in up:
+            if re.search(r"\bMM\b|\bMILLIMET", up):
                 disp_scale_to_mm = 1.0
-            elif "(CM" in up or " CM " in up:
+            elif re.search(r"\bCM\b|\bCENTIMET", up):
                 disp_scale_to_mm = 10.0
-            elif "METER" in up or "METRE" in up:
+            elif re.search(r"\bMETER|\bMETRE|\(M\)", up):
                 disp_scale_to_mm = 1000.0
-            elif "(IN" in up or "INCH" in up:
+            elif re.search(r"\bIN\b|\bINCH", up):
                 disp_scale_to_mm = 25.4
             continue
         if "SUPPORT REACTION" in up:

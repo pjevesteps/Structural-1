@@ -23,22 +23,60 @@ Base URL (local development): `http://127.0.0.1:8000` (proxied from Vite at `htt
 - `GET /api/projects/{project_id}/revisions/compare` — Compare BOM/cost deltas between revisions
 
 ## Phase 2 — Plan Import (`/api/projects/{project_id}/pdf-imports`)
+### Ingestion, State & Page Management
 - `POST /api/projects/{project_id}/pdf-imports` — Upload multi-page architectural PDF plan
+- `POST /api/projects/{project_id}/pdf-imports/upload-cad` — Upload AutoCAD DXF (ASCII or Binary) / DWG plan
+- `POST /api/projects/{project_id}/pdf-import/upload-cad` — *(Deprecated singular alias for `.../pdf-imports/upload-cad`)*
+- `POST /api/projects/{project_id}/pdf-imports/upload-staad` — Upload STAAD.Pro `.std` structural model
 - `GET /api/projects/{project_id}/pdf-imports` — List imports for project
-- `GET /api/projects/{project_id}/pdf-imports/{doc_id}` — Get staged import state
+- `GET /api/projects/{project_id}/pdf-imports/capabilities` — Query DWG converter availability, max page cap, and supported formats
+- `DELETE /api/projects/{project_id}/pdf-imports/{doc_id}` — Permanently delete a staged import document and free disk space
+- `GET /api/projects/{project_id}/pdf-imports/{doc_id}` — Get staged `ImportDocumentState` (including `revision` and `import_warnings`)
 - `GET /api/projects/{project_id}/pdf-imports/{doc_id}/audit` — Read import audit trail (`audit.jsonl`)
-- `GET /api/projects/{project_id}/pdf-imports/{doc_id}/pages/{page_number}/image` — Rendered page PNG
+- `GET /api/projects/{project_id}/pdf-imports/{doc_id}/pages/{page_number}/image` — Rendered page PNG (`Cache-Control: private, no-store`)
 - `PATCH /api/projects/{project_id}/pdf-imports/{doc_id}/pages/{page_number}` — Override sheet metadata
-- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/regions` / `DELETE .../regions/{region_id}` — Manage plan regions
-- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/pages/{page_number}/calibrate` & `.../confirm-calibration` — 2-point scale calibration
+- `GET /api/projects/{project_id}/pdf-imports/{doc_id}/pages/{page_number}/diagnostics` — Page preflight vector/raster diagnostics
+
+### Calibration, Units & CAD Layers
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/pages/{page_number}/calibrate` — 2-point scale calibration
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/pages/{page_number}/confirm-calibration` — Confirm page scale calibration
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/pages/{page_number}/set-unit` — Override CAD/page drawing unit
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/cad-layers` — Filter/assign CAD DXF/DWG layers
+
+### Detection, Smart Auto-Scan & Levels
 - `POST /api/projects/{project_id}/pdf-imports/{doc_id}/pages/{page_number}/extract` — Run vector/raster/auto detection
-- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/pages/{page_number}/extract-levels` — Extract floor levels & story heights
-- `PATCH /api/projects/{project_id}/pdf-imports/{doc_id}/levels/{level_id}` / `DELETE .../levels/{level_id}` — Review detected levels
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/pages/{page_number}/smart-scan` — One-click Smart Auto-Scan (auto-detect + snap-and-clean)
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/pages/{page_number}/extract-levels` — Extract floor levels & story heights from elevation/section sheets
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/levels` — Create manual detected floor level
+- `PATCH /api/projects/{project_id}/pdf-imports/{doc_id}/levels/{level_id}` — Review/edit detected level
+- `DELETE /api/projects/{project_id}/pdf-imports/{doc_id}/levels/{level_id}` — Delete detected level
 - `POST /api/projects/{project_id}/pdf-imports/{doc_id}/transfer-levels` — Transfer approved levels into `ProjectState.levels`
+
+### Plan Regions, Master Grid, Openings & CHB Walls
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/regions` — Create floor plan region
+- `PATCH /api/projects/{project_id}/pdf-imports/{doc_id}/regions/{region_id}` — Update floor plan region
+- `DELETE /api/projects/{project_id}/pdf-imports/{doc_id}/regions/{region_id}` — Delete floor plan region
+- `DELETE /api/projects/{project_id}/pdf-imports/{doc_id}/regions/{region_id}/grids` — Clear grids in a region
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/elements/manual-grid` — Trace manual grid line element
+- `DELETE /api/projects/{project_id}/pdf-imports/{doc_id}/elements/{element_id}` — Delete staged element
 - `POST /api/projects/{project_id}/pdf-imports/{doc_id}/master-grid` — Lock approved Master Grid
-- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/regions/{target_region_id}/stamp-master-grid` — Stamp Master Grid onto another floor
-- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/openings` / `DELETE .../openings/{opening_id}` — Manage floor openings
-- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/transfer` — Transfer approved elements into `ProjectState`
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/regions/{target_region_id}/stamp-master-grid` — Stamp Master Grid onto another floor region
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/regions/{target_region_id}/apply-master-grid` — Apply Master Grid alignment to a region
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/propagate-master-grid-all` — Propagate Master Grid to all regions
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/openings` — Create polygon floor opening
+- `DELETE /api/projects/{project_id}/pdf-imports/{doc_id}/openings/{opening_id}` — Delete polygon floor opening
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/regions/{target_region_id}/copy-openings` — Copy floor openings between regions
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/chb-walls` — Create CHB masonry wall line
+- `DELETE /api/projects/{project_id}/pdf-imports/{doc_id}/chb-walls/{wall_id}` — Delete CHB masonry wall line
+
+### Candidates, Review, Snap-and-Clean & Transfer
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/candidates/columns` — Add manual column candidate
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/candidates/grids` — Add manual grid candidate
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/candidates/beams` — Add manual beam candidate
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/snap-and-clean` — Snap candidates to grids, deduplicate & clean geometry
+- `PATCH /api/projects/{project_id}/pdf-imports/{doc_id}/candidates/{candidate_id}` — Review/edit single candidate
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/candidates/bulk-review` — Bulk approve/reject candidates
+- `POST /api/projects/{project_id}/pdf-imports/{doc_id}/transfer` — Transfer approved elements into `ProjectState` (invalidates downstream approvals on geometry change)
 
 ## Phase 3 — Structural Geometry (`/api/projects/{project_id}/geometry`)
 - `POST /api/projects/{project_id}/geometry/generate` — Generate 3D analytical nodes, members, and slab panels

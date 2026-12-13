@@ -1,8 +1,12 @@
 from datetime import datetime, timezone
+from contextlib import contextmanager
 import hashlib
 import json
 import math
 import os
+import shutil
+import tempfile
+import threading
 from pathlib import Path
 import re
 from uuid import uuid4
@@ -10,7 +14,19 @@ from uuid import uuid4
 import pymupdf
 
 from .. import storage
-from ..models import ChbWallLine, Column, FloorOpening, GridLine, Level, ManualBeamOverride, ProjectState
+from ..models import (
+    ChbWallLine,
+    Column,
+    FloorOpening,
+    GridLine,
+    Level,
+    ManualBeamOverride,
+    MemberSizingState,
+    ProjectState,
+    StructuralModelState,
+    clear_design_approval,
+    compute_engineering_input_fingerprint,
+)
 from .detector import (
     extract_levels_from_elevation_or_section,
     probe_columns_at_grid_intersections,
@@ -18,12 +34,14 @@ from .detector import (
 )
 from .inspector import (
     DEFAULT_RENDER_DPI,
+    get_max_import_pages,
     InvalidPdfError,
     _extract_text_blocks_px,
     auto_assign_region_floor_levels,
     build_floor_plan_regions,
     compute_scale_metrics,
     detect_scale_callout_from_page,
+    infer_scale_from_grid_dimensions,
     inspect_and_render_pdf,
     px_to_plan_m,
     validate_pdf_bytes,
@@ -130,6 +148,91 @@ def _pages_dir(project_id: str, doc_id: str) -> Path:
     return _doc_dir(project_id, doc_id) / "pages"
 
 
+_DOC_LOCKS_GUARD = threading.Lock()
+_DOC_LOCKS: dict[tuple[str, str, str], threading.RLock] = {}
+_DOC_LOCK_TLS = threading.local()
+
+
+def _get_thread_doc_lock(project_id: str, doc_id: str) -> tuple[tuple[str, str, str], threading.RLock]:
+    key = (str(storage.get_active_data_dir()), project_id, doc_id)
+    with _DOC_LOCKS_GUARD:
+        lock = _DOC_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _DOC_LOCKS[key] = lock
+        return key, lock
+
+
+@contextmanager
+def _doc_lock(project_id: str, doc_id: str):
+    """Per-document re-entrant thread + cross-process advisory file lock."""
+    key, tlock = _get_thread_doc_lock(project_id, doc_id)
+    lock_path = _project_imports_dir(project_id) / ".locks" / f"{doc_id}.lock"
+    with tlock:
+        depths: dict[tuple[str, str, str], int] | None = getattr(_DOC_LOCK_TLS, "depths", None)
+        if depths is None:
+            depths = {}
+            _DOC_LOCK_TLS.depths = depths
+        depth = depths.get(key, 0)
+        if depth > 0:
+            depths[key] = depth + 1
+            try:
+                yield
+            finally:
+                depths[key] -= 1
+            return
+
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        fh = lock_path.open("a+b")
+        depths[key] = 1
+        try:
+            try:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            except ImportError:
+                try:
+                    import msvcrt
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                except Exception:
+                    pass
+            yield
+        finally:
+            depths.pop(key, None)
+            try:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except ImportError:
+                try:
+                    import msvcrt
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                except Exception:
+                    pass
+            fh.close()
+
+
+def _invalidate_downstream_on_geometry_change(
+    prev_project: ProjectState,
+    updated_project: ProjectState,
+    *,
+    force_staad_reset: bool = False,
+) -> bool:
+    """
+    Reset downstream Module 03-06 engineer approvals whenever Module 02 transfers
+    alter engineering inputs (mirroring main.py:create_project fingerprint checks).
+    """
+    changed = force_staad_reset or (
+        compute_engineering_input_fingerprint(updated_project)
+        != compute_engineering_input_fingerprint(prev_project)
+    )
+    if not changed:
+        return False
+    updated_project.structural_model.engineer_approved = False
+    updated_project.member_sizing.engineer_approved = False
+    updated_project.load_generation.engineer_approved = False
+    clear_design_approval(updated_project.analysis_design)
+    return True
+
+
 def _append_audit(project_id: str, doc_id: str, event: str, details: dict | None = None) -> None:
     entry = AuditEntry(
         timestamp=_utc_now(),
@@ -139,22 +242,26 @@ def _append_audit(project_id: str, doc_id: str, event: str, details: dict | None
         details=details or {},
     )
     path = _audit_path(project_id, doc_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as f:
-        f.write(entry.model_dump_json() + "\n")
+    with _doc_lock(project_id, doc_id):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(entry.model_dump_json() + "\n")
 
 
 def _save_state(state: ImportDocumentState) -> None:
-    state.updated_at = _utc_now()
-    path = _state_path(state.project_id, state.doc_id)
-    storage.atomic_write_text(path, state.model_dump_json(indent=2), prefix=f".{state.doc_id}_")
+    with _doc_lock(state.project_id, state.doc_id):
+        state.revision = max(1, int(getattr(state, "revision", 1))) + 1
+        state.updated_at = _utc_now()
+        path = _state_path(state.project_id, state.doc_id)
+        storage.atomic_write_text(path, state.model_dump_json(indent=2), prefix=f".{state.doc_id}_")
 
 
 def _load_state(project_id: str, doc_id: str) -> ImportDocumentState:
     path = _state_path(project_id, doc_id)
-    if not path.exists():
-        raise FileNotFoundError(f"PDF import '{doc_id}' not found for project '{project_id}'.")
-    return ImportDocumentState.model_validate(json.loads(path.read_text(encoding="utf-8")))
+    with _doc_lock(project_id, doc_id):
+        if not path.exists():
+            raise FileNotFoundError(f"PDF import '{doc_id}' not found for project '{project_id}'.")
+        return ImportDocumentState.model_validate(json.loads(path.read_text(encoding="utf-8")))
 
 
 def _ensure_project_exists(project_id: str) -> ProjectState:
@@ -374,14 +481,8 @@ def upload_pdf(
         pages, regions = inspect_and_render_pdf(
             pdf_path, pages_dir, dpi=dpi, project_levels=project.levels
         )
-    except InvalidPdfError:
-        for child in sorted(doc_root.rglob("*"), reverse=True):
-            if child.is_file():
-                child.unlink()
-            elif child.is_dir():
-                child.rmdir()
-        if doc_root.exists():
-            doc_root.rmdir()
+    except Exception:
+        shutil.rmtree(doc_root, ignore_errors=True)
         raise
 
     now = _utc_now()
@@ -444,7 +545,8 @@ def append_pdf(
     if not pdf_path.exists():
         raise FileNotFoundError(f"Original PDF missing for import '{state.doc_id}'.")
 
-    tmp_path = _doc_dir(project_id, state.doc_id) / "original.pdf.tmp"
+    with tempfile.NamedTemporaryFile(dir=_doc_dir(project_id, state.doc_id), prefix=".append_", suffix=".pdf.tmp", delete=False) as _tf:
+        tmp_path = Path(_tf.name)
     try:
         existing_doc = pymupdf.open(pdf_path)
     except Exception as exc:
@@ -460,10 +562,19 @@ def append_pdf(
                 raise InvalidPdfError("Appended PDF document contains no pages.")
             old_page_count = len(existing_doc)
             added_count = len(new_doc)
+            max_pages = get_max_import_pages()
+            if old_page_count + added_count > max_pages:
+                raise InvalidPdfError(
+                    f"Appending {added_count} page(s) to {old_page_count} existing page(s) exceeds "
+                    f"the maximum allowed {max_pages} pages per import."
+                )
             existing_doc.insert_pdf(new_doc)
             existing_doc.save(str(tmp_path))
         finally:
             new_doc.close()
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
     finally:
         existing_doc.close()
 
@@ -497,6 +608,28 @@ def append_pdf(
         },
     )
     return state
+
+
+def delete_import(project_id: str, doc_id: str) -> dict:
+    """Delete a staged Module 02 import directory safely (with path containment check)."""
+    _ensure_project_exists(project_id)
+    base = _project_imports_dir(project_id).resolve()
+    doc_root = _doc_dir(project_id, doc_id).resolve()
+    try:
+        doc_root.relative_to(base)
+    except ValueError as exc:
+        raise ValueError("Invalid import document path.") from exc
+    if not doc_root.exists():
+        raise FileNotFoundError(f"Import document '{doc_id}' not found for project '{project_id}'.")
+    with _doc_lock(project_id, doc_id):
+        storage._rmtree_safe(doc_root)
+    lock_file = _project_imports_dir(project_id) / ".locks" / f"{doc_id}.lock"
+    try:
+        if lock_file.exists():
+            lock_file.unlink()
+    except OSError:
+        pass
+    return {"deleted": True, "project_id": project_id, "doc_id": doc_id}
 
 
 def list_imports(project_id: str) -> list[ImportDocumentSummary]:
@@ -1015,8 +1148,25 @@ def extract_page(
                 )
             ]
         state.openings.extend(output.openings)
+    if options.detect_chb_walls:
+        if req.replace_unreviewed:
+            state.chb_walls = [
+                w
+                for w in state.chb_walls
+                if not (
+                    w.page_number == page_number
+                    and not w.engineer_approved
+                    and w.review_status != ReviewStatus.APPROVED
+                    and (req.region_id is None or w.region_id == req.region_id)
+                )
+            ]
+        state.chb_walls.extend(output.chb_walls)
     _recalculate_page_coordinates(state, page_number)
     _save_state(state)
+
+    diag = dict(output.diagnostics or {})
+    diag["openings_detected"] = len(output.openings) if options.detect_openings else 0
+    diag["chb_walls_detected"] = len(output.chb_walls) if options.detect_chb_walls else 0
 
     _append_audit(
         project_id,
@@ -1032,6 +1182,7 @@ def extract_page(
             "columns_detected": len(output.columns) if options.detect_columns else 0,
             "beams_detected": len(output.beams) if options.detect_diagonal_beams else 0,
             "openings_detected": len(output.openings) if options.detect_openings else 0,
+            "chb_walls_detected": len(output.chb_walls) if options.detect_chb_walls else 0,
         },
     )
 
@@ -1043,6 +1194,8 @@ def extract_page(
         grids_detected=len(output.grids) if options.detect_grids else 0,
         columns_detected=len(output.columns) if options.detect_columns else 0,
         openings_detected=len(output.openings) if options.detect_openings else 0,
+        chb_walls_detected=len(output.chb_walls) if options.detect_chb_walls else 0,
+        diagnostics=diag,
         notice=output.notice,
     )
 
@@ -1194,9 +1347,10 @@ def smart_scan_page(
         and (opts.region_id is None or b.region_id == opts.region_id)
     )
 
+    snap_applied = False
     if (
         opts.auto_snap_and_clean
-        and str(page_number) in final_doc.calibrations
+        and (str(page_number) in final_doc.calibrations or final_doc.master_grid is not None)
         and (ext_res.grids_detected > 0 or ext_res.columns_detected > 0)
     ):
         try:
@@ -1212,14 +1366,39 @@ def smart_scan_page(
                     snap_columns=True,
                     merge_duplicates=True,
                 ),
+                allow_unconfirmed=True,
             )
+            snap_applied = True
         except Exception as exc:
             import logging
             logging.getLogger(__name__).warning("Auto snap_and_clean skipped on page %s: %s", page_number, exc)
 
+    scale_verified_by_dims = False
+    scale_mismatch_warn = ""
+    active_cal = final_doc.calibrations.get(str(page_number))
+    if active_cal is not None and active_cal.pixels_per_m > 0:
+        pg_grids = [
+            g for g in final_doc.grid_candidates
+            if g.page_number == page_number
+            and (opts.region_id is None or g.region_id == opts.region_id)
+        ]
+        xg = [g for g in pg_grids if g.axis == "x"]
+        yg = [g for g in pg_grids if g.axis == "y"]
+        if len(xg) >= 2 or len(yg) >= 2:
+            scale_verified_by_dims, scale_mismatch_warn, _ = infer_scale_from_grid_dimensions(
+                pdf_path,
+                page,
+                xg,
+                yg,
+                active_cal.pixels_per_m,
+                region=region,
+            )
+
     summary_bits: list[str] = []
     if scale_auto_detected:
         summary_bits.append(f"scale {scale_label} (confirm to transfer)")
+    if scale_verified_by_dims:
+        summary_bits.append("scale cross-verified by grid dimensions")
     if levels_inferred:
         summary_bits.append(f"{levels_inferred} inferred level(s)")
     summary_bits.append(
@@ -1227,6 +1406,8 @@ def smart_scan_page(
         f"{beams_cnt} beam(s), {ext_res.openings_detected} stair/opening(s)"
     )
     notice = f"Smart Auto-Scan (P{page_number}): " + "; ".join(summary_bits) + "."
+    if scale_mismatch_warn:
+        notice = f"{notice} WARNING: {scale_mismatch_warn}"
     return SmartScanResponse(
         document=final_doc,
         page_number=page_number,
@@ -1238,6 +1419,9 @@ def smart_scan_page(
         columns_detected=ext_res.columns_detected,
         beams_detected=beams_cnt,
         openings_detected=ext_res.openings_detected,
+        snap_and_clean_applied=snap_applied,
+        scale_verified_by_dimensions=scale_verified_by_dims,
+        scale_mismatch_warning=scale_mismatch_warn,
         notice=notice,
     )
 
@@ -1473,6 +1657,7 @@ def transfer_levels(
     updated_payload["levels"] = [lv.model_dump() for lv in new_levels]
     updated_payload["beams"] = [b.model_dump() for b in new_beams]
     updated_project = ProjectState.model_validate(updated_payload)
+    _invalidate_downstream_on_geometry_change(project, updated_project)
 
     storage.save_project(updated_project)
 
@@ -1921,15 +2106,38 @@ def apply_master_grid(
 
     tx0, ty0 = target_region.x_px, target_region.y_px
     tx1, ty1 = target_region.x_px + target_region.width_px, target_region.y_px + target_region.height_px
+    source_cal = state.calibrations.get(str(source_region.page_number))
     target_cal = state.calibrations.get(str(target_region.page_number))
+    src_ppm = source_cal.pixels_per_m if (source_cal is not None and source_cal.pixels_per_m > 0) else (
+        state.master_grid.source_pixels_per_meter if state.master_grid is not None else None
+    )
+    tgt_ppm = target_cal.pixels_per_m if (target_cal is not None and target_cal.pixels_per_m > 0) else src_ppm
+    scale_ratio = (tgt_ppm / src_ppm) if (src_ppm and tgt_ppm and src_ppm > 0) else 1.0
 
     copied_grids: list[GridCandidate] = []
     for sg in source_grids:
-        nx1 = min(max(sg.x1_px + dx, tx0), tx1)
-        nx2 = min(max(sg.x2_px + dx, tx0), tx1)
-        ny1 = min(max(sg.y1_px + dy, ty0), ty1)
-        ny2 = min(max(sg.y2_px + dy, ty0), ty1)
-        ncoord = (sg.coord_px + dx) if sg.axis == "x" else (sg.coord_px + dy)
+        if sg.axis == "x":
+            if sg.coord_m is not None and tgt_ppm and tgt_ppm > 0:
+                ncoord = tgt_origin.x_px + sg.coord_m * tgt_ppm
+            else:
+                ncoord = tgt_origin.x_px + (sg.coord_px - src_origin.x_px) * scale_ratio
+            nx1 = min(max(ncoord, tx0), tx1)
+            nx2 = nx1
+            ny1 = min(max(tgt_origin.y_px + (sg.y1_px - src_origin.y_px) * scale_ratio, ty0), ty1)
+            ny2 = min(max(tgt_origin.y_px + (sg.y2_px - src_origin.y_px) * scale_ratio, ty0), ty1)
+            if abs(ny2 - ny1) < 2.0:
+                ny1, ny2 = ty0, ty1
+        else:
+            if sg.coord_m is not None and tgt_ppm and tgt_ppm > 0:
+                ncoord = tgt_origin.y_px - sg.coord_m * tgt_ppm
+            else:
+                ncoord = tgt_origin.y_px + (sg.coord_px - src_origin.y_px) * scale_ratio
+            ny1 = min(max(ncoord, ty0), ty1)
+            ny2 = ny1
+            nx1 = min(max(tgt_origin.x_px + (sg.x1_px - src_origin.x_px) * scale_ratio, tx0), tx1)
+            nx2 = min(max(tgt_origin.x_px + (sg.x2_px - src_origin.x_px) * scale_ratio, tx0), tx1)
+            if abs(nx2 - nx1) < 2.0:
+                nx1, nx2 = tx0, tx1
 
         if sg.axis == "x" and not (tx0 <= ncoord <= tx1):
             continue
@@ -2581,6 +2789,16 @@ def update_candidate(
     candidate_id: str,
     req: CandidateReviewUpdate,
 ) -> ImportDocumentState:
+    with _doc_lock(project_id, doc_id):
+        return _update_candidate_unlocked(project_id, doc_id, candidate_id, req)
+
+
+def _update_candidate_unlocked(
+    project_id: str,
+    doc_id: str,
+    candidate_id: str,
+    req: CandidateReviewUpdate,
+) -> ImportDocumentState:
     state = get_import(project_id, doc_id)
 
     for grid in state.grid_candidates:
@@ -2744,6 +2962,15 @@ def bulk_review_candidates(
     doc_id: str,
     req: BulkReviewRequest,
 ) -> ImportDocumentState:
+    with _doc_lock(project_id, doc_id):
+        return _bulk_review_candidates_unlocked(project_id, doc_id, req)
+
+
+def _bulk_review_candidates_unlocked(
+    project_id: str,
+    doc_id: str,
+    req: BulkReviewRequest,
+) -> ImportDocumentState:
     state = get_import(project_id, doc_id)
     target_ids = set(req.candidate_ids)
     updated_count = 0
@@ -2786,15 +3013,31 @@ def snap_and_clean(
     project_id: str,
     doc_id: str,
     req: SnapAndCleanRequest,
+    *,
+    allow_unconfirmed: bool = False,
 ) -> ImportDocumentState:
     state = get_import(project_id, doc_id)
     _get_page(state, req.page_number)
 
     cal = state.calibrations.get(str(req.page_number))
-    if cal is None or not cal.confirmed:
+    ppm_fallback = (
+        state.master_grid.source_pixels_per_meter
+        if (state.master_grid is not None and state.master_grid.source_pixels_per_meter > 0)
+        else None
+    )
+    if cal is None:
+        if allow_unconfirmed and ppm_fallback is not None:
+            ppm = ppm_fallback
+        else:
+            raise ValueError(
+                f"Page {req.page_number} scale calibration must be confirmed before running Snap & Clean."
+            )
+    elif not cal.confirmed and not allow_unconfirmed:
         raise ValueError(
             f"Page {req.page_number} scale calibration must be confirmed before running Snap & Clean."
         )
+    else:
+        ppm = cal.pixels_per_m
 
     if req.region_id is not None:
         reg = _get_region(state, req.region_id)
@@ -2816,7 +3059,6 @@ def snap_and_clean(
             return region_id == req.region_id
         return region_id not in elevation_region_ids
 
-    ppm = cal.pixels_per_m
     snap_tol_px = (req.snap_tolerance_mm / 1000.0) * ppm
     merge_grid_tol_px = (req.merge_grid_tolerance_mm / 1000.0) * ppm
     merge_col_tol_px = (req.merge_column_tolerance_mm / 1000.0) * ppm
@@ -3432,8 +3674,9 @@ def transfer_approved(
     updated_payload["openings"] = [o.model_dump() for o in new_openings]
     updated_payload["chb_walls"] = [w.model_dump() for w in new_chb_walls]
 
+    is_staad = state.source_format == "STAAD"
     roof_note = ""
-    if req.auto_add_roof_level:
+    if req.auto_add_roof_level and (not is_staad or req.override_staad_levels):
         existing_levels = [Level.model_validate(lv) for lv in updated_payload.get("levels", [])]
         existing_roof = next(
             (
@@ -3509,18 +3752,35 @@ def transfer_approved(
         updated_payload["structural_model"] = sm_dict
 
     staad_note = ""
-    if state.source_format == "STAAD":
+    staad_applied = False
+    if is_staad:
         staad_model_path = _doc_dir(project_id, doc_id) / "staad_model.json"
         if staad_model_path.is_file():
             staad_bundle = json.loads(staad_model_path.read_text(encoding="utf-8"))
-            if staad_bundle.get("floor_levels"):
+            if staad_bundle.get("floor_levels") and not req.override_staad_levels:
                 updated_payload["levels"] = staad_bundle["floor_levels"]
             if staad_bundle.get("structural_model"):
-                updated_payload["structural_model"] = staad_bundle["structural_model"]
+                validated_sm = StructuralModelState.model_validate(staad_bundle["structural_model"])
+                if req.merge_mode == "merge":
+                    prev_sm = project.structural_model
+                    preserved_manual = [
+                        mb for mb in prev_sm.manual_beams if not mb.override_id.startswith("imp_beam_")
+                    ]
+                    if preserved_manual:
+                        existing_ids = {mb.override_id for mb in validated_sm.manual_beams}
+                        validated_sm.manual_beams.extend(
+                            mb for mb in preserved_manual if mb.override_id not in existing_ids
+                        )
+                    if prev_sm.omitted_beams:
+                        merged_omit = list(dict.fromkeys(list(validated_sm.omitted_beams) + list(prev_sm.omitted_beams)))
+                        validated_sm.omitted_beams = merged_omit
+                updated_payload["structural_model"] = validated_sm.model_dump()
             if staad_bundle.get("member_sizing"):
-                updated_payload["member_sizing"] = staad_bundle["member_sizing"]
+                validated_ms = MemberSizingState.model_validate(staad_bundle["member_sizing"])
+                updated_payload["member_sizing"] = validated_ms.model_dump()
             for lv_c in state.detected_levels:
                 lv_c.transferred = True
+            staad_applied = True
             n_nodes = len((staad_bundle.get("structural_model") or {}).get("nodes") or [])
             n_mems = len((staad_bundle.get("structural_model") or {}).get("members") or [])
             n_secs = len((staad_bundle.get("member_sizing") or {}).get("sections") or [])
@@ -3528,8 +3788,56 @@ def transfer_approved(
                 f" Applied exact 1:1 STAAD 3D model ({n_nodes} nodes, {n_mems} members, "
                 f"{n_secs} parsed section(s)) directly to Module 03 & Module 04."
             )
+            if state.import_warnings:
+                staad_note += f" ({len(state.import_warnings)} STAAD parser warning(s) recorded — review import_warnings.)"
+
+    if req.merge_mode == "replace_geometry" and not is_staad:
+        sm_reset = updated_payload.get("structural_model")
+        if isinstance(sm_reset, dict):
+            sm_reset["omitted_beams"] = []
+        ad_reset = updated_payload.get("analysis_design")
+        if isinstance(ad_reset, dict) and "merged_footing_groups" in ad_reset:
+            ad_reset["merged_footing_groups"] = []
 
     updated_project = ProjectState.model_validate(updated_payload)
+    would_invalidate = _invalidate_downstream_on_geometry_change(
+        project,
+        updated_project,
+        force_staad_reset=staad_applied,
+    )
+    diff_summary = {
+        "merge_mode": req.merge_mode,
+        "x_grids": {"before": len(project.grids.x_grids), "after": len(updated_project.grids.x_grids)},
+        "y_grids": {"before": len(project.grids.y_grids), "after": len(updated_project.grids.y_grids)},
+        "columns": {"before": len(project.columns), "after": len(updated_project.columns)},
+        "beams": {"before": len(project.beams), "after": len(updated_project.beams)},
+        "openings": {"before": len(project.openings), "after": len(updated_project.openings)},
+        "chb_walls": {"before": len(project.chb_walls), "after": len(updated_project.chb_walls)},
+        "levels": {"before": len(project.levels), "after": len(updated_project.levels)},
+        "would_invalidate_approvals": bool(would_invalidate),
+    }
+    if req.dry_run:
+        return TransferResponse(
+            project_id=project_id,
+            doc_id=doc_id,
+            transferred_x_grids=x_count,
+            transferred_y_grids=y_count,
+            transferred_columns=len(approved_cols),
+            transferred_openings=openings_transferred,
+            transferred_chb_walls=chb_walls_transferred,
+            total_project_columns=len(updated_project.columns),
+            total_project_openings=len(updated_project.openings),
+            total_project_chb_walls=len(updated_project.chb_walls),
+            notice=(
+                f"Dry-run preview: would transfer {x_count} X-grid(s), {y_count} Y-grid(s), "
+                f"{len(approved_cols)} column(s), {openings_transferred} opening(s) into '{project_id}' "
+                f"(no changes saved)."
+            ),
+            dry_run=True,
+            diff_summary=diff_summary,
+            project=updated_project,
+            document=state,
+        )
 
     storage.save_project(updated_project)
 
@@ -3552,6 +3860,8 @@ def transfer_approved(
         y_grids_count=y_count,
         columns_count=len(approved_cols),
         openings_count=openings_transferred,
+        beams_count=beams_transferred,
+        chb_walls_count=chb_walls_transferred,
     )
     state.transfers.append(record)
     _save_state(state)
@@ -3590,6 +3900,8 @@ def transfer_approved(
             f"{len(approved_cols)} column(s), {openings_transferred} opening(s){beam_note}{wall_note} "
             f"into project '{project_id}'.{roof_note}{staad_note} Independent structural review remains required."
         ),
+        dry_run=False,
+        diff_summary=diff_summary,
         project=updated_project,
         document=state,
     )

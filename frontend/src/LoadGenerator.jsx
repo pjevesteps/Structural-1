@@ -494,7 +494,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
           >
             Download .std
           </button>
-          <button className="secondary" disabled={busy} onClick={onClose}>
+          <button className="secondary" onClick={onClose}>
             Back to Dashboard
           </button>
         </div>

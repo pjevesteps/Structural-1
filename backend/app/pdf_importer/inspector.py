@@ -1,3 +1,4 @@
+import os
 from math import hypot
 from pathlib import Path
 import re
@@ -18,6 +19,14 @@ from .schemas import (
 )
 
 MAX_PDF_SIZE_BYTES = 50 * 1024 * 1024  # 50 MB
+
+def get_max_import_pages() -> int:
+    try:
+        val = int(os.environ.get("ASEO_MAX_IMPORT_PAGES", "40"))
+        return max(1, val)
+    except (TypeError, ValueError):
+        return 40
+
 DEFAULT_RENDER_DPI = 150
 
 SHEET_NUM_RE = re.compile(r"^(?:[A-Z]{1,2}-?\d{1,3}[A-Z]?)$")
@@ -356,10 +365,8 @@ def classify_sheet_type_from_text(norm_upper_text: str) -> SheetType:
     (never relying on Page 1 TOC), with smart fallback clues when main titles use SHX vector strokes.
     """
     t = norm_upper_text
-    if "TABLE OF CONTENTS" in t or "VICINITY MAP" in t or "VICINITY" in t or "EXTERIOR PERSPECTIVE" in t:
+    if "TABLE OF CONTENTS" in t or "EXTERIOR PERSPECTIVE" in t:
         return "cover_toc"
-    if "LOT PLAN" in t or "SITE DEVELOPMENT" in t:
-        return "lot_site"
     if (
         "STRUCTURAL PLAN" in t
         or "STRUCTURAL FLOOR PLAN" in t
@@ -371,6 +378,10 @@ def classify_sheet_type_from_text(norm_upper_text: str) -> SheetType:
         return "structural_plan"
     if "FLOOR PLAN" in t or "ROOF DECK PLAN" in t:
         return "floor_plan"
+    if "VICINITY MAP" in t or "VICINITY" in t:
+        return "cover_toc"
+    if "LOT PLAN" in t or "SITE DEVELOPMENT" in t:
+        return "lot_site"
     if "ROOF PLAN" in t and "ROOF DECK PLAN" not in t:
         return "roof_plan"
     if "CROSS SECTION" in t or "LONGITUDINAL SECTION" in t or "TRANSVERSE SECTION" in t:
@@ -761,6 +772,66 @@ def build_floor_plan_regions(
     ]
 
 
+
+def estimate_raster_skew_deg(png_path: Path, max_skew_deg: float = 5.0) -> float:
+    """
+    Estimate dominant page skew angle in degrees within [-max_skew_deg, +max_skew_deg]
+    for scanned/raster plans using Canny + probabilistic Hough line segments.
+    Returns 0.0 if the page is unskewed (< 0.15 deg) or has insufficient linear structure.
+    """
+    if not png_path.exists():
+        return 0.0
+    img = cv2.imread(str(png_path), cv2.IMREAD_GRAYSCALE)
+    if img is None or img.size == 0:
+        return 0.0
+    h, w = img.shape[:2]
+    # Downscale very large scans for fast skew estimation
+    scale = min(1.0, 1400.0 / max(h, w, 1))
+    if scale < 1.0:
+        img = cv2.resize(img, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+    edges = cv2.Canny(img, 50, 150, apertureSize=3)
+    min_len = max(40, int(min(img.shape[:2]) * 0.08))
+    lines = cv2.HoughLinesP(edges, 1, np.pi / 360.0, threshold=60, minLineLength=min_len, maxLineGap=12)
+    if lines is None or len(lines) < 4:
+        return 0.0
+
+    angles: list[tuple[float, float]] = []
+    for seg in np.asarray(lines).reshape(-1, 4):
+        x1, y1, x2, y2 = map(float, seg)
+        dx, dy = x2 - x1, y2 - y1
+        length = float(np.hypot(dx, dy))
+        if length < min_len:
+            continue
+        ang = float(np.degrees(np.arctan2(dy, dx)))
+        # Normalize near-horizontal to [-45, 45] and near-vertical to [-45, 45]
+        if -45.0 <= ang <= 45.0:
+            dev = ang
+        elif ang > 45.0:
+            dev = ang - 90.0
+        else:
+            dev = ang + 90.0
+        if abs(dev) <= max_skew_deg:
+            angles.append((dev, length))
+
+    if len(angles) < 4:
+        return 0.0
+
+    # Length-weighted median
+    angles.sort(key=lambda pair: pair[0])
+    total_w = sum(w_i for _, w_i in angles)
+    half_w = total_w * 0.5
+    acc = 0.0
+    median_deg = 0.0
+    for deg, w_i in angles:
+        acc += w_i
+        if acc >= half_w:
+            median_deg = deg
+            break
+    if abs(median_deg) < 0.15:
+        return 0.0
+    return round(max(-max_skew_deg, min(max_skew_deg, median_deg)), 2)
+
+
 def inspect_and_render_pdf(
     pdf_path: Path,
     pages_dir: Path,
@@ -781,9 +852,10 @@ def inspect_and_render_pdf(
     try:
         if len(doc) == 0:
             raise InvalidPdfError("PDF document contains no pages.")
-        if len(doc) > 100:
+        max_pages = get_max_import_pages()
+        if len(doc) > max_pages:
             raise InvalidPdfError(
-                f"PDF document has {len(doc)} pages (maximum allowed is 100 pages per import)."
+                f"PDF document has {len(doc)} pages (maximum allowed is {max_pages} pages per import)."
             )
 
         pages: list[PageInfo] = []
@@ -822,6 +894,23 @@ def inspect_and_render_pdf(
                     sheet_title,
                 )
                 regions.extend(page_regions)
+            elif sheet_type in ("elevation", "section"):
+                pad_x = round(width_px * 0.025, 2)
+                pad_y = round(height_px * 0.03, 2)
+                regions.append(
+                    PlanRegion(
+                        region_id=f"reg-p{page_number}-elev-1",
+                        page_number=page_number,
+                        name=sheet_title or ("Elevation" if sheet_type == "elevation" else "Section"),
+                        region_type="elevation",
+                        floor_level="",
+                        x_px=pad_x,
+                        y_px=pad_y,
+                        width_px=round(width_px - 2.0 * pad_x, 2),
+                        height_px=round(height_px * 0.85, 2),
+                        auto_detected=True,
+                    )
+                )
 
             pages.append(
                 PageInfo(
@@ -841,6 +930,7 @@ def inspect_and_render_pdf(
                     sheet_title=sheet_title,
                     sheet_type=sheet_type,
                     viewport_count=viewport_count,
+                    skew_deg=estimate_raster_skew_deg(png_path) if classification in ("scanned", "hybrid") else 0.0,
                 )
             )
         if project_levels:
@@ -889,9 +979,15 @@ def px_to_plan_m(
 
 
 _SCALE_CALLOUT_RE = re.compile(
-    r"(?:SCALE\s*[:=]?\s*)?\b1\s*[:/]\s*(\d{2,3})\s*M?\b",
+    r"(?:SCALE\s*[:=]?\s*)?\b1\s*[:/]\s*(\d{2,4})\s*M?\b",
     re.IGNORECASE,
 )
+_IMPERIAL_SCALE_RE = re.compile(
+    r"(?:SCALE\s*[:=]?\s*)?\b(\d+)\s*/\s*(\d+)\s*(?:\"|IN\.?|'')?\s*=\s*1\s*(?:'|FT\.?)\s*(?:-\s*0\s*(?:\"|IN\.?|'')?)?",
+    re.IGNORECASE,
+)
+_NTS_RE = re.compile(r"\b(?:N\.?T\.?S\.?|NOT\s+TO\s+SCALE)\b", re.IGNORECASE)
+_DIM_TOKEN_RE = re.compile(r"^\s*(\d+(?:\.\d{1,3})?)\s*(?:m|mm)?\s*$", re.IGNORECASE)
 
 
 def detect_scale_callout_from_page(
@@ -900,10 +996,11 @@ def detect_scale_callout_from_page(
     region: PlanRegion | None = None,
 ) -> tuple[int, float, str] | None:
     """
-    Parse metric architectural/structural scale callouts (e.g. 'SCALE: 1:100M', '1:75', '1:50')
-    from embedded PDF text on `page_info` (or `region`) and return:
+    Parse metric (1:20 .. 1:1000) or imperial (e.g. '1/4\" = 1\'-0\"') architectural/structural
+    scale callouts from embedded PDF text on `page_info` (or `region`) and return:
       (scale_denominator, pixels_per_m, matched_text)
-    Returns None if no valid metric scale callout (1:20 .. 1:500) is found.
+    Returns None if the sheet/region is explicitly marked NTS / NOT TO SCALE or no valid
+    scale callout is found.
     """
     if not pdf_path.is_file():
         return None
@@ -913,8 +1010,8 @@ def detect_scale_callout_from_page(
             return None
         page = doc[page_info.page_number - 1]
         blocks = _extract_text_blocks_px(page, page_info.width_px, page_info.height_px)
-        # Prefer matches inside active region first, then full page
         candidates: list[tuple[int, int, str]] = []
+        has_nts_in_scope = False
         for blk in blocks:
             txt = blk.get("norm") or normalize_spaced_text(blk.get("raw", ""))
             if not txt:
@@ -927,21 +1024,140 @@ def detect_scale_callout_from_page(
                     region.x_px <= cx <= (region.x_px + region.width_px)
                     and region.y_px <= cy <= (region.y_px + region.height_px)
                 )
+            if in_reg and _NTS_RE.search(txt):
+                has_nts_in_scope = True
             for m in _SCALE_CALLOUT_RE.finditer(txt):
                 denom = int(m.group(1))
-                if denom < 20 or denom > 500:
+                if denom < 20 or denom > 1000:
                     continue
-                # Priority: explicit "SCALE" keyword + inside region
                 score = (2 if "SCALE" in txt.upper() else 1) + (2 if in_reg else 0)
                 candidates.append((score, denom, m.group(0).strip()))
+            for im in _IMPERIAL_SCALE_RE.finditer(txt):
+                num = int(im.group(1))
+                den = int(im.group(2))
+                if num <= 0 or den <= 0:
+                    continue
+                # inches on paper per 12 inches real -> denominator = 12 * den / num
+                imp_denom = int(round((12.0 * den) / float(num)))
+                if imp_denom < 12 or imp_denom > 1000:
+                    continue
+                score = (2 if "SCALE" in txt.upper() else 1) + (2 if in_reg else 0)
+                candidates.append((score, imp_denom, im.group(0).strip()))
         if not candidates:
+            return None
+        # Reject if NTS is declared and no high-confidence scale callout exists inside the region
+        if has_nts_in_scope and not any(c[0] >= 4 for c in candidates):
             return None
         candidates.sort(key=lambda item: (-item[0], item[1]))
         _, denom, matched = candidates[0]
-        # Exact theoretical pixels per real meter at rendered DPI:
-        # 1 real meter = (1000 / denom) mm on paper = ((1000 / denom) / 25.4) in * dpi px
         dpi = max(float(page_info.dpi or DEFAULT_RENDER_DPI), 72.0)
         pixels_per_m = round(((1000.0 / float(denom)) / 25.4) * dpi, 4)
         return denom, pixels_per_m, matched
+    finally:
+        doc.close()
+
+
+def infer_scale_from_grid_dimensions(
+    pdf_path: Path,
+    page_info: PageInfo,
+    x_grids: list,
+    y_grids: list,
+    callout_ppm: float,
+    region: PlanRegion | None = None,
+) -> tuple[bool, str, float | None]:
+    """
+    Cross-validate a paper-scale `callout_ppm` against embedded numeric bay dimensions
+    between adjacent grid lines to catch 'Fit-to-Paper' PDF print scaling (1.4x-2.0x errors).
+    Returns (verified_by_dimensions, warning_message, inferred_ppm).
+    """
+    if callout_ppm <= 0 or not pdf_path.is_file():
+        return False, "", None
+    if len(x_grids) < 2 and len(y_grids) < 2:
+        return False, "", None
+
+    doc = pymupdf.open(str(pdf_path))
+    try:
+        if page_info.page_number < 1 or page_info.page_number > len(doc):
+            return False, "", None
+        page = doc[page_info.page_number - 1]
+        words = page.get_text("words")
+        dim_tokens: list[tuple[float, float, float]] = []  # (cx, cy, meters)
+        for w in words:
+            raw = str(w[4]).strip().replace(",", "")
+            m = _DIM_TOKEN_RE.match(raw)
+            if not m:
+                continue
+            val = float(m.group(1))
+            # Interpret 1.50..25.00 as meters, 1500..25000 as millimeters
+            if 1.5 <= val <= 25.0 and "." in m.group(1):
+                val_m = val
+            elif 1500.0 <= val <= 25000.0 and "." not in m.group(1):
+                val_m = val / 1000.0
+            else:
+                continue
+            x0, y0, x1, y1 = _to_display_rect_px(w[:4], page, page_info.width_px, page_info.height_px)
+            cx, cy = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+            if region is not None:
+                if not (
+                    region.x_px - 40 <= cx <= region.x_px + region.width_px + 40
+                    and region.y_px - 40 <= cy <= region.y_px + region.height_px + 40
+                ):
+                    continue
+            dim_tokens.append((cx, cy, val_m))
+
+        if not dim_tokens:
+            return False, "", None
+
+        implied_ppms: list[float] = []
+        xs = sorted(x_grids, key=lambda g: g.coord_px)
+        for i in range(len(xs) - 1):
+            g1, g2 = xs[i], xs[i + 1]
+            bay_px = abs(g2.coord_px - g1.coord_px)
+            if bay_px < 20.0:
+                continue
+            mid_x = 0.5 * (g1.coord_px + g2.coord_px)
+            tol_x = max(18.0, bay_px * 0.22)
+            y_lo = min(g1.y1_px, g1.y2_px, g2.y1_px, g2.y2_px) - 90.0
+            y_hi = max(g1.y1_px, g1.y2_px, g2.y1_px, g2.y2_px) + 90.0
+            matched = [
+                val_m for (cx, cy, val_m) in dim_tokens
+                if abs(cx - mid_x) <= tol_x and y_lo <= cy <= y_hi
+            ]
+            if matched:
+                # Pick token closest to callout_ppm if multiple, else median
+                best_m = min(matched, key=lambda vm: abs((bay_px / vm) - callout_ppm))
+                implied_ppms.append(bay_px / best_m)
+
+        ys = sorted(y_grids, key=lambda g: g.coord_px)
+        for i in range(len(ys) - 1):
+            g1, g2 = ys[i], ys[i + 1]
+            bay_px = abs(g2.coord_px - g1.coord_px)
+            if bay_px < 20.0:
+                continue
+            mid_y = 0.5 * (g1.coord_px + g2.coord_px)
+            tol_y = max(18.0, bay_px * 0.22)
+            x_lo = min(g1.x1_px, g1.x2_px, g2.x1_px, g2.x2_px) - 90.0
+            x_hi = max(g1.x1_px, g1.x2_px, g2.x1_px, g2.x2_px) + 90.0
+            matched = [
+                val_m for (cx, cy, val_m) in dim_tokens
+                if abs(cy - mid_y) <= tol_y and x_lo <= cx <= x_hi
+            ]
+            if matched:
+                best_m = min(matched, key=lambda vm: abs((bay_px / vm) - callout_ppm))
+                implied_ppms.append(bay_px / best_m)
+
+        if not implied_ppms:
+            return False, "", None
+        implied_ppms.sort()
+        inferred = round(implied_ppms[len(implied_ppms) // 2], 4)
+        rel_diff = abs(inferred - callout_ppm) / max(callout_ppm, 1e-6)
+        if rel_diff > 0.08:
+            warn = (
+                f"SCALE_MISMATCH_FIT_TO_PAPER: Paper scale callout implies {callout_ppm:.1f} px/m, "
+                f"but grid bay dimensions imply {inferred:.1f} px/m ({rel_diff * 100:.1f}% difference — "
+                f"sheet may be plotted 'Fit to Paper'). Confirm with 2-point calibration."
+            )
+            return False, warn, inferred
+        return True, "", inferred
     finally:
         doc.close()

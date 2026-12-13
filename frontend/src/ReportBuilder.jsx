@@ -290,10 +290,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
         if (cancelled) return;
         const blob = new Blob([buf], { type: "application/pdf" });
         objectUrl = URL.createObjectURL(blob);
-        setPdfPreviewUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return objectUrl;
-        });
+        setPdfPreviewUrl(objectUrl);
       } catch (err) {
         if (!cancelled) {
           setPdfPreviewError(err.message || "Unable to load PDF preview.");
@@ -577,8 +574,8 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
     const elevatedCount = Math.max(0, (fullProject?.levels?.length || 1) - 1);
     const geotechOk =
       elevatedCount < 3 ||
-      (Boolean(signatory.geotech_report_ref.trim()) &&
-        !signatory.geotech_report_ref.toLowerCase().includes("pending"));
+      (Boolean(String(signatory.geotech_report_ref ?? "").trim()) &&
+        !String(signatory.geotech_report_ref ?? "").toLowerCase().includes("pending"));
 
     return [
       { label: "Phases 3, 4 & 6 Design Data Populated", ok: hasPrereqs },
@@ -643,7 +640,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
           >
             Export BOM (CSV)
           </button>
-          <button className="secondary" disabled={busy} onClick={onClose}>
+          <button className="secondary" onClick={onClose}>
             Back to Dashboard
           </button>
         </div>

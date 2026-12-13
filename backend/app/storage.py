@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import sys
+import time
 import tempfile
 import threading
 from .auth import current_user, is_valid_username
@@ -96,9 +98,17 @@ def validate_project_id(project_id: str) -> str:
         raise ValueError("Project ID must be a non-empty string.")
     if ".." in project_id or "/" in project_id or "\\" in project_id or any(ch.isspace() for ch in project_id):
         raise ValueError("Project ID contains invalid path characters or whitespace.")
+    if len(project_id) > 80:
+        raise ValueError("Project ID must be 80 characters or fewer.")
     safe = "".join(ch for ch in project_id if ch.isalnum() or ch in "-_")
     if not safe or safe != project_id:
         raise ValueError("Project ID may contain only letters, numbers, hyphens and underscores.")
+    if safe.upper() in {
+        "CON", "PRN", "AUX", "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }:
+        raise ValueError("Project ID uses a reserved OS device name.")
     return safe
 
 
@@ -127,7 +137,14 @@ def _last_audit_hash(log_path: Path) -> str:
     if not log_path.exists():
         return "GENESIS"
     try:
-        lines = [ln.strip() for ln in log_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        size = log_path.stat().st_size
+        if size == 0:
+            return "GENESIS"
+        read_bytes = min(size, 16384)
+        with log_path.open("rb") as fh:
+            fh.seek(size - read_bytes)
+            chunk = fh.read(read_bytes).decode("utf-8", errors="ignore")
+        lines = [ln.strip() for ln in chunk.splitlines() if ln.strip()]
         if not lines:
             return "GENESIS"
         last = json.loads(lines[-1])
@@ -240,7 +257,19 @@ def atomic_write_bytes(target: Path, data: bytes, prefix: str | None = None) -> 
                     os.fsync(fh.fileno())
                 except OSError:
                     pass
-            os.replace(str(tmp_path), str(target))
+            for attempt in range(6):
+                try:
+                    os.replace(str(tmp_path), str(target))
+                    break
+                except PermissionError:
+                    if attempt == 5:
+                        raise
+                    time.sleep(0.015 * (attempt + 1))
+                except OSError as exc:
+                    if getattr(exc, "winerror", None) in (5, 32) and attempt < 5:
+                        time.sleep(0.015 * (attempt + 1))
+                    else:
+                        raise
             tmp_path = None
         finally:
             if tmp_path is not None and tmp_path.exists():
@@ -456,12 +485,19 @@ def list_projects():
     return items
 
 
-def _handle_remove_readonly(func, path_str, exc_info):
+def _handle_remove_readonly(func, path_str, _exc):
     try:
         os.chmod(path_str, stat.S_IWRITE)
         func(path_str)
     except OSError:
         pass
+
+
+def _rmtree_safe(path: Path) -> None:
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_handle_remove_readonly)
+    else:
+        shutil.rmtree(path, onerror=_handle_remove_readonly)
 
 
 def delete_project(project_id: str) -> dict:
@@ -491,8 +527,17 @@ def delete_project(project_id: str) -> dict:
 
     exports_root = (data_root / "exports").resolve()
     export_files: list[Path] = []
+    other_project_ids = {
+        p.stem for p in projects_base.glob("*.json") if p.stem != safe
+    } if projects_base.exists() else set()
     if exports_root.exists() and exports_root.is_relative_to(data_root):
         for candidate in exports_root.glob(f"{safe}_*"):
+            # Guard against prefix collision (e.g. deleting 'tower' must not delete 'tower_v2_*')
+            if any(
+                oid.startswith(f"{safe}_") and (candidate.name.startswith(f"{oid}_") or candidate.stem == oid)
+                for oid in other_project_ids
+            ):
+                continue
             resolved = candidate.resolve()
             if resolved.is_relative_to(exports_root):
                 export_files.append(resolved)
@@ -515,7 +560,7 @@ def delete_project(project_id: str) -> dict:
 
         for d in scoped_dirs:
             if d.exists():
-                shutil.rmtree(d, onerror=_handle_remove_readonly)
+                _rmtree_safe(d)
 
         for ef in export_files:
             if ef.is_file():
@@ -525,7 +570,7 @@ def delete_project(project_id: str) -> dict:
                 except OSError:
                     pass
             elif ef.is_dir():
-                shutil.rmtree(ef, onerror=_handle_remove_readonly)
+                _rmtree_safe(ef)
                 removed_exports += 1
 
     _append_audit_event("delete_project", safe, {"removed_exports": removed_exports})

@@ -100,24 +100,35 @@ def _find_autocad_core_console() -> str | None:
     return which_ac
 
 
-def _find_libredwg() -> str | None:
+IMPORT_INSTALL_HINT = (
+    "Native .dwg import requires a local DWG-to-DXF converter binary. "
+    "Install the free ODA File Converter (https://www.opendesign.com/guestfiles/oda_file_converter) "
+    "or set ODA_FILE_CONVERTER_PATH, or install LibreDWG (dwg2dxf). "
+    "Alternatively, save/export your drawing as .dxf (R2010–R2018) in AutoCAD and upload the .dxf directly."
+)
+
+
+def _find_libredwg(direction: str = "export") -> str | None:
+    if direction == "import":
+        return shutil.which("dwg2dxf") or shutil.which("dwg2dxf.exe")
     return shutil.which("dxf2dwg") or shutil.which("dxf2dwg.exe")
 
 
-def detect_dwg_converter() -> dict:
+def detect_dwg_converter(direction: str = "export") -> dict:
     """
-    Detect an available DXF -> binary DWG converter in priority order:
+    Detect an available DWG converter in priority order:
       1. ODA File Converter (ezdxf.addons.odafc)
       2. AutoCAD Core Console (accoreconsole.exe)
-      3. LibreDWG (dxf2dwg)
+      3. LibreDWG (dwg2dxf for import, dxf2dwg for export)
     """
+    hint = IMPORT_INSTALL_HINT if direction == "import" else INSTALL_HINT
     oda = _find_oda_executable()
     if oda:
         return {
             "available": True,
             "backend": "oda_file_converter",
             "executable_path": oda,
-            "install_hint": INSTALL_HINT,
+            "install_hint": hint,
         }
 
     accore = _find_autocad_core_console()
@@ -126,23 +137,23 @@ def detect_dwg_converter() -> dict:
             "available": True,
             "backend": "autocad_core_console",
             "executable_path": accore,
-            "install_hint": INSTALL_HINT,
+            "install_hint": hint,
         }
 
-    ldwg = _find_libredwg()
+    ldwg = _find_libredwg(direction=direction)
     if ldwg:
         return {
             "available": True,
             "backend": "libredwg",
             "executable_path": ldwg,
-            "install_hint": INSTALL_HINT,
+            "install_hint": hint,
         }
 
     return {
         "available": False,
         "backend": None,
         "executable_path": None,
-        "install_hint": INSTALL_HINT,
+        "install_hint": hint,
     }
 
 
@@ -155,7 +166,7 @@ def convert_dxf_to_dwg(dxf_bytes: bytes, dwg_version: str = "ACAD2013") -> bytes
     backend = info["backend"]
     exe_path = info["executable_path"]
 
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         tmp = Path(tmpdir)
         in_dxf = tmp / "input_plans.dxf"
         out_dwg = tmp / "output_plans.dwg"
@@ -165,10 +176,17 @@ def convert_dxf_to_dwg(dxf_bytes: bytes, dwg_version: str = "ACAD2013") -> bytes
             _odafc = _get_odafc()
 
             oda_ver = _ODA_VERSION_MAP.get(dwg_version, "R2013")
-            if exe_path and os.name == "nt" and Path(exe_path).is_file():
-                _odafc.win_exec_path = exe_path
-            elif exe_path and os.name != "nt" and Path(exe_path).is_file():
-                _odafc.unix_exec_path = exe_path
+            if exe_path and Path(exe_path).is_file():
+                try:
+                    import ezdxf as _ezdxf
+                    opt_key = "win_exec_path" if os.name == "nt" else "unix_exec_path"
+                    _ezdxf.options.set("odafc-addon", opt_key, exe_path)
+                except Exception:
+                    pass
+                if os.name == "nt":
+                    _odafc.win_exec_path = exe_path
+                else:
+                    _odafc.unix_exec_path = exe_path
             try:
                 _odafc.convert(str(in_dxf), str(out_dwg), version=oda_ver, replace=True)
             except Exception as exc:
@@ -218,14 +236,17 @@ def convert_dxf_to_dwg(dxf_bytes: bytes, dwg_version: str = "ACAD2013") -> bytes
 
 def convert_dwg_to_dxf(dwg_bytes: bytes) -> bytes:
     """Convert binary AutoCAD .dwg bytes into R2010 UTF-8 .dxf bytes using local converter."""
-    info = detect_dwg_converter()
+    try:
+        info = detect_dwg_converter(direction="import")
+    except TypeError:
+        info = detect_dwg_converter()
     if not info["available"] or not info["backend"]:
         raise DwgConverterUnavailableError(info["install_hint"])
 
     backend = info["backend"]
     exe_path = info["executable_path"]
 
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         tmp = Path(tmpdir)
         in_dwg = tmp / "input_plan.dwg"
         out_dxf = tmp / "output_plan.dxf"
@@ -234,10 +255,17 @@ def convert_dwg_to_dxf(dwg_bytes: bytes) -> bytes:
         if backend == "oda_file_converter":
             _odafc = _get_odafc()
 
-            if exe_path and os.name == "nt" and Path(exe_path).is_file():
-                _odafc.win_exec_path = exe_path
-            elif exe_path and os.name != "nt" and Path(exe_path).is_file():
-                _odafc.unix_exec_path = exe_path
+            if exe_path and Path(exe_path).is_file():
+                try:
+                    import ezdxf as _ezdxf
+                    opt_key = "win_exec_path" if os.name == "nt" else "unix_exec_path"
+                    _ezdxf.options.set("odafc-addon", opt_key, exe_path)
+                except Exception:
+                    pass
+                if os.name == "nt":
+                    _odafc.win_exec_path = exe_path
+                else:
+                    _odafc.unix_exec_path = exe_path
             try:
                 _odafc.convert(str(in_dwg), str(out_dxf), version="R2010", replace=True)
             except Exception as exc:

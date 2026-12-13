@@ -143,8 +143,9 @@ def auto_size_members(
             sections.append(sec)
             section_ids_seen.add(sec.section_id)
 
-    def calc_beam_dims(length_m: float, min_h: float, min_b: float) -> tuple[float, float]:
-        h = _round_up(max(min_h, (length_m * 1000.0) / opts.beam_span_depth_ratio), inc)
+    def calc_beam_dims(length_m: float, min_h: float, min_b: float, span_depth_ratio: float | None = None) -> tuple[float, float]:
+        ratio = span_depth_ratio if span_depth_ratio is not None else opts.beam_span_depth_ratio
+        h = _round_up(max(min_h, (length_m * 1000.0) / ratio), inc)
         req_b = max(min_b, 0.5 * h)
         if opts.seismic_smrf_zone4:
             req_b = max(req_b, 0.30 * h)
@@ -156,7 +157,15 @@ def auto_size_members(
     ]
     min_b_primary = 250.0 if opts.seismic_smrf_zone4 else 200.0
     min_h_primary = 400.0 if (opts.seismic_smrf_zone4 and num_stories >= 2) else 350.0
-    beam_dim_map = {m.member_id: calc_beam_dims(m.length_m, min_h_primary, min_b_primary) for m in primary_beams}
+    beam_dim_map = {
+        m.member_id: calc_beam_dims(
+            m.length_m,
+            min_h_primary,
+            min_b_primary,
+            span_depth_ratio=min(opts.beam_span_depth_ratio, 8.0) if m.member_type == "cantilever_beam" else None,
+        )
+        for m in primary_beams
+    }
     framing_beams_by_node: dict[int, list[tuple[float, float]]] = {}
     for m in primary_beams:
         dims_bh = beam_dim_map[m.member_id]

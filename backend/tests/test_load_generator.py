@@ -150,9 +150,9 @@ def test_nscp_seismic_coefficients_bounds_and_story_force_summation(isolated_env
     lg = gen.json()
     ss = lg["seismic_summary"]
 
-    # Height from B1 (-2.8m) to ROOF (9.0m) = 11.8 m
-    assert ss["building_height_m"] == pytest.approx(11.8, abs=1e-3)
-    expected_t = 0.0731 * (11.8 ** 0.75)
+    # Height from seismic base at grade (0.0m, above below-grade B1 -2.8m) to ROOF (9.0m) = 9.0 m per NSCP 2015 §208.5.2.2
+    assert ss["building_height_m"] == pytest.approx(9.0, abs=1e-3)
+    expected_t = 0.0731 * (9.0 ** 0.75)
     assert ss["period_t_sec"] == pytest.approx(expected_t, abs=1e-3)
     assert ss["total_seismic_weight_kn"] > 0.0
 
@@ -261,8 +261,8 @@ def test_wind_scaling_v_squared_and_kzt_and_combo_vertical_ev(isolated_env):
     pid = "P5-WIND"
     _setup_sized_project(client, pid)
 
-    # Kz sanity check per NSCP 2015 Table 207B.3-1 at z <= 4.5 m
-    assert compute_wind_kz(4.0, "B") == pytest.approx(0.57, abs=0.01)
+    # Kz sanity check per NSCP 2015 Table 207B.3-1 Case 2 (MWFRS) Exposure B at z <= 9.144 m -> 0.70
+    assert compute_wind_kz(4.0, "B") == pytest.approx(0.70, abs=0.01)
     assert compute_wind_kz(4.0, "C") == pytest.approx(0.85, abs=0.01)
     assert compute_wind_kz(4.0, "D") == pytest.approx(1.03, abs=0.01)
 

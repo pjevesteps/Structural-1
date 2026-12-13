@@ -85,15 +85,6 @@ app = FastAPI(title="AI Structural Engineering Office", version="1.2.0", lifespa
 
 
 @app.middleware("http")
-async def _security_headers_middleware(request: Request, call_next):
-    response = await call_next(request)
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    return response
-
-
-@app.middleware("http")
 async def _beta_auth_middleware(request: Request, call_next):
     if not is_auth_enabled():
         return await call_next(request)
@@ -133,6 +124,15 @@ async def _beta_auth_middleware(request: Request, call_next):
         current_user.reset(token)
 
 
+@app.middleware("http")
+async def _security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
+
+
 # Register CORSMiddleware AFTER auth middleware so CORSMiddleware is outermost
 # and 401 responses still include valid CORS headers.
 app.add_middleware(
@@ -150,6 +150,13 @@ app.include_router(design_router)
 app.include_router(reports_router)
 app.include_router(cad_router)
 app.include_router(verification_router)
+
+
+@app.exception_handler(Exception)
+async def _global_exception_handler(_request: Request, exc: Exception):
+    import logging
+    logging.getLogger(__name__).exception("Unhandled application error: %s", exc)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error."})
 
 
 class LoginRequest(BaseModel):
@@ -251,6 +258,9 @@ def create_project(project: ProjectState):
         project.structural_model.engineer_approved = existing.structural_model.engineer_approved
         project.member_sizing.engineer_approved = existing.member_sizing.engineer_approved
         project.load_generation.engineer_approved = existing.load_generation.engineer_approved
+        if existing.analysis_design.engineer_approved:
+            # Preserve server-verified analysis_design outputs & approval metadata verbatim
+            project.analysis_design = existing.analysis_design.model_copy(deep=True)
         project.analysis_design.engineer_approved = existing.analysis_design.engineer_approved
         project.analysis_design.approved_at = existing.analysis_design.approved_at
         project.analysis_design.approved_by = existing.analysis_design.approved_by
@@ -345,6 +355,13 @@ async def upload_cad_plan_alias(project_id: str, file: UploadFile = File(...)):
     from .pdf_importer import cad_importer as pdf_cad_importer
     from .security import MAX_CAD_UPLOAD_BYTES, read_upload_limited
 
+    try:
+        load_project(project_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
     safe_name, content = await read_upload_limited(
         file,
         MAX_CAD_UPLOAD_BYTES,
@@ -352,7 +369,8 @@ async def upload_cad_plan_alias(project_id: str, file: UploadFile = File(...)):
         fallback_name="plan.dxf",
     )
     try:
-        return pdf_cad_importer.upload_cad_plan(project_id, safe_name, content)
+        from starlette.concurrency import run_in_threadpool
+        return await run_in_threadpool(pdf_cad_importer.upload_cad_plan, project_id, safe_name, content)
     except Exception as exc:
         raise _handle_pdf_error(exc)
 
@@ -389,6 +407,10 @@ def restore_project_revision(project_id: str, revision_id: str):
         restored = restore_revision_snapshot(p, revision_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    # Restored snapshots require fresh engineer verification/sign-off
+    clear_design_approval(restored.analysis_design)
     save_project(restored)
     return restored
 
@@ -422,9 +444,12 @@ if FRONTEND_DIST.is_dir():
         if full_path == "api" or full_path.startswith("api/"):
             raise HTTPException(status_code=404, detail="API endpoint not found.")
         if full_path:
-            candidate = (FRONTEND_DIST / full_path).resolve()
-            if candidate.is_relative_to(FRONTEND_DIST) and candidate.is_file():
-                return FileResponse(candidate)
+            try:
+                candidate = (FRONTEND_DIST / full_path).resolve()
+                if candidate.is_relative_to(FRONTEND_DIST) and candidate.is_file():
+                    return FileResponse(candidate)
+            except (OSError, ValueError):
+                pass
         index_html = FRONTEND_DIST / "index.html"
         if index_html.is_file():
             return FileResponse(index_html)

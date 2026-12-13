@@ -302,7 +302,7 @@ function CrossSectionBlueprint({ entity, data }) {
           <circle key={i} cx={x0 + 16 + i * 20.5} cy={y0 + fh - 13} r="2.4" fill="#4ade80" />
         ))}
         <text x={cx} y={y0 + fh + 16} textAnchor="middle" fill="#94a3b8" fontSize="10">
-          B×L = {data.b_m.toFixed(2)} × {data.l_m.toFixed(2)} m · t = {data.thickness_mm.toFixed(0)} mm
+          B×L = {Number(data.b_m ?? 0).toFixed(2)} × {Number(data.l_m ?? 0).toFixed(2)} m · t = {Number(data.thickness_mm ?? 0).toFixed(0)} mm
         </text>
         <text x={cx} y={14} textAnchor="middle" fill="#cbd5e1" fontSize="10" fontWeight="600">
           FOOTING {data.footing_tag} (N{data.node_id}) · {data.bottom_bars_x}
@@ -447,7 +447,7 @@ function DcrBar({ label, value, limit = 1.0, invert = false }) {
     <div className="pdv-dcr-row">
       <div className="pdv-dcr-labels">
         <span>{label}</span>
-        <strong style={{ color }}>{value.toFixed(2)}</strong>
+        <strong style={{ color }}>{Number(value ?? 0).toFixed(2)}</strong>
       </div>
       <div className="pdv-dcr-track">
         <div className="pdv-dcr-fill" style={{ width: `${pct}%`, background: color }} />
@@ -591,8 +591,17 @@ export default function PostDesignViewer({
     ) {
       return;
     }
-    const id = setInterval(() => setPulsePhase((p) => (p + 1) % 20), 140);
-    return () => clearInterval(id);
+    let rafId = 0;
+    let lastTick = 0;
+    const tick = (now) => {
+      if (now - lastTick >= 140) {
+        lastTick = now;
+        setPulsePhase((p) => (p + 1) % 20);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
   }, [clashNodeSet.size, collapsed, layoutMode]);
 
   // Attach non-passive wheel listener & ResizeObserver on 3D canvas
@@ -1205,8 +1214,31 @@ export default function PostDesignViewer({
       if (canvasRef.current && layoutMode !== "2d") {
         dataUrl = canvasRef.current.toDataURL("image/png");
       } else if (svg2dRef.current) {
-        const xml = new XMLSerializer().serializeToString(svg2dRef.current);
-        dataUrl = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(xml)))}`;
+        const svgEl = svg2dRef.current;
+        const xml = new XMLSerializer().serializeToString(svgEl);
+        const svgDataUrl = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(xml)))}`;
+        // Rasterize 2D SVG onto an offscreen PNG canvas so DOCX/PDF reports render it natively
+        try {
+          const rect = svgEl.getBoundingClientRect();
+          const w = Math.max(800, Math.round(rect.width || 1000));
+          const h = Math.max(500, Math.round(rect.height || 640));
+          const img = new Image();
+          await new Promise((resolve, reject) => {
+            img.onload = resolve;
+            img.onerror = reject;
+            img.src = svgDataUrl;
+          });
+          const off = document.createElement("canvas");
+          off.width = w;
+          off.height = h;
+          const ctx2 = off.getContext("2d");
+          ctx2.fillStyle = "#0b1220";
+          ctx2.fillRect(0, 0, w, h);
+          ctx2.drawImage(img, 0, 0, w, h);
+          dataUrl = off.toDataURL("image/png");
+        } catch {
+          dataUrl = svgDataUrl;
+        }
       }
       if (!dataUrl) throw new Error("No active viewport image available to capture.");
       const res = await fetch(`/api/projects/${pid}/design/pin-snapshot`, {
@@ -1214,7 +1246,7 @@ export default function PostDesignViewer({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: `Design Studio (${layoutMode.toUpperCase()} · ${overlayMode.toUpperCase()})`,
-          caption: `Max Beam DCR ${summary.maxBeam.toFixed(2)}, Max Col DCR ${summary.maxCol.toFixed(2)}, Max Ftg DCR ${summary.maxFtg.toFixed(2)}`,
+          caption: `Max Beam DCR ${Number(summary.maxBeam ?? 0).toFixed(2)}, Max Col DCR ${Number(summary.maxCol ?? 0).toFixed(2)}, Max Ftg DCR ${Number(summary.maxFtg ?? 0).toFixed(2)}`,
           image_data_url: dataUrl,
         }),
       });

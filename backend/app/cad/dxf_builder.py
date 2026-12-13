@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from html import escape as xml_escape
 import io
 import math
+import re
 import zipfile
 
 import ezdxf
@@ -2363,7 +2364,7 @@ def build_sheets_zip(
             single_doc, _, _ = _build_dxf_for_sheet_configs(project, opts, [scfg], profile=profile)
             s_io = io.StringIO()
             single_doc.write(s_io)
-            safe_sno = scfg.sheet_no.replace("/", "-").replace(" ", "_")
+            safe_sno = re.sub(r'[\\/:*?"<>|\s]+', "_", scfg.sheet_no).strip("_.") or "SHEET"
             zf.writestr(f"{pid}_{safe_sno}.dxf", s_io.getvalue().encode("utf-8"))
     return buf.getvalue()
 

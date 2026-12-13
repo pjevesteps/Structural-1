@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import hashlib
 import io
 import math
+from pathlib import Path
 import re
 from uuid import uuid4
 
@@ -220,6 +221,11 @@ def _parse_dxf_document(
             eff_layer = parent_layer if (parent_layer and ent_layer == "0") else ent_layer
             if et == "INSERT" and depth < 4:
                 try:
+                    for attrib in getattr(ent, "attribs", []):
+                        yield attrib, eff_layer
+                except Exception:
+                    pass
+                try:
                     yield from _iter_entities(ent.virtual_entities(), parent_layer=eff_layer, depth=depth + 1)
                 except Exception:
                     continue
@@ -228,7 +234,7 @@ def _parse_dxf_document(
 
     for ent, layer in _iter_entities(doc.modelspace()):
         et = ent.dxftype()
-        if et not in ("LINE", "LWPOLYLINE", "POLYLINE", "ARC", "SPLINE", "HATCH", "CIRCLE", "TEXT", "MTEXT"):
+        if et not in ("LINE", "LWPOLYLINE", "POLYLINE", "ARC", "SPLINE", "HATCH", "SOLID", "CIRCLE", "TEXT", "MTEXT", "ATTRIB"):
             continue
         layer_up = layer.upper()
         layer_counts[layer] = layer_counts.get(layer, 0) + 1
@@ -316,11 +322,22 @@ def _parse_dxf_document(
                     "layer_up": layer_up,
                 }
             )
-        elif et in ("TEXT", "MTEXT"):
-            txt = (ent.dxf.text if et == "TEXT" else ent.plain_text()).strip()
+        elif et == "SOLID":
+            try:
+                vtx = [
+                    (ent.dxf.vtx0.x * u2m, ent.dxf.vtx0.y * u2m),
+                    (ent.dxf.vtx1.x * u2m, ent.dxf.vtx1.y * u2m),
+                    (ent.dxf.vtx3.x * u2m, ent.dxf.vtx3.y * u2m),
+                    (ent.dxf.vtx2.x * u2m, ent.dxf.vtx2.y * u2m),
+                ]
+                polys_m.append({"pts": vtx, "closed": True, "layer": layer, "layer_up": layer_up, "hatched": True})
+            except Exception:
+                pass
+        elif et in ("TEXT", "MTEXT", "ATTRIB"):
+            txt = (ent.dxf.text if et in ("TEXT", "ATTRIB") else ent.plain_text()).strip()
             if not txt:
                 continue
-            if et == "TEXT":
+            if et in ("TEXT", "ATTRIB"):
                 align, p1, p2 = ent.get_placement()
                 pt = p2 if (p2 is not None and align.name != "LEFT") else p1
             else:
@@ -514,8 +531,18 @@ def upload_cad_plan(project_id: str, filename: str, raw_bytes: bytes) -> ImportD
         raise ValueError("Unsupported CAD format. Upload an AutoCAD .dxf or .dwg file.")
 
     try:
-        dxf_text = dxf_bytes.decode("utf-8", errors="replace")
-        doc = ezdxf.read(io.StringIO(dxf_text))
+        if dxf_bytes.startswith(b"AutoCAD Binary DXF"):
+            import tempfile
+            with tempfile.NamedTemporaryFile(suffix=".dxf", delete=False) as tf:
+                tf.write(dxf_bytes)
+                tmp_dxf = Path(tf.name)
+            try:
+                doc = ezdxf.readfile(str(tmp_dxf))
+            finally:
+                tmp_dxf.unlink(missing_ok=True)
+        else:
+            dxf_text = dxf_bytes.decode("utf-8", errors="replace")
+            doc = ezdxf.read(io.StringIO(dxf_text))
     except Exception as exc:
         raise ValueError(f"Could not parse DXF file: {exc}") from exc
 
@@ -668,6 +695,18 @@ def upload_cad_plan(project_id: str, filename: str, raw_bytes: bytes) -> ImportD
                             "depth_mm": round(h_m * 1000.0, 1),
                         }
                     )
+
+    # Also extract circular RC columns on column layers (mapped to square-equivalent width_mm = depth_mm = D)
+    for ci in circles_m:
+        lup = ci["layer_up"]
+        if "COL" not in lup:
+            continue
+        diam_m = 2.0 * ci["r"]
+        if 0.20 <= diam_m <= 1.50:
+            cx_m, cy_m = ci["cx"], ci["cy"]
+            if not any(math.hypot(c["x_m"] - cx_m, c["y_m"] - cy_m) < 0.18 for c in extracted_columns):
+                d_mm = round(diam_m * 1000.0, 1)
+                extracted_columns.append({"x_m": cx_m, "y_m": cy_m, "width_mm": d_mm, "depth_mm": d_mm})
 
     if extracted_x_grids and extracted_y_grids:
         origin_x_m = min(g["coord_raw_m"] for g in extracted_x_grids)
@@ -907,12 +946,18 @@ def update_cad_layers(
         )
 
     try:
-        dxf_text = dxf_path.read_text(encoding="utf-8", errors="replace")
-        doc = ezdxf.read(io.StringIO(dxf_text))
-    except Exception as exc:
-        raise ValueError(f"Could not parse stored DXF file: {exc}") from exc
+        doc = ezdxf.readfile(str(dxf_path))
+    except Exception:
+        try:
+            dxf_text = dxf_path.read_text(encoding="utf-8", errors="replace")
+            doc = ezdxf.read(io.StringIO(dxf_text))
+        except Exception as exc:
+            raise ValueError(f"Could not parse stored DXF file: {exc}") from exc
 
     _, u2m = _detect_unit_and_scale(doc)
+    _unit_scale_map = {"mm": 0.001, "cm": 0.01, "m": 1.0, "in": 0.0254, "ft": 0.3048}
+    if state.detected_cad_unit in _unit_scale_map:
+        u2m = _unit_scale_map[state.detected_cad_unit]
     full_bounds_m, all_lines_m, all_polys_m, all_circles_m, all_texts_m, fresh_layers = _parse_dxf_document(doc, u2m)
 
     selected_set = set(req.selected_layers)

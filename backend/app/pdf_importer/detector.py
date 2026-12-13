@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 import math
 from math import hypot
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 import re
 
@@ -13,6 +14,7 @@ from .inspector import px_to_plan_m
 from .schemas import (
     BeamCandidate,
     ColumnCandidate,
+    DetectedChbWall,
     DetectedLevel,
     DetectedOpening,
     DetectionMethod,
@@ -20,6 +22,7 @@ from .schemas import (
     GridCandidate,
     PageInfo,
     PlanRegion,
+    Point2D,
     PointPx,
     ReviewStatus,
     ScaleCalibration,
@@ -106,6 +109,8 @@ class DetectionOutput:
     columns: list[ColumnCandidate]
     beams: list[BeamCandidate] = field(default_factory=list)
     openings: list[DetectedOpening] = field(default_factory=list)
+    chb_walls: list[DetectedChbWall] = field(default_factory=list)
+    diagnostics: dict[str, Any] = field(default_factory=dict)
     notice: str | None = None
 
 
@@ -168,6 +173,32 @@ def _exclude_region_boxes(exclude_regions: list[PlanRegion] | None) -> list[tupl
         (float(r.x_px), float(r.y_px), float(r.x_px + r.width_px), float(r.y_px + r.height_px))
         for r in exclude_regions
     ]
+
+
+class PageCoordinateTransform:
+    """Single source of truth for mapping PyMuPDF unrotated page geometry to display pixels."""
+
+    def __init__(self, page: pymupdf.Page, page_info: PageInfo) -> None:
+        self.rot_mat = page.rotation_matrix
+        self.ox = float(page.rect.x0)
+        self.oy = float(page.rect.y0)
+        self.sx = page_info.width_px / max(page.rect.width, 1e-6)
+        self.sy = page_info.height_px / max(page.rect.height, 1e-6)
+
+    def point_to_px(self, pt: pymupdf.Point) -> tuple[float, float]:
+        p = pt * self.rot_mat
+        return (float(p.x) - self.ox) * self.sx, (float(p.y) - self.oy) * self.sy
+
+    def rect_to_px(self, rect: pymupdf.Rect) -> tuple[float, float, float, float]:
+        r = rect * self.rot_mat
+        x0 = (float(r.x0) - self.ox) * self.sx
+        y0 = (float(r.y0) - self.oy) * self.sy
+        x1 = (float(r.x1) - self.ox) * self.sx
+        y1 = (float(r.y1) - self.oy) * self.sy
+        return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
+
+    def bbox_to_px(self, x0: float, y0: float, x1: float, y1: float) -> tuple[float, float, float, float]:
+        return self.rect_to_px(pymupdf.Rect(float(x0), float(y0), float(x1), float(y1)))
 
 
 def _point_in_any_box(x: float, y: float, boxes: list[tuple[float, float, float, float]]) -> bool:
@@ -375,50 +406,6 @@ def _find_grid_label(
     if best_idx is not None:
         used_word_indices.add(best_idx)
     return best_label
-
-
-def _deduplicate_boxes(boxes: list[dict]) -> list[dict]:
-    """Merge overlapping/concentric rectangle detections (e.g. stroke + fill of same column)."""
-    if not boxes:
-        return []
-    ordered = sorted(boxes, key=lambda b: (not b.get("filled", False), -(b["w"] * b["h"])))
-    kept: list[dict] = []
-    for box in ordered:
-        merged = False
-        for existing in kept:
-            dist = hypot(box["cx"] - existing["cx"], box["cy"] - existing["cy"])
-            tol = max(max(box["w"], box["h"]), max(existing["w"], existing["h"])) * 0.65
-            if dist <= max(tol, 8.0):
-                existing["filled"] = existing.get("filled", False) or box.get("filled", False)
-                merged = True
-                break
-        if not merged:
-            kept.append(dict(box))
-    return kept
-
-
-def _assign_grid_ref(
-    x_px: float,
-    y_px: float,
-    grids: list[GridCandidate],
-    tol_px: float,
-) -> tuple[str, bool]:
-    x_grids = [g for g in grids if g.axis == "x"]
-    y_grids = [g for g in grids if g.axis == "y"]
-
-    nearest_x = min(x_grids, key=lambda g: abs(g.coord_px - x_px), default=None)
-    nearest_y = min(y_grids, key=lambda g: abs(g.coord_px - y_px), default=None)
-
-    x_hit = nearest_x if (nearest_x and abs(nearest_x.coord_px - x_px) <= tol_px) else None
-    y_hit = nearest_y if (nearest_y and abs(nearest_y.coord_px - y_px) <= tol_px) else None
-
-    if x_hit and y_hit:
-        return f"{y_hit.label}-{x_hit.label}", True
-    if y_hit:
-        return y_hit.label, False
-    if x_hit:
-        return x_hit.label, False
-    return "", False
 
 
 def _extract_rect_from_drawing(
@@ -788,14 +775,13 @@ def _detect_dark_columns_raster_200dpi_numpy(
         return []
 
     crop = img200[ry0:ry1, rx0:rx1]
-    # Dark pixels (solid black or dense dark hatch)
-    dark_mask = crop < 100
-    # Pure-NumPy 3x3 morphological opening strips thin 1-2px walls/gridlines while preserving solid blobs
-    opened = _numpy_dilate_3x3(_numpy_erode_3x3(dark_mask))
+    # Dark pixels (solid black or dense dark hatch) -> fast OpenCV 3x3 opening + connectedComponentsWithStats
+    dark_u8 = (crop < 100).astype(np.uint8) * 255
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+    opened = cv2.morphologyEx(dark_u8, cv2.MORPH_OPEN, kernel)
 
-    ch, cw = opened.shape
-    ys_fg, xs_fg = np.nonzero(opened)
-    if ys_fg.size == 0:
+    num_labels, _, stats, _ = cv2.connectedComponentsWithStats(opened, connectivity=4)
+    if num_labels <= 1:
         return []
 
     # Size thresholds at 200 DPI
@@ -809,40 +795,16 @@ def _detect_dark_columns_raster_200dpi_numpy(
         max_px200 = 45.0 * pt_to_200
 
     max_aspect = max(3.0, float(opts.column_max_aspect_ratio))
-    visited = np.zeros((ch, cw), dtype=bool)
     results: list[dict] = []
 
-    for start_y, start_x in zip(ys_fg.tolist(), xs_fg.tolist()):
-        if visited[start_y, start_x]:
-            continue
-        stack = [(start_y, start_x)]
-        visited[start_y, start_x] = True
-        min_x = max_x = start_x
-        min_y = max_y = start_y
-        area = 0
-        while stack:
-            cy_i, cx_i = stack.pop()
-            area += 1
-            if cx_i < min_x:
-                min_x = cx_i
-            if cx_i > max_x:
-                max_x = cx_i
-            if cy_i < min_y:
-                min_y = cy_i
-            if cy_i > max_y:
-                max_y = cy_i
-            for ny, nx in (
-                (cy_i - 1, cx_i),
-                (cy_i + 1, cx_i),
-                (cy_i, cx_i - 1),
-                (cy_i, cx_i + 1),
-            ):
-                if 0 <= ny < ch and 0 <= nx < cw and opened[ny, nx] and not visited[ny, nx]:
-                    visited[ny, nx] = True
-                    stack.append((ny, nx))
-
-        bw200 = float(max_x - min_x + 1)
-        bh200 = float(max_y - min_y + 1)
+    for lbl in range(1, num_labels):
+        min_x = int(stats[lbl, cv2.CC_STAT_LEFT])
+        min_y = int(stats[lbl, cv2.CC_STAT_TOP])
+        bw200 = float(stats[lbl, cv2.CC_STAT_WIDTH])
+        bh200 = float(stats[lbl, cv2.CC_STAT_HEIGHT])
+        max_x = min_x + int(bw200) - 1
+        max_y = min_y + int(bh200) - 1
+        area = int(stats[lbl, cv2.CC_STAT_AREA])
         if not (min_px200 <= bw200 <= max_px200 and min_px200 <= bh200 <= max_px200):
             continue
         aspect = max(bw200, bh200) / max(min(bw200, bh200), 1e-6)
@@ -1175,10 +1137,21 @@ def detect_shaded_hatched_columns(
                             )
 
                 # 1c. Merge touching dark fill sub-shapes (e.g., split AutoCAD SOLID triangles within 2 pt)
-                if dark_fill_subshapes and (
-                    opts.column_fill_mode == "any_filled"
-                    or (opts.column_fill_mode == "shaded_or_hatched" and len(verified) < 2)
-                ):
+                if dark_fill_subshapes and opts.column_fill_mode in ("any_filled", "shaded_or_hatched"):
+                    # In shaded_or_hatched mode when >= 2 shaded/hatched columns already exist,
+                    # gate dark fills to grid-intersection proximity so off-grid pitch-black icons
+                    # (e.g., stoves/fixtures) stay rejected while on-grid solid-black RC columns pass.
+                    require_grid_for_dark = (
+                        opts.column_fill_mode == "shaded_or_hatched" and len(verified) >= 2
+                    )
+                    dark_grid_tol = (
+                        max(0.25 * effective_ppm, 12.0)
+                        if effective_ppm
+                        else 18.0
+                    )
+                    _grids = grids or []
+                    xg_coords = [g.coord_px for g in _grids if g.axis == "x"]
+                    yg_coords = [g.coord_px for g in _grids if g.axis == "y"]
                     merged_dark = _merge_touching_boxes(dark_fill_subshapes, tol_px=2.0 * pt_to_px)
                     for x0, y0, x1, y1 in merged_dark:
                         w = x1 - x0
@@ -1191,6 +1164,11 @@ def detect_shaded_hatched_columns(
                         cx, cy = (x0 + x1) * 0.5, (y0 + y1) * 0.5
                         if not (bx0 <= cx <= bx1 and by0 <= cy <= by1) or cy >= title_block_y:
                             continue
+                        if require_grid_for_dark:
+                            near_x = any(abs(cx - gx) <= dark_grid_tol for gx in xg_coords)
+                            near_y = any(abs(cy - gy) <= dark_grid_tol for gy in yg_coords)
+                            if not (near_x and near_y):
+                                continue
                         if margin_ratio > 0.0 and _in_outer_border_margin("x", cx, y0, y1, bounds, margin_ratio):
                             continue
                         if _overlaps_text_boxes(x0, y0, x1, y1, text_boxes):
@@ -1250,24 +1228,23 @@ def detect_shaded_hatched_columns(
 
             bx, by, bw_box, bh_box = cv2.boundingRect(cnt)
             bw_f, bh_f = float(bw_box), float(bh_box)
-            if not (min_px <= bw_f <= max_px and min_px <= bh_f <= max_px):
-                continue
 
             (cx_l, cy_l), (rw, rh), _ = cv2.minAreaRect(cnt)
             rw, rh = float(rw), float(rh)
             if rw <= 0.0 or rh <= 0.0:
                 continue
+            # Use oriented minAreaRect dimensions so 45-deg rotated columns are not clipped by AABB
             if not (min_px <= rw <= max_px and min_px <= rh <= max_px):
                 continue
+            if bw_f > max_px * 1.45 or bh_f > max_px * 1.45:
+                continue
 
-            aspect = max(bw_f, bh_f) / max(min(bw_f, bh_f), 1e-6)
+            aspect = max(rw, rh) / max(min(rw, rh), 1e-6)
             if aspect > opts.column_max_aspect_ratio:
                 continue
 
             rectangularity = area / max(bw_f * bh_f, 1.0)
             min_area_rect_ratio = area / max(rw * rh, 1.0)
-            if max(rectangularity, min_area_rect_ratio) < min_rect_ratio:
-                continue
 
             hull = cv2.convexHull(cnt)
             hull_area = float(cv2.contourArea(hull))
@@ -1280,9 +1257,19 @@ def detect_shaded_hatched_columns(
                 continue
             approx = cv2.approxPolyDP(cnt, 0.03 * peri, True)
             circularity = (4.0 * np.pi * area) / max(peri * peri, 1e-6)
-            # Reject circles/hexagons/grid bubbles while tolerating tiny 1-2px corner notches on squares
-            if len(approx) > 6 or (circularity > 0.855 and len(approx) > 4):
-                continue
+            is_circular_col = (
+                opts.detect_circular_columns
+                and circularity >= 0.84
+                and solidity >= 0.90
+                and 0.82 <= (rw / max(rh, 1e-6)) <= 1.22
+                and min_area_rect_ratio >= 0.72
+            )
+            if not is_circular_col:
+                if max(rectangularity, min_area_rect_ratio) < min_rect_ratio:
+                    continue
+                # Reject circles/hexagons/grid bubbles while tolerating tiny 1-2px corner notches on squares
+                if len(approx) > 6 or (circularity > 0.855 and len(approx) > 4):
+                    continue
 
             x0 = offset_x + float(bx)
             y0 = offset_y + float(by)
@@ -1311,7 +1298,24 @@ def detect_shaded_hatched_columns(
                     continue
                 fill_kind = "filled"
             else:
-                if not _verify_uniform_gray_interior(
+                is_oriented_non_aabb = is_circular_col or (
+                    rectangularity < 0.75 and min_area_rect_ratio >= min_rect_ratio
+                )
+                if is_oriented_non_aabb:
+                    # Check uniform mid-gray strictly inside the contour mask so white AABB corners
+                    # around 45-deg rotated or circular columns do not falsely fail verification
+                    cnt_mask = np.zeros((bh_box, bw_box), dtype=np.uint8)
+                    cv2.drawContours(cnt_mask, [cnt - np.array([[[bx, by]]])], -1, 255, -1)
+                    roi_gray = crop[by : by + bh_box, bx : bx + bw_box]
+                    inside_vals = roi_gray[cnt_mask > 0]
+                    if inside_vals.size == 0:
+                        continue
+                    mid_ratio = float(np.mean((inside_vals >= 60) & (inside_vals <= 215)))
+                    blk_ratio = float(np.mean(inside_vals < 50))
+                    std_val = float(np.std(inside_vals))
+                    if mid_ratio < 0.70 or blk_ratio > 0.20 or std_val > 35.0:
+                        continue
+                elif not _verify_uniform_gray_interior(
                     full_img,
                     x0,
                     y0,
@@ -1325,6 +1329,62 @@ def detect_shaded_hatched_columns(
                     continue
                 fill_kind = "gray_shaded"
 
+            eff_w = round(0.5 * (rw + rh), 2) if is_circular_col else (rw if (rectangularity < 0.75 and min_area_rect_ratio >= min_rect_ratio) else bw_f)
+            eff_h = eff_w if is_circular_col else (rh if (rectangularity < 0.75 and min_area_rect_ratio >= min_rect_ratio) else bh_f)
+            verified.append(
+                {
+                    "cx": cx,
+                    "cy": cy,
+                    "w": eff_w,
+                    "h": eff_h,
+                    "x0": x0,
+                    "y0": y0,
+                    "x1": x1,
+                    "y1": y1,
+                    "source": "raster",
+                    "fill_kind": fill_kind,
+                    "base_conf": 0.78,
+                }
+            )
+
+    # --- 2a-dark. Scanned/Raster Solid-Black Column Fallback ---
+    if (
+        len(verified) < 2
+        and opts.column_fill_mode in ("shaded_or_hatched", "any_filled")
+        and (not use_vector or pdf_path is None or not pdf_path.exists())
+        and crop.size > 0
+    ):
+        dark_mask_raw = (crop <= 95).astype(np.uint8) * 255
+        k_dark = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+        dark_mask = cv2.morphologyEx(dark_mask_raw, cv2.MORPH_OPEN, k_dark)
+        d_contours, _ = cv2.findContours(dark_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for cnt in d_contours:
+            area = float(cv2.contourArea(cnt))
+            if area < min_px * min_px * 0.65:
+                continue
+            bx, by, bw_box, bh_box = cv2.boundingRect(cnt)
+            bw_f, bh_f = float(bw_box), float(bh_box)
+            if not (min_px <= bw_f <= max_px and min_px <= bh_f <= max_px):
+                continue
+            aspect = max(bw_f, bh_f) / max(min(bw_f, bh_f), 1e-6)
+            if aspect > opts.column_max_aspect_ratio:
+                continue
+            rectangularity = area / max(bw_f * bh_f, 1e-6)
+            if rectangularity < 0.78:
+                continue
+            hull = cv2.convexHull(cnt)
+            hull_area = float(cv2.contourArea(hull))
+            if hull_area <= 0 or (area / hull_area) < 0.88:
+                continue
+            x0, y0 = offset_x + float(bx), offset_y + float(by)
+            x1, y1 = x0 + bw_f, y0 + bh_f
+            cx, cy = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+            if cy >= title_block_y:
+                continue
+            if margin_ratio > 0.0 and _in_outer_border_margin("x", cx, y0, y1, bounds, margin_ratio):
+                continue
+            if _overlaps_text_boxes(x0, y0, x1, y1, text_boxes):
+                continue
             verified.append(
                 {
                     "cx": cx,
@@ -1336,8 +1396,8 @@ def detect_shaded_hatched_columns(
                     "x1": x1,
                     "y1": y1,
                     "source": "raster",
-                    "fill_kind": fill_kind,
-                    "base_conf": 0.78,
+                    "fill_kind": "solid_black",
+                    "base_conf": 0.80,
                 }
             )
 
@@ -1528,8 +1588,7 @@ def _detect_grid_bubbles_and_project(
         if page_info.page_number < 1 or page_info.page_number > len(doc):
             return []
         page = doc[page_info.page_number - 1]
-        sx = page_info.width_px / max(page.rect.width, 1e-6)
-        sy = page_info.height_px / max(page.rect.height, 1e-6)
+        xform = PageCoordinateTransform(page, page_info)
 
         words = page.get_text("words") or []
         label_words: list[tuple[str, float, float]] = []
@@ -1537,7 +1596,7 @@ def _detect_grid_bubbles_and_project(
             txt = str(w[4]).strip().upper()
             if not txt or len(txt) > 4 or not _BUBBLE_GRID_LABEL_RE.match(txt):
                 continue
-            wx0, wy0, wx1, wy1 = float(w[0]) * sx, float(w[1]) * sy, float(w[2]) * sx, float(w[3]) * sy
+            wx0, wy0, wx1, wy1 = xform.bbox_to_px(w[0], w[1], w[2], w[3])
             cx, cy = 0.5 * (wx0 + wx1), 0.5 * (wy0 + wy1)
             if bx0 <= cx <= bx1 and by0 <= cy <= by1 and not _point_in_any_box(cx, cy, excl_boxes):
                 label_words.append((txt, cx, cy))
@@ -1554,8 +1613,7 @@ def _detect_grid_bubbles_and_project(
                 drect = drawing.get("rect")
                 if drect is None:
                     continue
-                rx0, ry0 = float(drect.x0) * sx, float(drect.y0) * sy
-                rx1, ry1 = float(drect.x1) * sx, float(drect.y1) * sy
+                rx0, ry0, rx1, ry1 = xform.rect_to_px(drect)
                 rw, rh = rx1 - rx0, ry1 - ry0
                 if not (min_b <= rw <= max_b and min_b <= rh <= max_b):
                     continue
@@ -1680,8 +1738,7 @@ def _detect_grid_bubbles_and_project(
             drect = drawing.get("rect")
             if drect is None:
                 continue
-            rx0, ry0 = float(drect.x0) * sx, float(drect.y0) * sy
-            rx1, ry1 = float(drect.x1) * sx, float(drect.y1) * sy
+            rx0, ry0, rx1, ry1 = xform.rect_to_px(drect)
             rw, rh = rx1 - rx0, ry1 - ry0
             if not (min_b <= rw <= max_b and min_b <= rh <= max_b):
                 continue
@@ -1827,16 +1884,19 @@ def _detect_hollow_columns_at_grid_intersections(
         if page_info.page_number < 1 or page_info.page_number > len(doc):
             return []
         page = doc[page_info.page_number - 1]
-        sx = page_info.width_px / max(page.rect.width, 1e-6)
-        sy = page_info.height_px / max(page.rect.height, 1e-6)
+        xform = PageCoordinateTransform(page, page_info)
 
         found_boxes: list[tuple[float, float, float, float, str]] = []
         for drawing in page.get_drawings():
+            if drawing.get("fill") is not None:
+                continue
+            items = drawing.get("items") or []
+            if any(it[0] == "c" for it in items):
+                continue
             drect = drawing.get("rect")
             if drect is None:
                 continue
-            rx0, ry0 = float(drect.x0) * sx, float(drect.y0) * sy
-            rx1, ry1 = float(drect.x1) * sx, float(drect.y1) * sy
+            rx0, ry0, rx1, ry1 = xform.rect_to_px(drect)
             rw, rh = rx1 - rx0, ry1 - ry0
             if not (min_px <= rw <= max_px and min_px <= rh <= max_px):
                 continue
@@ -2098,14 +2158,15 @@ def detect_diagonal_beams(
         # Parallel double-line skewed beam pair detection (120..450 mm apart -> centerline)
         min_sep = max(effective_ppm * 0.12, 3.5) if effective_ppm else 4.0
         max_sep = min(effective_ppm * 0.48, 38.0) if effective_ppm else 26.0
+        xform_diag = PageCoordinateTransform(page, page_info)
         raw_diags: list[tuple[float, float, float, float, float, float]] = []
         for drawing in page.get_drawings():
             for item in drawing.get("items", []):
                 if item[0] != "l":
                     continue
                 p1, p2 = item[1], item[2]
-                x1, y1 = float(p1.x) * sx, float(p1.y) * sy
-                x2, y2 = float(p2.x) * sx, float(p2.y) * sy
+                x1, y1 = xform_diag.point_to_px(p1)
+                x2, y2 = xform_diag.point_to_px(p2)
                 if x2 < x1 or (abs(x2 - x1) < 1e-3 and y2 < y1):
                     x1, y1, x2, y2 = x2, y2, x1, y1
                 dx, dy = x2 - x1, y2 - y1
@@ -2207,6 +2268,169 @@ def detect_diagonal_beams(
             )
         )
     return beams
+
+
+
+def detect_chb_walls_vector(
+    pdf_path: Path,
+    page_info: PageInfo,
+    region: PlanRegion | None = None,
+    calibration: ScaleCalibration | None = None,
+    pixels_per_meter: float | None = None,
+    exclude_regions: list[PlanRegion] | None = None,
+) -> list[DetectedChbWall]:
+    """
+    Detect double-line CHB masonry walls (90 mm to 220 mm parallel line spacing)
+    from calibrated vector floor plans. Emits PENDING candidates for engineer review.
+    """
+    ppm = pixels_per_meter
+    if ppm is None and calibration is not None and calibration.pixels_per_meter > 1e-6:
+        ppm = calibration.pixels_per_meter
+    if ppm is None or ppm <= 1e-6:
+        return []
+
+    bounds = _region_bounds(page_info, region)
+    bx0, by0, bx1, by1 = bounds
+    min_gap_px = 0.090 * ppm
+    max_gap_px = 0.220 * ppm
+    min_len_px = max(0.60 * ppm, 30.0)
+    region_id = region.region_id if region is not None else None
+    floor_level = region.floor_level if region is not None else ""
+
+    h_segs: list[tuple[float, float, float]] = []  # (y, x0, x1)
+    v_segs: list[tuple[float, float, float]] = []  # (x, y0, y1)
+
+    doc = pymupdf.open(str(pdf_path))
+    try:
+        page = doc[page_info.page_number - 1]
+        xform = PageCoordinateTransform(page, page_info)
+        for drawing in page.get_drawings():
+            for item in drawing.get("items", []):
+                if item[0] == "l":
+                    p1 = xform.point_to_px(item[1])
+                    p2 = xform.point_to_px(item[2])
+                    seg_pairs = [(p1, p2)]
+                elif item[0] == "re":
+                    r = item[1]
+                    c1 = xform.point_to_px(pymupdf.Point(r.x0, r.y0))
+                    c2 = xform.point_to_px(pymupdf.Point(r.x1, r.y0))
+                    c3 = xform.point_to_px(pymupdf.Point(r.x1, r.y1))
+                    c4 = xform.point_to_px(pymupdf.Point(r.x0, r.y1))
+                    seg_pairs = [(c1, c2), (c2, c3), (c3, c4), (c4, c1)]
+                else:
+                    continue
+                for (x1, y1), (x2, y2) in seg_pairs:
+                    mx, my = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
+                    if not (bx0 <= mx <= bx1 and by0 <= my <= by1):
+                        continue
+                    if exclude_regions and _point_in_any_region(mx, my, exclude_regions):
+                        continue
+                    dx, dy = abs(x2 - x1), abs(y2 - y1)
+                    if dx >= min_len_px and dy <= 2.5:
+                        h_segs.append((my, min(x1, x2), max(x1, x2)))
+                    elif dy >= min_len_px and dx <= 2.5:
+                        v_segs.append((mx, min(y1, y2), max(y1, y2)))
+    finally:
+        doc.close()
+
+    def _snap_chb_mm(gap_px: float) -> int:
+        mm = (gap_px / ppm) * 1000.0
+        return min((100, 150, 200), key=lambda std: abs(std - mm))
+
+    walls: list[DetectedChbWall] = []
+    used_h: set[int] = set()
+    h_segs.sort(key=lambda s: (s[0], s[1]))
+    for i in range(len(h_segs)):
+        if i in used_h:
+            continue
+        yi, xi0, xi1 = h_segs[i]
+        best_j: int | None = None
+        best_overlap = 0.0
+        for j in range(i + 1, len(h_segs)):
+            if j in used_h:
+                continue
+            yj, xj0, xj1 = h_segs[j]
+            gap = yj - yi
+            if gap < min_gap_px:
+                continue
+            if gap > max_gap_px:
+                break
+            ov0, ov1 = max(xi0, xj0), min(xi1, xj1)
+            if ov1 - ov0 >= min_len_px and (ov1 - ov0) > best_overlap:
+                best_overlap = ov1 - ov0
+                best_j = j
+        if best_j is not None:
+            used_h.add(i)
+            used_h.add(best_j)
+            yj, xj0, xj1 = h_segs[best_j]
+            ov0, ov1 = max(xi0, xj0), min(xi1, xj1)
+            ymid = 0.5 * (yi + yj)
+            walls.append(
+                DetectedChbWall(
+                    wall_id=_new_id("chb"),
+                    page_number=page_info.page_number,
+                    region_id=region_id,
+                    floor_level=floor_level,
+                    start_px=Point2D(x_px=round(ov0, 2), y_px=round(ymid, 2)),
+                    end_px=Point2D(x_px=round(ov1, 2), y_px=round(ymid, 2)),
+                    thickness_mm=_snap_chb_mm(yj - yi),
+                    height_m=2.8,
+                    plastered=True,
+                    opening_deduction_ratio=0.0,
+                    label=f"CHB {_snap_chb_mm(yj - yi)}mm (auto)",
+                    review_status=ReviewStatus.PENDING,
+                    engineer_approved=False,
+                    transferred=False,
+                )
+            )
+
+    used_v: set[int] = set()
+    v_segs.sort(key=lambda s: (s[0], s[1]))
+    for i in range(len(v_segs)):
+        if i in used_v:
+            continue
+        xi, yi0, yi1 = v_segs[i]
+        best_j = None
+        best_overlap = 0.0
+        for j in range(i + 1, len(v_segs)):
+            if j in used_v:
+                continue
+            xj, yj0, yj1 = v_segs[j]
+            gap = xj - xi
+            if gap < min_gap_px:
+                continue
+            if gap > max_gap_px:
+                break
+            ov0, ov1 = max(yi0, yj0), min(yi1, yj1)
+            if ov1 - ov0 >= min_len_px and (ov1 - ov0) > best_overlap:
+                best_overlap = ov1 - ov0
+                best_j = j
+        if best_j is not None:
+            used_v.add(i)
+            used_v.add(best_j)
+            xj, yj0, yj1 = v_segs[best_j]
+            ov0, ov1 = max(yi0, yj0), min(yi1, yj1)
+            xmid = 0.5 * (xi + xj)
+            walls.append(
+                DetectedChbWall(
+                    wall_id=_new_id("chb"),
+                    page_number=page_info.page_number,
+                    region_id=region_id,
+                    floor_level=floor_level,
+                    start_px=Point2D(x_px=round(xmid, 2), y_px=round(ov0, 2)),
+                    end_px=Point2D(x_px=round(xmid, 2), y_px=round(ov1, 2)),
+                    thickness_mm=_snap_chb_mm(xj - xi),
+                    height_m=2.8,
+                    plastered=True,
+                    opening_deduction_ratio=0.0,
+                    label=f"CHB {_snap_chb_mm(xj - xi)}mm (auto)",
+                    review_status=ReviewStatus.PENDING,
+                    engineer_approved=False,
+                    transferred=False,
+                )
+            )
+
+    return walls
 
 
 def detect_vector_elements(
@@ -2497,6 +2721,107 @@ def detect_vector_elements(
                     )
                 )
 
+            # P1-2: Mixed-font SHX/TrueType fallback — if TrueType notes exist (len(words) > 0)
+            # but grid bubbles are stroked SHX vectors so labeled grids yielded < 2 on an axis,
+            # recover dashed SHX grid lines on the missing axis.
+            if opts.require_grid_label and opts.merge_dashed_segments and not shx_no_text:
+                x_found = sum(1 for _, _, g in raw_grids if g.axis == "x")
+                y_found = sum(1 for _, _, g in raw_grids if g.axis == "y")
+                if x_found < 2:
+                    shx_xs = sorted(
+                        _dedup_shx_clusters(
+                            [
+                                c
+                                for c in vert_clusters
+                                if _is_shx_dashed_grid_cluster(c, min_v_span, bh)
+                                and not _in_outer_border_margin(
+                                    "x", c["coord"], c["min_span"], c["max_span"], bounds, opts.border_margin_ratio
+                                )
+                            ]
+                        ),
+                        key=lambda c: c["coord"],
+                    )
+                    for cl in shx_xs:
+                        if any(g.axis == "x" and abs(g.coord_px - cl["coord"]) <= shx_dedup_tol for _, _, g in raw_grids):
+                            continue
+                        lbl = _index_to_letters(x_idx)
+                        x_idx += 1
+                        while lbl in used_x_labels:
+                            lbl = _index_to_letters(x_idx)
+                            x_idx += 1
+                        used_x_labels.add(lbl)
+                        cm = px_to_plan_m(cl["coord"], cl["min_span"], calibration)[0] if calibration is not None else None
+                        raw_grids.append(
+                            (
+                                0.76,
+                                cl["span"],
+                                GridCandidate(
+                                    id=_new_id("grid"),
+                                    page_number=page_info.page_number,
+                                    region_id=region_id,
+                                    axis="x",
+                                    label=lbl,
+                                    x1_px=round(cl["coord"], 2),
+                                    y1_px=round(cl["min_span"], 2),
+                                    x2_px=round(cl["coord"], 2),
+                                    y2_px=round(cl["max_span"], 2),
+                                    coord_px=round(cl["coord"], 2),
+                                    coord_m=cm,
+                                    source="vector",
+                                    confidence=0.76,
+                                    status=ReviewStatus.PENDING,
+                                    notes="Mixed-font SHX dashed-grid auto-detected (verify labels)",
+                                ),
+                            )
+                        )
+                if y_found < 2:
+                    shx_ys = sorted(
+                        _dedup_shx_clusters(
+                            [
+                                c
+                                for c in horiz_clusters
+                                if _is_shx_dashed_grid_cluster(c, min_h_span, bw)
+                                and not _in_outer_border_margin(
+                                    "y", c["coord"], c["min_span"], c["max_span"], bounds, opts.border_margin_ratio
+                                )
+                            ]
+                        ),
+                        key=lambda c: c["coord"],
+                    )
+                    for cl in shx_ys:
+                        if any(g.axis == "y" and abs(g.coord_px - cl["coord"]) <= shx_dedup_tol for _, _, g in raw_grids):
+                            continue
+                        y_idx += 1
+                        lbl = str(y_idx)
+                        while lbl in used_y_labels:
+                            y_idx += 1
+                            lbl = str(y_idx)
+                        used_y_labels.add(lbl)
+                        cm = px_to_plan_m(cl["min_span"], cl["coord"], calibration)[1] if calibration is not None else None
+                        raw_grids.append(
+                            (
+                                0.76,
+                                cl["span"],
+                                GridCandidate(
+                                    id=_new_id("grid"),
+                                    page_number=page_info.page_number,
+                                    region_id=region_id,
+                                    axis="y",
+                                    label=lbl,
+                                    x1_px=round(cl["min_span"], 2),
+                                    y1_px=round(cl["coord"], 2),
+                                    x2_px=round(cl["max_span"], 2),
+                                    y2_px=round(cl["coord"], 2),
+                                    coord_px=round(cl["coord"], 2),
+                                    coord_m=cm,
+                                    source="vector",
+                                    confidence=0.76,
+                                    status=ReviewStatus.PENDING,
+                                    notes="Mixed-font SHX dashed-grid auto-detected (verify labels)",
+                                ),
+                            )
+                        )
+
             best_by_key: dict[tuple[str, str], tuple[float, float, GridCandidate]] = {}
             for conf, span, g in raw_grids:
                 key = (g.axis, g.label.upper())
@@ -2537,7 +2862,7 @@ def detect_vector_elements(
             use_vector=True,
             exclude_regions=exclude_regions,
         )
-        if snap_grids and (not columns or opts.column_fill_mode == "any"):
+        if snap_grids and (not columns or opts.column_fill_mode == "any_filled"):
             hollow_cols = _detect_hollow_columns_at_grid_intersections(
                 pdf_path=pdf_path,
                 page_info=page_info,
@@ -2571,16 +2896,28 @@ def detect_vector_elements(
             exclude_regions=exclude_regions,
         )
 
+    chb_walls: list[DetectedChbWall] = []
+    if opts.detect_chb_walls and (region is None or region.region_type == "plan"):
+        chb_walls = detect_chb_walls_vector(
+            pdf_path=pdf_path,
+            page_info=page_info,
+            region=region,
+            calibration=calibration,
+            pixels_per_meter=pixels_per_meter,
+            exclude_regions=exclude_regions,
+        )
+
     scope_label = f" in region '{region.name}'" if region is not None else ""
     beam_suffix = f", {len(beams)} diagonal beam(s)" if beams else ""
+    chb_suffix = f", {len(chb_walls)} CHB wall(s)" if chb_walls else ""
     if not opts.detect_grids and opts.detect_columns:
         notice = (
             f"Shaded/hatched column scan{scope_label} ({opts.column_fill_mode}) found "
-            f"{len(columns)} column candidate(s){beam_suffix}; existing grids preserved."
+            f"{len(columns)} column candidate(s){beam_suffix}{chb_suffix}; existing grids preserved."
         )
     else:
         notice = (
-            f"Vector extraction{scope_label} found {len(grids)} grid line(s), {len(columns)} column candidate(s){beam_suffix}. "
+            f"Vector extraction{scope_label} found {len(grids)} grid line(s), {len(columns)} column candidate(s){beam_suffix}{chb_suffix}. "
             "Engineer review is required before transfer."
         )
     return DetectionOutput(
@@ -2588,6 +2925,16 @@ def detect_vector_elements(
         grids=grids,
         columns=columns,
         beams=beams,
+        chb_walls=chb_walls,
+        diagnostics={
+            "method": "vector",
+            "grids_detected": len(grids),
+            "columns_detected": len(columns),
+            "beams_detected": len(beams),
+            "chb_walls_detected": len(chb_walls),
+            "page_skew_deg": page_info.skew_deg,
+            "calibration_ppm": pixels_per_meter or (calibration.pixels_per_meter if calibration else None),
+        },
         notice=notice,
     )
 
@@ -2782,6 +3129,15 @@ def detect_raster_elements(
         method_used="raster",
         grids=grids,
         columns=columns,
+        diagnostics={
+            "method": "raster",
+            "grids_detected": len(grids),
+            "columns_detected": len(columns),
+            "beams_detected": 0,
+            "chb_walls_detected": 0,
+            "page_skew_deg": page_info.skew_deg,
+            "calibration_ppm": pixels_per_meter or (calibration.pixels_per_meter if calibration else None),
+        },
         notice=notice,
     )
 
@@ -3045,7 +3401,7 @@ def extract_levels_from_elevation_or_section(
                     )
                     if raw_s is not None:
                         h_s: list[tuple[float, float, float]] = []
-                        for ln in raw_s[:, 0]:
+                        for ln in np.asarray(raw_s).reshape(-1, 4):
                             lx1, ly1, lx2, ly2 = map(float, ln)
                             if abs(ly2 - ly1) <= 4.0 and abs(lx2 - lx1) >= min_datum_span * 0.55:
                                 h_s.append((0.5 * (ly1 + ly2), min(lx1, lx2), max(lx1, lx2)))
@@ -3255,14 +3611,18 @@ def extract_levels_from_elevation_or_section(
 
     # Fallback: pair adjacent datum lines with nearby vertical/rotated mm dimensions (e.g. 3000, 2800, 2700)
     # when datum labels have no inline EL. +X.XXm values
-    if len(candidates) >= 2 and mm_dim_lines and all(c.confidence < 0.80 for c in candidates):
+    if len(candidates) >= 2 and mm_dim_lines and any(c.confidence < 0.80 for c in candidates):
         candidates.sort(key=lambda l: -l.y_px)  # bottom-to-top (Ground Floor first)
         used_dim_ids: set[int] = set()
-        cum_elev = 0.0
-        candidates[0].elevation_m = 0.0
-        candidates[0].confidence = 0.85
-        candidates[0].warnings = []
+        if candidates[0].confidence < 0.80:
+            candidates[0].elevation_m = 0.0
+            candidates[0].confidence = 0.85
+            candidates[0].warnings = []
+        cum_elev = candidates[0].elevation_m
         for idx in range(1, len(candidates)):
+            if candidates[idx].confidence >= 0.80:
+                cum_elev = candidates[idx].elevation_m
+                continue
             low_y = candidates[idx - 1].y_px
             high_y = candidates[idx].y_px
             mid_y = 0.5 * (low_y + high_y)
@@ -3288,16 +3648,20 @@ def extract_levels_from_elevation_or_section(
                 ]
     elif (
         len(candidates) >= 2
-        and all(c.confidence < 0.80 for c in candidates)
+        and any(c.confidence < 0.80 for c in candidates)
         and calibration is not None
         and calibration.confirmed
         and calibration.pixels_per_m > 0
     ):
-        # Confirmed ScaleCalibration fallback: derive elevations from vertical pixel spacing
+        # Confirmed ScaleCalibration fallback anchored to lowest confident datum (or bottom datum)
         candidates.sort(key=lambda l: -l.y_px)
-        base_y = candidates[0].y_px
-        for idx, cand in enumerate(candidates):
-            cand.elevation_m = round((base_y - cand.y_px) / calibration.pixels_per_m, 3) if idx > 0 else 0.0
+        anchor = next((c for c in candidates if c.confidence >= 0.80), candidates[0])
+        anchor_y = anchor.y_px
+        anchor_elev = anchor.elevation_m if anchor.confidence >= 0.80 else 0.0
+        for cand in candidates:
+            if cand.confidence >= 0.80:
+                continue
+            cand.elevation_m = round(anchor_elev + (anchor_y - cand.y_px) / calibration.pixels_per_m, 3)
             cand.confidence = 0.82
             cand.warnings = []
 
@@ -3433,8 +3797,7 @@ def detect_openings_and_stairs(
         if page_info.page_number < 1 or page_info.page_number > len(doc):
             return []
         page = doc[page_info.page_number - 1]
-        sx = page_info.width_px / max(page.rect.width, 1e-6)
-        sy = page_info.height_px / max(page.rect.height, 1e-6)
+        xform = PageCoordinateTransform(page, page_info)
 
         # Collect vector rectangles, diagonal segments, and short orthogonal segments
         rect_boxes: list[tuple[float, float, float, float]] = []
@@ -3445,8 +3808,7 @@ def detect_openings_and_stairs(
         for drawing in page.get_drawings():
             drect = drawing.get("rect")
             if drect is not None:
-                rx0, ry0 = float(drect.x0) * sx, float(drect.y0) * sy
-                rx1, ry1 = float(drect.x1) * sx, float(drect.y1) * sy
+                rx0, ry0, rx1, ry1 = xform.rect_to_px(drect)
                 rw, rh = rx1 - rx0, ry1 - ry0
                 if (
                     rx0 >= bx0 - 4 and rx1 <= bx1 + 4 and ry0 >= by0 - 4 and ry1 <= by1 + 4
@@ -3459,8 +3821,8 @@ def detect_openings_and_stairs(
                 op = item[0]
                 if op == "l":
                     p1, p2 = item[1], item[2]
-                    x1, y1 = float(p1.x) * sx, float(p1.y) * sy
-                    x2, y2 = float(p2.x) * sx, float(p2.y) * sy
+                    x1, y1 = xform.point_to_px(p1)
+                    x2, y2 = xform.point_to_px(p2)
                     mx, my = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
                     if not (bx0 <= mx <= bx1 and by0 <= my <= by1):
                         continue
@@ -3504,7 +3866,8 @@ def detect_openings_and_stairs(
                     label_hits.append((hit[0], hit[1], cx, cy))
 
         for w in page.get_text("words") or []:
-            wx0, wy0, wx1, wy1, wtxt = float(w[0]) * sx, float(w[1]) * sy, float(w[2]) * sx, float(w[3]) * sy, str(w[4])
+            wx0, wy0, wx1, wy1 = xform.bbox_to_px(w[0], w[1], w[2], w[3])
+            wtxt = str(w[4])
             cx, cy = 0.5 * (wx0 + wx1), 0.5 * (wy0 + wy1)
             if not (bx0 <= cx <= bx1 and by0 <= cy <= by1):
                 continue
@@ -3521,7 +3884,7 @@ def detect_openings_and_stairs(
                 bbox = ln.get("bbox")
                 if not bbox or len(bbox) != 4:
                     continue
-                lx0, ly0, lx1, ly1 = float(bbox[0]) * sx, float(bbox[1]) * sy, float(bbox[2]) * sx, float(bbox[3]) * sy
+                lx0, ly0, lx1, ly1 = xform.bbox_to_px(bbox[0], bbox[1], bbox[2], bbox[3])
                 cx, cy = 0.5 * (lx0 + lx1), 0.5 * (ly0 + ly1)
                 if not (bx0 <= cx <= bx1 and by0 <= cy <= by1):
                     continue
@@ -3532,7 +3895,21 @@ def detect_openings_and_stairs(
 
         raw_proposals: list[tuple[str, str, tuple[float, float, float, float]]] = []
 
-        # Signal 1: Enclosing vector rectangle for each explicit opening keyword hit
+        # Collect orthogonal wall segments for open-line stairwell/airwell ray-casting
+        h_walls: list[tuple[float, float, float]] = []  # (y, x_min, x_max)
+        v_walls: list[tuple[float, float, float]] = []  # (x, y_min, y_max)
+        for d in page.get_drawings():
+            for item in d.get("items", []):
+                if item[0] == "l":
+                    x1, y1 = xform.point_to_px(item[1])
+                    x2, y2 = xform.point_to_px(item[2])
+                    dx, dy = abs(x2 - x1), abs(y2 - y1)
+                    if dx >= min_dim_px * 0.5 and dy <= 3.0:
+                        h_walls.append((0.5 * (y1 + y2), min(x1, x2), max(x1, x2)))
+                    elif dy >= min_dim_px * 0.5 and dx <= 3.0:
+                        v_walls.append((0.5 * (x1 + x2), min(y1, y2), max(y1, y2)))
+
+        # Signal 1: Enclosing vector rectangle (or ray-cast to 4 surrounding orthogonal wall lines)
         for cat, lbl, cx, cy in label_hits:
             enclosing = [
                 rb for rb in rect_boxes
@@ -3541,6 +3918,17 @@ def detect_openings_and_stairs(
             if enclosing:
                 best = min(enclosing, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
                 raw_proposals.append((cat, lbl, best))
+            else:
+                left_cands = [x for (x, y0, y1) in v_walls if x < cx - 4 and y0 - 8 <= cy <= y1 + 8]
+                right_cands = [x for (x, y0, y1) in v_walls if x > cx + 4 and y0 - 8 <= cy <= y1 + 8]
+                top_cands = [y for (y, x0, x1) in h_walls if y < cy - 4 and x0 - 8 <= cx <= x1 + 8]
+                bot_cands = [y for (y, x0, x1) in h_walls if y > cy + 4 and x0 - 8 <= cx <= x1 + 8]
+                if left_cands and right_cands and top_cands and bot_cands:
+                    rx0, rx1 = max(left_cands), min(right_cands)
+                    ry0, ry1 = max(top_cands), min(bot_cands)
+                    rw, rh = rx1 - rx0, ry1 - ry0
+                    if min_dim_px <= rw <= max_dim_px and min_dim_px <= rh <= max_dim_px:
+                        raw_proposals.append((cat, lbl, (rx0, ry0, rx1, ry1)))
 
         # Signal 2: Labeled Diagonal X-cross pairs ONLY (never tag unlabeled SOG/two-way slab X-symbols)
         used_diag: set[int] = set()

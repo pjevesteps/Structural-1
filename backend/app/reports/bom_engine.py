@@ -556,38 +556,6 @@ def compute_bom_summary(
             _add_bar(dm, (st.width_m / (sm_s / 1000.0)) * (st.flight_span_m * 1.25))
             _add_bar(dd, (st.flight_span_m * 1.15 / (sd_s / 1000.0)) * st.width_m)
 
-    if ad.combined_footing_designs:
-        cf_vol = 0.0
-        cf_fw = 0.0
-        for cf in ad.combined_footing_designs:
-            t_m = cf.thickness_mm / 1000.0
-            cf_vol += cf.length_l_m * cf.width_b_m * t_m
-            cf_fw += 2.0 * (cf.length_l_m + cf.width_b_m) * t_m
-        concrete_rows.append(
-            ConcreteQuantityRow(
-                element_group="Combined Footings",
-                member_count=len(ad.combined_footing_designs),
-                net_volume_m3=round(cf_vol, 3),
-                gross_volume_m3=round(cf_vol * waste_conc_mult, 3),
-                formwork_area_m2=round(cf_fw, 2),
-            )
-        )
-
-    if ad.mat_foundation_design is not None:
-        mat = ad.mat_foundation_design
-        t_m = mat.thickness_mm / 1000.0
-        mat_vol = mat.width_bx_m * mat.length_lz_m * t_m
-        mat_fw = 2.0 * (mat.width_bx_m + mat.length_lz_m) * t_m
-        concrete_rows.append(
-            ConcreteQuantityRow(
-                element_group="Mat / Raft Foundation",
-                member_count=1,
-                net_volume_m3=round(mat_vol, 3),
-                gross_volume_m3=round(mat_vol * waste_conc_mult, 3),
-                formwork_area_m2=round(mat_fw, 2),
-            )
-        )
-
     if ad.strap_footing_designs:
         node_by_id = {n.node_id: n for n in sm.nodes}
         for sf in ad.strap_footing_designs:

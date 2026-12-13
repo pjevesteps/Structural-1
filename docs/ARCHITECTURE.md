@@ -4,9 +4,10 @@
 
 A core design principle of the **AI Structural Engineering Office (ASEO)** is a strict boundary between **workflow interpretation** and **structural engineering calculations**:
 
-1. **AI / Heuristic Interpretation Layer** *(Module 02 Plan Import & Workflow Guidance)*
-   - Assists with reading architectural PDFs/CAD files, identifying candidate grid lines, column locations, floor openings, and story elevations.
-   - Every interpreted item is staged for **explicit engineer review, scale calibration, and approval** before entering the structural model.
+1. **Plan Ingestion & Heuristic Interpretation Layer** *(Module 02 Plan Import & Workflow Guidance)*
+   - Ingests three engineering formats—multi-page architectural **PDFs** (vector + scanned raster), **AutoCAD DXF/DWG** (ASCII and Binary DXF), and **STAAD.Pro `.std`** models—into a locked, revisioned staging store (`ImportDocumentState` + append-only `audit.jsonl`).
+   - Provides 2-point scale calibration, Smart Auto-Scan (detection + snap-and-clean), Master Grid locking and multi-floor propagation, elevation level extraction, polygon floor openings, and CHB masonry wall lines.
+   - Every interpreted item is staged for **explicit engineer review and approval** before crossing the strict `ProjectState` (`extra="forbid"`) transfer gate, which automatically invalidates downstream Module 03–06 approvals whenever geometry or floor levels change.
 2. **Deterministic Structural Analysis Engine** *(Modules 03–06)*
    - Pure numerical linear algebra (`numpy` / `scipy`) — **zero LLM involvement** in stiffness assembly, equilibrium, eigenvalue extraction, or force recovery.
    - Implements a 3D Direct Stiffness Method (DSM) 6-DOF frame solver (`backend/app/design/solver.py`), NSCP 2015 static & Dynamic RSA CQC seismic engines (`backend/app/design/response_spectrum.py`), NSCP Eq. 208-18 $A_x$ torsional amplification, and consistent element geometric stiffness `[K_G]` $P-\Delta$ with Cholesky buckling guard.
@@ -34,7 +35,7 @@ flowchart LR
 | `backend/app/main.py` | FastAPI app bootstrap, CORS, optional session auth, router mounting |
 | `backend/app/models.py` | Strict Pydantic v2 `ProjectState` schema (`extra="forbid"`) |
 | `backend/app/storage.py` | Atomic `temp + fsync + os.replace` JSON persistence, 3-snapshot rolling backups, corruption recovery, `audit_log.jsonl` |
-| `backend/app/pdf_importer/` | Module 02 PDF/CAD import, calibration, level extraction, Master Grid |
+| `backend/app/pdf_importer/` | Module 02 3-format ingestion (PDF, DXF/DWG, STAAD `.std`), rotation-safe detection, Smart Auto-Scan, calibration, Master Grid, openings/CHB walls, `ImportDocumentState` + `audit.jsonl` staging, and `ProjectState` transfer gate |
 | `backend/app/geometry/` | Module 03 3D frame generation & connectivity validation |
 | `backend/app/sizing/` | Module 04 preliminary section sizing & cracked modifiers |
 | `backend/app/loads/` | Module 05 NSCP 2015 gravity tributary, seismic, wind & load combinations |

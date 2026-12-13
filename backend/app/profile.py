@@ -102,6 +102,8 @@ def load_engineer_profile() -> EngineerProfile:
         return EngineerProfile()
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            raw = {k: v for k, v in raw.items() if k in EngineerProfile.model_fields}
         return EngineerProfile.model_validate(raw)
     except Exception as exc:
         logger.warning("Failed to load engineer profile from %s: %s", path, exc)

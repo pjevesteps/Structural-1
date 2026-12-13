@@ -264,7 +264,11 @@ export default function EngineerProfileModal({ open, onClose }) {
                           setError("");
                         }
                       };
+                      reader.onerror = () => {
+                        setError(`Failed to read ${slot.label} image file.`);
+                      };
                       reader.readAsDataURL(file);
+                      e.target.value = "";
                     }}
                   />
                   {form[slot.key] && (

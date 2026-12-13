@@ -8,6 +8,7 @@ from ..models import (
     MemberSizingState,
     SectionDefinition,
     SizingOptions,
+    clear_design_approval,
 )
 from .engine import auto_size_members, compute_ec_kn_m2
 from .validator import validate_member_sizing
@@ -61,10 +62,17 @@ def _load_or_404(project_id: str):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+def _invalidate_downstream(project) -> None:
+    project.load_generation.engineer_approved = False
+    clear_design_approval(project.analysis_design)
+
+
 def _revalidate_and_save(project) -> MemberSizingState:
     project.member_sizing.validation_issues = validate_member_sizing(project)
     if any(iss.severity == "error" for iss in project.member_sizing.validation_issues):
         project.member_sizing.engineer_approved = False
+    if not project.member_sizing.engineer_approved:
+        _invalidate_downstream(project)
     storage.save_project(project)
     return project.member_sizing
 
@@ -84,6 +92,7 @@ def run_auto_size(project_id: str, payload: AutoSizeRequest | None = None):
         raise HTTPException(status_code=400, detail=str(exc))
 
     project.member_sizing = sizing
+    _invalidate_downstream(project)
     storage.save_project(project)
     return sizing
 

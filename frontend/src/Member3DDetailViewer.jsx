@@ -201,10 +201,10 @@ export default function Member3DDetailViewer({
       return `Column M${data.member_id} (${data.section_id}) · ${data.width_mm}x${data.depth_mm}mm · H=${(data.length_m || 3.2).toFixed(2)}m · ${data.main_bars} / ${data.ties_confined}`;
     }
     if (entity.type === "footing") {
-      return `Footing ${data.footing_tag} (N${data.node_id}) · ${data.b_m.toFixed(2)}x${data.l_m.toFixed(2)}m x ${data.thickness_mm.toFixed(0)}mm · ${data.bottom_bars_x}`;
+      return `Footing ${data.footing_tag} (N${data.node_id}) · ${Number(data.b_m ?? 0).toFixed(2)}x${Number(data.l_m ?? 0).toFixed(2)}m x ${Number(data.thickness_mm ?? 0).toFixed(0)}mm · ${data.bottom_bars_x}`;
     }
     if (entity.type === "combined_footing") {
-      return `Combined Footing ${data.combined_id} · ${data.length_l_m.toFixed(2)}x${data.width_b_m.toFixed(2)}m x ${data.thickness_mm.toFixed(0)}mm · Top ${data.top_long_bars} / Bot ${data.bot_long_bars}`;
+      return `Combined Footing ${data.combined_id} · ${Number(data.length_l_m ?? 0).toFixed(2)}x${Number(data.width_b_m ?? 0).toFixed(2)}m x ${Number(data.thickness_mm ?? 0).toFixed(0)}mm · Top ${data.top_long_bars} / Bot ${data.bot_long_bars}`;
     }
     if (entity.type === "slab") {
       const act = data.slab_action === "one_way" ? "1-Way" : "2-Way";

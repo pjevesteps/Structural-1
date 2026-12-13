@@ -1,6 +1,6 @@
 # ASEO Formal Engineering Validation Traceability Matrix
 
-**Software Version:** ASEO v1.1.0 | **Governing Standards:** NSCP 2015 (Vol. 1, 7th Ed.), ACI 318-14, NBCP (PD 1096), PNS 49:2020
+**Software Version:** ASEO v1.2.0 | **Governing Standards:** NSCP 2015 (Vol. 1, 7th Ed.), ACI 318-14, NBCP (PD 1096), PNS 49:2020
 
 This matrix maps every verified engineering feature in ASEO to its governing code clause, independent analytical or external reference, expected vs. computed benchmark value, numerical error, acceptance tolerance, automated test ID, and current validation status.
 
@@ -26,12 +26,13 @@ This matrix maps every verified engineering feature in ASEO to its governing cod
 | **VV-14** | Cantilever Retaining Wall Rankine $K_a$ & Mononobe-Okabe $K_{ae}$ | Rankine / NSCP Sec. 304 | `0.3333` | `0.3330` | `0.090%` | `±0.5%` | `engine.py` / `test_benchmark_09` | Hand-calc & Mononobe-Okabe verified |
 | **VV-15** | Atomic Write-Temp-Replace Persistence & Backup Recovery | POSIX/Win32 Atomic Replace | `100% intact` | `100% intact` | `0.000%` | `0.0%` | `engine.py` / `test_benchmark_10` | N/A (software reliability) |
 
-## Governance, Security, STAAD.Pro V8i SS6 & Multi-Storey Verification Tests
+## Governance, Security, Module 02 Import, STAAD.Pro & Multi-Storey Verification Tests
 
 | Test ID | Verification Scope | Acceptance Criterion | Status |
 |---|---|---|---|
 | **STAAD Suite (6 Models)** | `test_staad_reference_buildings.py` across 6 real STAAD.Pro V8i SS6 `.anl` runs | `100%` completeness, `0 CHECK` failures (`44/48 MATCH`, `4` documented `CLOSE` exceptions) | **PASS** |
 | **VV-15 / VV-19** | Non-destructive STAAD `.anl` Comparison API | Completeness %, per-metric tolerances (`±2%/±5%/±10%`), top-15 member variance | **PASS** |
+| **VV-16** | Module 02 STAAD `.std` Import Round-Trip Fidelity (15 Reference Buildings) | All 15 `benchmarks/**/*.std` upload & transfer cleanly into strict `ProjectState` (`extra="forbid"`) with surfaced `import_warnings` and zero phantom roof levels | **PASS** |
 | **VV-18 / VV-21** | Release Gate, Commit Provenance & Stale-Run Invalidation | Blocks incomplete/failed/stale runs (`UNVERIFIED_BUILD`); PDF watermarked | **PASS** |
 | **VV-20** | P-Delta Force Recovery Equilibrium & Buckling Guard | Exact horizontal shear closure `< 0.5%`; buckled frame raises `ValueError` | **PASS** |
 | **VV-22** | 5-Storey Irregular Multi-Storey RSA + Torsion + Drift | $T_1 > T_2 > T_3$, $\ge 90\%$ mass X/Z, `100%` irregular scaling, 5-floor drifts | **PASS** |
