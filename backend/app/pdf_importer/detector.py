@@ -35,6 +35,8 @@ NON_FLOOR_DATUM_EXCLUDE = (
     "FIREWALL",
     "PARAPET",
     "NATURAL GRADE",
+    "NAT. GRADE",
+    "NAT GRADE",
     "NGL",
     "GRADE LINE",
     "ROAD",
@@ -51,53 +53,84 @@ STRUCTURAL_FLOOR_KEYWORDS = (
     "BASEMENT",
     "GROUND FLOOR LINE",
     "GROUND FLOOR",
+    "GROUND FLR LINE",
+    "GROUND FLR",
     "FIRST FLOOR LINE",
     "FIRST FLOOR",
     "1ST FLOOR LINE",
     "1ST FLOOR",
+    "1ST FLR LINE",
+    "1ST FLR",
     "SECOND FLOOR LINE",
     "SECOND FLOOR",
     "2ND FLOOR LINE",
     "2ND FLOOR",
+    "2ND FLR LINE",
+    "2ND FLR",
     "THIRD FLOOR LINE",
     "THIRD FLOOR",
     "3RD FLOOR LINE",
     "3RD FLOOR",
+    "3RD FLR LINE",
+    "3RD FLR",
     "FOURTH FLOOR",
     "4TH FLOOR",
+    "4TH FLR",
     "FIFTH FLOOR",
     "5TH FLOOR",
+    "5TH FLR",
     "SIXTH FLOOR",
     "6TH FLOOR",
+    "6TH FLR",
     "MEZZANINE",
     "PENTHOUSE",
     "ROOF DECK",
     "ROOF LINE",
+    "ROOF BEAM LINE",
     "ROOF BEAM",
+    "TOP OF ROOF BEAM",
+    "TOP OF SLAB",
     "ROOF APEX",
     "EAVES LINE",
     "FINISHED FLOOR",
     "FLOOR FINISHED",
-    "FFL",
+    "FLOOR LINE",
 )
-NTH_FLOOR_RE = re.compile(r"\b\d+(?:ST|ND|RD|TH)\s+FLOOR(?:\s+LINE)?\b", re.IGNORECASE)
+_SHORT_FLOOR_ABBR_RE = re.compile(
+    r"\b(?:GFL|RBL|FFL|TOS|APEX|[1-9]FL|LEVEL\s*\d+)\b",
+    re.IGNORECASE,
+)
+NTH_FLOOR_RE = re.compile(
+    r"\b(?:\d+(?:ST|ND|RD|TH)\s+(?:FLOOR|FLR)(?:\s+LINE)?|\d+FL)\b",
+    re.IGNORECASE,
+)
 MM_STORY_DIM_RE = re.compile(r"^\s*([1-9]\d{3}(?:\.\d+)?)\s*(?:mm)?\s*$", re.IGNORECASE)
+METER_STORY_DIM_RE = re.compile(r"^\s*(\d+\.\d{1,3})\s*(?:m|M|mts?\.?)?\s*$")
 MIN_STORY_STEP_M = 1.50
 
 ELEV_VALUE_RE = re.compile(
-    r"(?:(?:EL\.?|ELEV\.?|FFL\.?)\s*)?([+-]?\s*\d+(?:\.\d+)?)\s*(?:m|M|mts?\.?|meters?)\b",
+    r"(?:\b(?:EL\.?|ELEV\.?|FFL\.?)\s*)?(?:\+-|([+\-\u00b1]?))\s*(\d+(?:\.\d+)?)\s*(?:m|M|mts?\.?|meters?)\b",
     re.IGNORECASE,
 )
 ELEV_PREFIX_ONLY_RE = re.compile(
-    r"(?:EL\.?|ELEV\.?)\s*([+-]?\s*\d+(?:\.\d+)?)\b",
+    r"\b(?:EL\.?|ELEV\.?|FFL\.?)\s*(?:\+-|([+\-\u00b1]?))\s*(\d+(?:\.\d+)?)\b",
     re.IGNORECASE,
 )
+BARE_SIGNED_ELEV_RE = re.compile(
+    r"(?:^|[\s(:=/])(\+-|[+\-\u00b1])\s*(\d+\.\d{1,3})(?=$|[\s),;/])"
+)
 LEVEL_TAG_RE = re.compile(
-    r"\b(LEVEL\s*\d+|BASEMENT(?:\s*\d+)?|GROUND\s+FLOOR(?:\s+LINE)?|"
-    r"FIRST\s+FLOOR(?:\s+LINE)?|1ST\s+FLOOR(?:\s+LINE)?|SECOND\s+FLOOR(?:\s+LINE)?|2ND\s+FLOOR(?:\s+LINE)?|"
-    r"THIRD\s+FLOOR(?:\s+LINE)?|3RD\s+FLOOR(?:\s+LINE)?|"
-    r"FOURTH\s+FLOOR|4TH\s+FLOOR|FIFTH\s+FLOOR|5TH\s+FLOOR|\d+(?:ST|ND|RD|TH)\s+FLOOR(?:\s+LINE)?|"
-    r"MEZZANINE|PENTHOUSE|ROOF\s+DECK|ROOF\s+LINE|ROOF\s+BEAM|ROOF\s+APEX|EAVES\s+LINE)\b",
+    r"\b(LEVEL\s*\d+|BASEMENT(?:\s*\d+)?|"
+    r"GROUND\s+(?:FLOOR|FLR)(?:\s+LINE)?|GFL|"
+    r"FIRST\s+(?:FLOOR|FLR)(?:\s+LINE)?|1ST\s+(?:FLOOR|FLR)(?:\s+LINE)?|1FL|"
+    r"SECOND\s+(?:FLOOR|FLR)(?:\s+LINE)?|2ND\s+(?:FLOOR|FLR)(?:\s+LINE)?|2FL|"
+    r"THIRD\s+(?:FLOOR|FLR)(?:\s+LINE)?|3RD\s+(?:FLOOR|FLR)(?:\s+LINE)?|3FL|"
+    r"FOURTH\s+(?:FLOOR|FLR)(?:\s+LINE)?|4TH\s+(?:FLOOR|FLR)(?:\s+LINE)?|4FL|"
+    r"FIFTH\s+(?:FLOOR|FLR)(?:\s+LINE)?|5TH\s+(?:FLOOR|FLR)(?:\s+LINE)?|5FL|"
+    r"SIXTH\s+(?:FLOOR|FLR)(?:\s+LINE)?|6TH\s+(?:FLOOR|FLR)(?:\s+LINE)?|6FL|"
+    r"\d+(?:ST|ND|RD|TH)\s+(?:FLOOR|FLR)(?:\s+LINE)?|"
+    r"MEZZANINE|PENTHOUSE|ROOF\s+DECK|ROOF\s+LINE|ROOF\s+BEAM(?:\s+LINE)?|TOP\s+OF\s+ROOF\s+BEAM|RBL|"
+    r"TOP\s+OF\s+SLAB|TOS|ROOF\s+APEX|APEX|EAVES\s+LINE)\b",
     re.IGNORECASE,
 )
 
@@ -3228,6 +3261,16 @@ def probe_columns_at_grid_intersections(
     return probed
 
 
+def _parse_signed_number(sign_raw: str | None, mag_raw: str) -> float | None:
+    try:
+        mag = float(mag_raw.replace(" ", ""))
+    except ValueError:
+        return None
+    if sign_raw == "-":
+        return -mag
+    return mag
+
+
 def _parse_elevation_m(text: str) -> float | None:
     upper = text.upper()
     # Exclude architectural scale callouts like "SCALE: 1:100M" or "1:45M"
@@ -3235,16 +3278,15 @@ def _parse_elevation_m(text: str) -> float | None:
         return None
     m = ELEV_VALUE_RE.search(text)
     if m:
-        try:
-            return float(m.group(1).replace(" ", ""))
-        except ValueError:
-            return None
+        return _parse_signed_number(m.group(1), m.group(2))
     m2 = ELEV_PREFIX_ONLY_RE.search(text)
     if m2:
-        try:
-            return float(m2.group(1).replace(" ", ""))
-        except ValueError:
-            return None
+        return _parse_signed_number(m2.group(1), m2.group(2))
+    m3 = BARE_SIGNED_ELEV_RE.search(text)
+    if m3:
+        val = _parse_signed_number(m3.group(1), m3.group(2))
+        if val is not None and abs(val) <= 150.0:
+            return val
     return None
 
 
@@ -3257,6 +3299,8 @@ def _is_structural_floor_label(upper_text: str) -> bool:
         return False
     if any(kw in upper_text for kw in STRUCTURAL_FLOOR_KEYWORDS):
         return True
+    if _SHORT_FLOOR_ABBR_RE.search(upper_text):
+        return True
     return bool(NTH_FLOOR_RE.search(upper_text))
 
 
@@ -3268,18 +3312,549 @@ def _normalize_level_tag(name: str) -> str:
     return upper
 
 
+def _canonical_floor_key(name: str) -> str:
+    tag = _normalize_level_tag(name)
+    tag = re.sub(r"\s+LINE$", "", tag).strip()
+    aliases = {
+        "GFL": "GROUND FLOOR",
+        "GROUND FLR": "GROUND FLOOR",
+        "FIRST FLOOR": "1ST FLOOR",
+        "1ST FLR": "1ST FLOOR",
+        "1FL": "1ST FLOOR",
+        "SECOND FLOOR": "2ND FLOOR",
+        "2ND FLR": "2ND FLOOR",
+        "2FL": "2ND FLOOR",
+        "THIRD FLOOR": "3RD FLOOR",
+        "3RD FLR": "3RD FLOOR",
+        "3FL": "3RD FLOOR",
+        "FOURTH FLOOR": "4TH FLOOR",
+        "4TH FLR": "4TH FLOOR",
+        "4FL": "4TH FLOOR",
+        "FIFTH FLOOR": "5TH FLOOR",
+        "5TH FLR": "5TH FLOOR",
+        "5FL": "5TH FLOOR",
+        "SIXTH FLOOR": "6TH FLOOR",
+        "6TH FLR": "6TH FLOOR",
+        "6FL": "6TH FLOOR",
+        "RBL": "ROOF BEAM",
+        "TOP OF ROOF BEAM": "ROOF BEAM",
+        "TOP OF SLAB": "TOS",
+    }
+    return aliases.get(tag, tag)
+
+
+def _run_optional_ocr_on_crop(
+    pdf_path: Path,
+    png_path: Path,
+    page_info: PageInfo,
+    bounds: tuple[float, float, float, float],
+) -> list[dict]:
+    """
+    Optional high-DPI OCR fallback for stroked AutoCAD SHX / raster elevation text.
+    Uses rapidocr_onnxruntime or pytesseract when available in the runtime;
+    cleanly returns [] when neither optional package is installed.
+    """
+    bx0, by0, bx1, by1 = bounds
+    if (bx1 - bx0) < 20.0 or (by1 - by0) < 20.0:
+        return []
+
+    crop_img: np.ndarray | None = None
+    ocr_scale = 1.0
+    page_w = float(page_info.width_px)
+    page_h = float(page_info.height_px)
+
+    if pdf_path.is_file():
+        doc = pymupdf.open(str(pdf_path))
+        try:
+            if 1 <= page_info.page_number <= len(doc):
+                page = doc[page_info.page_number - 1]
+                sx = float(page.rect.width) / max(page_w, 1.0)
+                sy = float(page.rect.height) / max(page_h, 1.0)
+                clip = pymupdf.Rect(
+                    float(page.rect.x0) + bx0 * sx,
+                    float(page.rect.y0) + by0 * sy,
+                    float(page.rect.x0) + bx1 * sx,
+                    float(page.rect.y0) + by1 * sy,
+                )
+                ocr_dpi = max(280, int(page_info.dpi or 150) * 2)
+                pix = page.get_pixmap(clip=clip, dpi=ocr_dpi, alpha=False)
+                arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+                crop_img = arr[:, :, :3].copy()
+                ocr_scale = float(pix.width) / max(bx1 - bx0, 1.0)
+        finally:
+            doc.close()
+
+    if crop_img is None and png_path.exists():
+        raw = cv2.imread(str(png_path), cv2.IMREAD_COLOR)
+        if raw is not None and raw.size > 0:
+            fh, fw = raw.shape[:2]
+            rx0, ry0 = max(0, int(round(bx0))), max(0, int(round(by0)))
+            rx1, ry1 = min(fw, int(round(bx1))), min(fh, int(round(by1)))
+            if rx1 > rx0 and ry1 > ry0:
+                crop_img = cv2.resize(raw[ry0:ry1, rx0:rx1], None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+                ocr_scale = 2.0
+
+    if crop_img is None or crop_img.size == 0 or ocr_scale <= 0.0:
+        return []
+
+    ocr_lines: list[dict] = []
+
+    try:
+        from rapidocr_onnxruntime import RapidOCR  # type: ignore
+
+        engine = RapidOCR()
+        result, _ = engine(crop_img)
+        if result:
+            for item in result:
+                box, txt, _score = item[0], str(item[1]).strip(), float(item[2])
+                if not txt:
+                    continue
+                xs = [float(pt[0]) for pt in box]
+                ys = [float(pt[1]) for pt in box]
+                x0 = bx0 + min(xs) / ocr_scale
+                y0 = by0 + min(ys) / ocr_scale
+                x1 = bx0 + max(xs) / ocr_scale
+                y1 = by0 + max(ys) / ocr_scale
+                ocr_lines.append(
+                    {
+                        "text": txt,
+                        "upper": txt.upper(),
+                        "block_upper": txt.upper(),
+                        "x0": x0,
+                        "y0": y0,
+                        "x1": x1,
+                        "y1": y1,
+                        "cx": 0.5 * (x0 + x1),
+                        "cy": 0.5 * (y0 + y1),
+                    }
+                )
+        if ocr_lines:
+            return ocr_lines
+    except Exception:
+        pass
+
+    try:
+        import pytesseract  # type: ignore
+
+        data = pytesseract.image_to_data(crop_img, output_type=pytesseract.Output.DICT)
+        by_line: dict[tuple[int, int, int], list[tuple[float, float, float, float, str]]] = {}
+        n_items = len(data.get("text", []))
+        for idx in range(n_items):
+            txt = str(data["text"][idx]).strip()
+            if not txt:
+                continue
+            key = (int(data["block_num"][idx]), int(data["par_num"][idx]), int(data["line_num"][idx]))
+            wx = bx0 + float(data["left"][idx]) / ocr_scale
+            wy = by0 + float(data["top"][idx]) / ocr_scale
+            ww = float(data["width"][idx]) / ocr_scale
+            wh = float(data["height"][idx]) / ocr_scale
+            by_line.setdefault(key, []).append((wx, wy, wx + ww, wy + wh, txt))
+        for words_in_line in by_line.values():
+            words_in_line.sort(key=lambda w: w[0])
+            line_txt = " ".join(w[4] for w in words_in_line).strip()
+            if not line_txt:
+                continue
+            x0 = min(w[0] for w in words_in_line)
+            y0 = min(w[1] for w in words_in_line)
+            x1 = max(w[2] for w in words_in_line)
+            y1 = max(w[3] for w in words_in_line)
+            ocr_lines.append(
+                {
+                    "text": line_txt,
+                    "upper": line_txt.upper(),
+                    "block_upper": line_txt.upper(),
+                    "x0": x0,
+                    "y0": y0,
+                    "x1": x1,
+                    "y1": y1,
+                    "cx": 0.5 * (x0 + x1),
+                    "cy": 0.5 * (y0 + y1),
+                }
+            )
+    except Exception:
+        pass
+
+    return ocr_lines
+
+
+def _collect_story_dim_lines(text_lines: list[dict]) -> list[tuple[dict, float]]:
+    dims: list[tuple[dict, float]] = []
+    for t in text_lines:
+        txt = t["text"]
+        if re.search(r"SCALE|\b1\s*:\s*\d+|\bEL\.?|\bELEV\.?|\bFFL\.?", txt, re.IGNORECASE):
+            continue
+        if re.match(r"^\s*(?:[+\-\u00b1]|\+-)", txt):
+            continue
+        m_mm = MM_STORY_DIM_RE.match(txt)
+        if m_mm:
+            mm_val = float(m_mm.group(1))
+            if 1500.0 <= mm_val <= 9500.0:
+                dims.append((t, round(mm_val / 1000.0, 4)))
+            continue
+        m_m = METER_STORY_DIM_RE.match(txt)
+        if m_m:
+            m_val = float(m_m.group(1))
+            if MIN_STORY_STEP_M <= m_val <= 9.50:
+                dims.append((t, round(m_val, 4)))
+    return dims
+
+
+def _detect_side_by_side_label_columns(
+    structural_lines: list[dict],
+    bx0: float,
+    bw: float,
+) -> float | None:
+    """Detect if structural floor labels form two horizontally separated elevation columns."""
+    if len(structural_lines) < 4:
+        return None
+    xs = sorted(float(t["cx"]) for t in structural_lines)
+    if (xs[-1] - xs[0]) < max(bw * 0.28, 120.0):
+        return None
+    best_gap = 0.0
+    mid_gap: float | None = None
+    for i in range(len(xs) - 1):
+        gap = xs[i + 1] - xs[i]
+        if gap > best_gap:
+            best_gap = gap
+            mid_gap = 0.5 * (xs[i] + xs[i + 1])
+    if mid_gap is None or best_gap < max(bw * 0.16, 80.0):
+        return None
+    left_lines = [t for t in structural_lines if float(t["cx"]) <= mid_gap]
+    right_lines = [t for t in structural_lines if float(t["cx"]) > mid_gap]
+    if len(left_lines) < 2 or len(right_lines) < 2:
+        return None
+    left_tags = {_canonical_floor_key(t["text"]) for t in left_lines}
+    right_tags = {_canonical_floor_key(t["text"]) for t in right_lines}
+    if not (left_tags & right_tags):
+        return None
+    left_bound = max(float(t["x1"]) for t in left_lines) + 8.0
+    right_bound = min(float(t["x0"]) for t in right_lines) - 8.0
+    center_x = bx0 + bw * 0.5
+    if left_bound < right_bound:
+        return max(left_bound, min(right_bound, center_x))
+    return mid_gap
+
+
+def _extract_candidates_for_view(
+    *,
+    datum_clusters: list[dict],
+    text_lines: list[dict],
+    all_structural_lines: list[dict],
+    right_elev_lines: list[tuple[dict, float]],
+    story_dim_lines: list[tuple[dict, float]],
+    bw: float,
+    bx0: float,
+    right_elev_x: float,
+    page_number: int,
+    region_id: str | None,
+    y_match_tol: float,
+    calibration: ScaleCalibration | None,
+    auto_scale_note: str | None,
+) -> tuple[list[DetectedLevel], list[str]]:
+    candidates: list[DetectedLevel] = []
+    view_warnings: list[str] = []
+
+    for cl in datum_clusters:
+        dy_coord = cl["coord"]
+
+        nearby_all = [t for t in text_lines if abs(t["cy"] - dy_coord) <= y_match_tol]
+        nearby_struct = [t for t in all_structural_lines if abs(t["cy"] - dy_coord) <= y_match_tol]
+
+        # Must match a structural floor/roof framing label (never keep unlabeled or excluded datums)
+        if not nearby_struct:
+            continue
+
+        closest_struct_dist = min(abs(t["cy"] - dy_coord) for t in nearby_struct)
+        excluded_closer = [
+            t
+            for t in nearby_all
+            if (not t["is_ceiling_part"])
+            and _is_excluded_non_floor_datum(t["upper"])
+            and closest_struct_dist > 20.0
+            and abs(t["cy"] - dy_coord) + 2.0 < closest_struct_dist
+        ]
+        if excluded_closer:
+            continue
+
+        nearby_struct.sort(key=lambda t: (abs(t["cy"] - dy_coord), t["y0"]))
+        chosen_kw: list[dict] = []
+        for t in nearby_struct:
+            if not chosen_kw:
+                chosen_kw.append(t)
+            elif abs(t["cy"] - chosen_kw[0]["cy"]) <= 20.0 and abs(t["x0"] - chosen_kw[0]["x0"]) <= bw * 0.22:
+                chosen_kw.append(t)
+        chosen_kw.sort(key=lambda t: (t["y0"], t["x0"]))
+        name = " ".join(t["text"] for t in chosen_kw).strip()
+        name_clean = (
+            re.sub(
+                r"\s+(?:\b(?:EL\.?|ELEV\.?|FFL\.?)\s*(?:\+-|[+\-\u00b1]?)|[+\-\u00b1]|\+-)\s*\d+(?:\.\d+)?\s*(?:m|M|mts?\.?|meters?)?.*$"
+                r"|\s+\d+(?:\.\d+)?\s*(?:m|M|mts?\.?|meters?)\b.*$",
+                "",
+                name,
+                flags=re.IGNORECASE,
+            ).strip(" -:|")
+            or name
+        )
+        if _is_excluded_non_floor_datum(name_clean.upper()):
+            continue
+
+        nearby_elev_right = [
+            (t, v)
+            for t, v in right_elev_lines
+            if abs(t["cy"] - dy_coord) <= y_match_tol and t["cx"] >= right_elev_x
+        ]
+        nearby_elev_any = [
+            (t, v) for t, v in right_elev_lines if abs(t["cy"] - dy_coord) <= y_match_tol
+        ]
+        elev_candidates = nearby_elev_right if nearby_elev_right else nearby_elev_any
+        elev_candidates.sort(key=lambda item: abs(item[0]["cy"] - dy_coord))
+
+        item_warnings: list[str] = []
+        if elev_candidates:
+            elevation_m = round(elev_candidates[0][1], 4)
+            conf = 0.92
+        else:
+            elevation_m = 0.0
+            conf = 0.55
+            item_warnings.append("No elevation value matched near datum line; verify elevation_m.")
+
+        candidates.append(
+            DetectedLevel(
+                level_id=_new_id("lvl"),
+                name=name_clean,
+                elevation_m=elevation_m,
+                story_height_m=None,
+                page_number=page_number,
+                region_id=region_id,
+                y_px=round(dy_coord, 2),
+                confidence=conf,
+                review_status=ReviewStatus.PENDING,
+                engineer_approved=False,
+                warnings=item_warnings,
+            )
+        )
+
+    # Fallback: pair adjacent datum lines with nearby vertical/rotated mm or meter dimensions (e.g. 3000, 2.80)
+    # when datum labels have no inline EL. +X.XXm values
+    if len(candidates) >= 2 and story_dim_lines and any(c.confidence < 0.80 for c in candidates):
+        candidates.sort(key=lambda l: -l.y_px)  # bottom-to-top (Ground Floor first)
+        used_dim_ids: set[int] = set()
+        if candidates[0].confidence < 0.80:
+            candidates[0].elevation_m = 0.0
+            candidates[0].confidence = 0.85
+            candidates[0].warnings = []
+        cum_elev = candidates[0].elevation_m
+        for idx in range(1, len(candidates)):
+            if candidates[idx].confidence >= 0.80:
+                cum_elev = candidates[idx].elevation_m
+                continue
+            low_y = candidates[idx - 1].y_px
+            high_y = candidates[idx].y_px
+            mid_y = 0.5 * (low_y + high_y)
+            between = [
+                (di, t, m_val)
+                for di, (t, m_val) in enumerate(story_dim_lines)
+                if di not in used_dim_ids and (high_y - 12.0) <= t["cy"] <= (low_y + 12.0)
+            ]
+            if between:
+                between.sort(key=lambda item: abs(item[1]["cy"] - mid_y))
+                di_best, _, story_m = between[0]
+                used_dim_ids.add(di_best)
+                cum_elev = round(cum_elev + story_m, 4)
+                candidates[idx].elevation_m = cum_elev
+                candidates[idx].confidence = 0.85
+                candidates[idx].warnings = []
+            else:
+                cum_elev = round(cum_elev + 3.0, 4)
+                candidates[idx].elevation_m = cum_elev
+                candidates[idx].confidence = 0.60
+                candidates[idx].warnings = [
+                    "No story dimension matched between datums; defaulted +3.00 m — verify."
+                ]
+    elif (
+        len(candidates) >= 2
+        and any(c.confidence < 0.80 for c in candidates)
+        and calibration is not None
+        and (calibration.confirmed or auto_scale_note)
+        and calibration.pixels_per_m > 0
+    ):
+        candidates.sort(key=lambda l: -l.y_px)
+        anchor = next((c for c in candidates if c.confidence >= 0.80), candidates[0])
+        anchor_y = anchor.y_px
+        anchor_elev = anchor.elevation_m if anchor.confidence >= 0.80 else 0.0
+        for cand in candidates:
+            if cand.confidence >= 0.80:
+                continue
+            cand.elevation_m = round(anchor_elev + (anchor_y - cand.y_px) / calibration.pixels_per_m, 3)
+            if calibration.confirmed:
+                cand.confidence = 0.82
+                cand.warnings = []
+            else:
+                cand.confidence = 0.68
+                cand.warnings = [auto_scale_note] if auto_scale_note else []
+        if not calibration.confirmed and auto_scale_note and auto_scale_note not in view_warnings:
+            view_warnings.append(auto_scale_note)
+
+    return candidates, view_warnings
+
+
+def _derive_levels_from_dim_chain_and_datums(
+    *,
+    datum_clusters: list[dict],
+    text_lines: list[dict],
+    story_dim_lines: list[tuple[dict, float]],
+    page_number: int,
+    region_id: str | None,
+    bw: float,
+    y_match_tol: float,
+) -> tuple[list[DetectedLevel], list[str]]:
+    """
+    Zero-dependency fallback when floor labels are stroked AutoCAD SHX outlines
+    but vertical story-to-story dimension numbers (e.g. '3.00', '2.80', '3000')
+    exist between horizontal datum lines.
+    """
+    if len(datum_clusters) < 2 or not story_dim_lines:
+        return [], []
+
+    # Exclude datum clusters explicitly tagged with an excluded label (NGL, CEILING, etc.)
+    clean_clusters: list[dict] = []
+    for cl in datum_clusters:
+        dy = cl["coord"]
+        near_excl = any(
+            _is_excluded_non_floor_datum(t["upper"]) and abs(t["cy"] - dy) <= max(18.0, y_match_tol * 0.6)
+            for t in text_lines
+        )
+        if not near_excl:
+            clean_clusters.append(cl)
+    if len(clean_clusters) < 2:
+        clean_clusters = list(datum_clusters)
+
+    clean_clusters.sort(key=lambda cl: -cl["coord"])  # bottom-to-top (descending y_px)
+
+    # Pick the dominant vertical X-column of story dimensions so facade width dims don't interfere
+    x_tol = max(bw * 0.08, 32.0)
+    clusters_by_x: list[list[tuple[dict, float]]] = []
+    for item in sorted(story_dim_lines, key=lambda pair: pair[0]["cx"]):
+        placed = False
+        for grp in clusters_by_x:
+            if abs(item[0]["cx"] - grp[0][0]["cx"]) <= x_tol:
+                grp.append(item)
+                placed = True
+                break
+        if not placed:
+            clusters_by_x.append([item])
+
+    # Score X-columns by distinct vertical count (and prefer left/right margin over middle facade)
+    def _col_score(grp: list[tuple[dict, float]]) -> tuple[int, float]:
+        ys_sorted = sorted(it[0]["cy"] for it in grp)
+        distinct_y = 1
+        last_y = ys_sorted[0]
+        for yv in ys_sorted[1:]:
+            if abs(yv - last_y) >= 18.0:
+                distinct_y += 1
+                last_y = yv
+        return (distinct_y, len(grp))
+
+    best_dim_col = max(clusters_by_x, key=_col_score)
+    dim_sorted = sorted(best_dim_col, key=lambda pair: -pair[0]["cy"])  # bottom-to-top
+
+    # Link each dimension in the chain to its straddling lower & upper datum lines
+    edges: list[tuple[int, int, float]] = []
+    for dim_t, story_m in dim_sorted:
+        cy = float(dim_t["cy"])
+        lower_idx = max(
+            (i for i, cl in enumerate(clean_clusters) if cl["coord"] >= cy - 8.0),
+            default=None,
+            key=lambda i: -clean_clusters[i]["coord"],
+        )
+        upper_idx = max(
+            (i for i, cl in enumerate(clean_clusters) if cl["coord"] <= cy + 8.0),
+            default=None,
+            key=lambda i: clean_clusters[i]["coord"],
+        )
+        # Recompute accurately: closest cluster below (smallest coord >= cy-8) & closest above (largest coord <= cy+8)
+        below = [(i, clean_clusters[i]["coord"]) for i in range(len(clean_clusters)) if clean_clusters[i]["coord"] >= cy - 8.0]
+        above = [(i, clean_clusters[i]["coord"]) for i in range(len(clean_clusters)) if clean_clusters[i]["coord"] <= cy + 8.0]
+        if not below or not above:
+            continue
+        lower_idx = min(below, key=lambda p: p[1])[0]
+        upper_idx = max(above, key=lambda p: p[1])[0]
+        if lower_idx >= upper_idx:
+            continue
+        if not any(e[0] == lower_idx and e[1] == upper_idx for e in edges):
+            edges.append((lower_idx, upper_idx, story_m))
+
+    if not edges:
+        return [], []
+
+    # Build contiguous chain bottom-to-top from the lowest linked datum
+    edges.sort(key=lambda e: (e[0], e[1]))
+    chain_indices: list[int] = [edges[0][0]]
+    chain_steps: list[float] = []
+    cur = edges[0][0]
+    for lo_i, hi_i, step_m in edges:
+        if lo_i == cur:
+            chain_indices.append(hi_i)
+            chain_steps.append(step_m)
+            cur = hi_i
+        elif hi_i > cur and lo_i > cur:
+            # Allow connecting if next step starts cleanly from next cluster
+            chain_indices.append(hi_i)
+            chain_steps.append(step_m)
+            cur = hi_i
+
+    if len(chain_indices) < 2:
+        return [], []
+
+    levels: list[DetectedLevel] = []
+    cum = 0.0
+    total_nodes = len(chain_indices)
+    for idx, cl_i in enumerate(chain_indices):
+        y_coord = round(clean_clusters[cl_i]["coord"], 2)
+        if idx == 0:
+            name = "GF"
+            elev = 0.0
+            step = None
+        else:
+            step = round(chain_steps[idx - 1], 4)
+            cum = round(cum + step, 4)
+            elev = cum
+            name = "ROOF" if idx == total_nodes - 1 else f"{idx + 1}F"
+        levels.append(
+            DetectedLevel(
+                level_id=_new_id("lvl"),
+                page_number=page_number,
+                region_id=region_id,
+                name=name,
+                elevation_m=elev,
+                story_height_m=step,
+                y_px=y_coord,
+                confidence=0.78,
+                review_status=ReviewStatus.PENDING,
+                engineer_approved=False,
+            )
+        )
+    return levels, [
+        "Stroked AutoCAD SHX floor labels: auto-derived elevations from vertical story-dimension chain — verify floor names."
+    ]
+
+
 def extract_levels_from_elevation_or_section(
     pdf_path: Path,
     png_path: Path,
     page_info: PageInfo,
     region: PlanRegion | None = None,
     calibration: ScaleCalibration | None = None,
+    auto_scale_note: str | None = None,
 ) -> tuple[list[DetectedLevel], list[str]]:
     """
     Extract ONLY structural floor-to-floor & roof framing levels from elevation/section sheets
     or a region-scoped elevation box:
       - Ignores ceiling, firewall, parapet, natural grade/NGL, road, sidewalk, sill, lintel,
         coping, ridge, eave, building height, and scale text.
+      - Supports optional OCR fallback + vertical mm/meter story-dimension chain + calibrated/scale
+        datum-line fallback when labels are outlined/stroked AutoCAD SHX text.
+      - Resolves or flags discrepancies when a wide region spans side-by-side elevation views.
       - Filters micro-step non-story slivers (< 1.50 m gap from an adjacent structural floor).
       - Sorts kept levels ascending by elevation_m and computes floor-to-floor story_height_m.
     """
@@ -3383,85 +3958,29 @@ def extract_levels_from_elevation_or_section(
     finally:
         doc.close()
 
-    # Detect stroked AutoCAD SHX fonts / scanned elevations with too few selectable PDF words
-    total_selectable_words = sum(len(t["text"].split()) for t in text_lines)
-    if total_selectable_words < 3:
-        # If page has a known scale (calibration), fall back to horizontal datum line spacing
-        if calibration is not None and calibration.pixels_per_m > 1.0:
-            datum_clusters_shx = [
-                cl for cl in _cluster_1d(horiz_segs, tol=6.0) if cl["span"] >= min_datum_span
-            ]
-            if not datum_clusters_shx and png_path.exists():
-                img_shx = cv2.imread(str(png_path), cv2.IMREAD_GRAYSCALE)
-                if img_shx is not None and img_shx.size > 0:
-                    edges_s = cv2.Canny(cv2.GaussianBlur(img_shx, (3, 3), 0), 50, 150)
-                    raw_s = cv2.HoughLinesP(
-                        edges_s, 1, np.pi / 180.0, threshold=30,
-                        minLineLength=max(int(min_datum_span * 0.6), 24), maxLineGap=14,
-                    )
-                    if raw_s is not None:
-                        h_s: list[tuple[float, float, float]] = []
-                        for ln in np.asarray(raw_s).reshape(-1, 4):
-                            lx1, ly1, lx2, ly2 = map(float, ln)
-                            if abs(ly2 - ly1) <= 4.0 and abs(lx2 - lx1) >= min_datum_span * 0.55:
-                                h_s.append((0.5 * (ly1 + ly2), min(lx1, lx2), max(lx1, lx2)))
-                        datum_clusters_shx = [
-                            cl for cl in _cluster_1d(h_s, tol=8.0) if cl["span"] >= min_datum_span * 0.7
-                        ]
-            # Sort bottom-to-top (descending y_px) and keep lines separated by >= 1.8 m
-            datum_clusters_shx.sort(key=lambda cl: -cl["coord"])
-            kept_shx: list[dict] = []
-            for cl in datum_clusters_shx:
-                if not kept_shx:
-                    kept_shx.append(cl)
-                else:
-                    gap_m = (kept_shx[-1]["coord"] - cl["coord"]) / calibration.pixels_per_m
-                    if 1.8 <= gap_m <= 6.5:
-                        kept_shx.append(cl)
-            if len(kept_shx) >= 2:
-                base_y = kept_shx[0]["coord"]
-                shx_levels: list[DetectedLevel] = []
-                for idx, cl in enumerate(kept_shx):
-                    elev = round((base_y - cl["coord"]) / calibration.pixels_per_m, 2) if idx > 0 else 0.0
-                    prev_e = shx_levels[-1].elevation_m if shx_levels else 0.0
-                    sh_m = round(elev - prev_e, 2) if idx > 0 else None
-                    if idx == 0:
-                        nm = "GF"
-                    elif idx == len(kept_shx) - 1:
-                        nm = "ROOF"
-                    else:
-                        nm = f"{idx + 1}F"
-                    shx_levels.append(
-                        DetectedLevel(
-                            level_id=_new_id("lvl"),
-                            page_number=page_info.page_number,
-                            region_id=region.region_id if region is not None else None,
-                            name=nm,
-                            elevation_m=elev,
-                            story_height_m=sh_m,
-                            y_px=round(cl["coord"], 2),
-                            confidence=0.65,
-                            review_status=ReviewStatus.PENDING,
-                            engineer_approved=False,
-                        )
-                    )
-                return shx_levels, [
-                    "Stroked AutoCAD SHX / raster elevation: auto-derived levels from calibrated datum line spacing — verify labels & elevations."
-                ]
-
-        return [], [
-            "No selectable PDF text found (stroked AutoCAD SHX font) — add levels manually below or upload the .dxf file."
+    def _tag_ceilings_and_structural(lines: list[dict]) -> list[dict]:
+        ceiling_lines = [t for t in lines if "CEILING" in t["upper"]]
+        for t in lines:
+            t["is_ceiling_part"] = ("CEILING" in t["upper"]) or ("CEILING" in t["block_upper"])
+            if not t["is_ceiling_part"]:
+                for cln in ceiling_lines:
+                    if abs(t["cy"] - cln["cy"]) <= 24.0 and abs(t["cx"] - cln["cx"]) <= bw * 0.14:
+                        t["is_ceiling_part"] = True
+                        break
+        return [
+            t
+            for t in lines
+            if not t["is_ceiling_part"] and _is_structural_floor_label(t["upper"])
         ]
 
-    # Mark lines stacked immediately adjacent to a "CEILING" line (e.g. "fourth floor" + "ceiling line")
-    ceiling_lines = [t for t in text_lines if "CEILING" in t["upper"]]
-    for t in text_lines:
-        t["is_ceiling_part"] = ("CEILING" in t["upper"]) or ("CEILING" in t["block_upper"])
-        if not t["is_ceiling_part"]:
-            for cln in ceiling_lines:
-                if abs(t["cy"] - cln["cy"]) <= 24.0 and abs(t["cx"] - cln["cx"]) <= bw * 0.14:
-                    t["is_ceiling_part"] = True
-                    break
+    all_structural_lines = _tag_ceilings_and_structural(text_lines)
+    # Trigger high-DPI optional OCR whenever selectable text yields 0 structural floor labels
+    # (handles mixed-font SHX sheets where only view titles or NGL are selectable TrueType text).
+    if not all_structural_lines:
+        ocr_lines = _run_optional_ocr_on_crop(pdf_path, png_path, page_info, bounds)
+        if ocr_lines:
+            text_lines.extend(ocr_lines)
+            all_structural_lines = _tag_ceilings_and_structural(text_lines)
 
     datum_clusters = [
         cl
@@ -3497,19 +4016,14 @@ def extract_levels_from_elevation_or_section(
                     for ln in np.asarray(raw_lines).reshape(-1, 4):
                         lx1, ly1, lx2, ly2 = [float(v) for v in ln]
                         y_mid = (ly1 + ly2) * 0.5 + off_y
-                        if abs(ly2 - ly1) <= 3.0 and top_limit <= y_mid <= bottom_limit:
+                        if abs(ly2 - ly1) <= 3.5 and top_limit <= y_mid <= bottom_limit:
                             r_segs.append((y_mid, min(lx1, lx2) + off_x, max(lx1, lx2) + off_x))
                 datum_clusters = [
                     cl
                     for cl in _cluster_1d(r_segs, tol=7.0)
-                    if cl["span"] >= min_datum_span
+                    if cl["span"] >= min_datum_span * 0.7
                 ]
 
-    all_structural_lines = [
-        t
-        for t in text_lines
-        if not t["is_ceiling_part"] and _is_structural_floor_label(t["upper"])
-    ]
     # If AutoCAD elevation uses short datum ticks instead of full-width lines, synthesize clusters from labels
     if not datum_clusters and all_structural_lines:
         seen_ys: list[float] = []
@@ -3525,158 +4039,201 @@ def extract_levels_from_elevation_or_section(
         for t in text_lines
         if (val := _parse_elevation_m(t["text"])) is not None
     ]
-    # Vertical / rotated millimeter dimension strings (e.g. 3000, 2800, 2700 -> 3.00m, 2.80m, 2.70m)
-    mm_dim_lines: list[tuple[dict, float]] = []
-    for t in text_lines:
-        m_mm = MM_STORY_DIM_RE.match(t["text"])
-        if m_mm:
-            mm_val = float(m_mm.group(1))
-            if 1500.0 <= mm_val <= 9500.0:
-                mm_dim_lines.append((t, round(mm_val / 1000.0, 4)))
+    story_dim_lines = _collect_story_dim_lines(text_lines)
 
     candidates: list[DetectedLevel] = []
     global_warnings: list[str] = []
+    conflict_keys: set[str] = set()
     y_match_tol = max(bh * (0.045 if region is not None else 0.032), 24.0 if region is not None else 28.0)
 
-    for cl in datum_clusters:
-        dy_coord = cl["coord"]
+    split_col_x = _detect_side_by_side_label_columns(all_structural_lines, bx0, bw)
+    if split_col_x is not None:
+        left_cands, left_warns = _extract_candidates_for_view(
+            datum_clusters=datum_clusters,
+            text_lines=[t for t in text_lines if float(t["cx"]) <= split_col_x],
+            all_structural_lines=[t for t in all_structural_lines if float(t["cx"]) <= split_col_x],
+            right_elev_lines=[(t, v) for t, v in right_elev_lines if float(t["cx"]) <= split_col_x],
+            story_dim_lines=[(t, v) for t, v in story_dim_lines if float(t["cx"]) <= split_col_x],
+            bw=max(split_col_x - bx0, 1.0),
+            bx0=bx0,
+            right_elev_x=bx0 + max(split_col_x - bx0, 1.0) * 0.45,
+            page_number=page_info.page_number,
+            region_id=region_id,
+            y_match_tol=y_match_tol,
+            calibration=calibration,
+            auto_scale_note=auto_scale_note,
+        )
+        right_cands, right_warns = _extract_candidates_for_view(
+            datum_clusters=datum_clusters,
+            text_lines=[t for t in text_lines if float(t["cx"]) > split_col_x],
+            all_structural_lines=[t for t in all_structural_lines if float(t["cx"]) > split_col_x],
+            right_elev_lines=[(t, v) for t, v in right_elev_lines if float(t["cx"]) > split_col_x],
+            story_dim_lines=[(t, v) for t, v in story_dim_lines if float(t["cx"]) > split_col_x],
+            bw=max(bx1 - split_col_x, 1.0),
+            bx0=split_col_x,
+            right_elev_x=split_col_x + max(bx1 - split_col_x, 1.0) * 0.45,
+            page_number=page_info.page_number,
+            region_id=region_id,
+            y_match_tol=y_match_tol,
+            calibration=calibration,
+            auto_scale_note=auto_scale_note,
+        )
+        for w in left_warns + right_warns:
+            if w not in global_warnings:
+                global_warnings.append(w)
 
-        nearby_all = [t for t in text_lines if abs(t["cy"] - dy_coord) <= y_match_tol]
-        nearby_struct = [t for t in all_structural_lines if abs(t["cy"] - dy_coord) <= y_match_tol]
+        left_by_key: dict[str, list[DetectedLevel]] = {}
+        for lc in left_cands:
+            left_by_key.setdefault(_canonical_floor_key(lc.name), []).append(lc)
+        right_by_key: dict[str, list[DetectedLevel]] = {}
+        for rc in right_cands:
+            right_by_key.setdefault(_canonical_floor_key(rc.name), []).append(rc)
 
-        # Must match a structural floor/roof framing label (never keep unlabeled or excluded datums)
-        if not nearby_struct:
-            continue
+        ordered_keys = list(dict.fromkeys([*(left_by_key.keys()), *(right_by_key.keys())]))
+        for ckey in ordered_keys:
+            l_list = left_by_key.get(ckey, [])
+            r_list = right_by_key.get(ckey, [])
+            if l_list and r_list:
+                for idx_pair in range(max(len(l_list), len(r_list))):
+                    if idx_pair < len(l_list) and idx_pair < len(r_list):
+                        lc = l_list[idx_pair]
+                        rc = r_list[idx_pair]
+                        diff_m = abs(lc.elevation_m - rc.elevation_m)
+                        if diff_m <= 0.05:
+                            chosen = lc if lc.confidence >= rc.confidence else rc
+                            candidates.append(chosen)
+                        else:
+                            msg = (
+                                f"Elevation conflict across side-by-side views for "
+                                f"'{_normalize_level_tag(lc.name)}' ({lc.elevation_m:+.2f} m vs "
+                                f"{rc.elevation_m:+.2f} m) — split regions or verify datum."
+                            )
+                            if msg not in lc.warnings:
+                                lc.warnings.append(msg)
+                            if msg not in rc.warnings:
+                                rc.warnings.append(msg)
+                            if msg not in global_warnings:
+                                global_warnings.append(msg)
+                            conflict_keys.add(ckey)
+                            candidates.append(lc)
+                            candidates.append(rc)
+                    elif idx_pair < len(l_list):
+                        candidates.append(l_list[idx_pair])
+                    else:
+                        candidates.append(r_list[idx_pair])
+            else:
+                candidates.extend(l_list or r_list)
+    else:
+        candidates, view_warns = _extract_candidates_for_view(
+            datum_clusters=datum_clusters,
+            text_lines=text_lines,
+            all_structural_lines=all_structural_lines,
+            right_elev_lines=right_elev_lines,
+            story_dim_lines=story_dim_lines,
+            bw=bw,
+            bx0=bx0,
+            right_elev_x=right_elev_x,
+            page_number=page_info.page_number,
+            region_id=region_id,
+            y_match_tol=y_match_tol,
+            calibration=calibration,
+            auto_scale_note=auto_scale_note,
+        )
+        for w in view_warns:
+            if w not in global_warnings:
+                global_warnings.append(w)
 
-        closest_struct_dist = min(abs(t["cy"] - dy_coord) for t in nearby_struct)
-        excluded_closer = [
-            t
-            for t in nearby_all
-            if (not t["is_ceiling_part"])
-            and _is_excluded_non_floor_datum(t["upper"])
-            and closest_struct_dist > 20.0
-            and abs(t["cy"] - dy_coord) + 2.0 < closest_struct_dist
-        ]
-        if excluded_closer:
-            continue
-
-        nearby_struct.sort(key=lambda t: (abs(t["cy"] - dy_coord), t["y0"]))
-        chosen_kw: list[dict] = []
-        for t in nearby_struct:
-            if not chosen_kw:
-                chosen_kw.append(t)
-            elif abs(t["cy"] - chosen_kw[0]["cy"]) <= 20.0 and abs(t["x0"] - chosen_kw[0]["x0"]) <= bw * 0.22:
-                chosen_kw.append(t)
-        chosen_kw.sort(key=lambda t: (t["y0"], t["x0"]))
-        name = " ".join(t["text"] for t in chosen_kw).strip()
-        name_clean = re.sub(r"\s*[+-]?\d+(?:\.\d+)?\s*(?:m|M|mts?\.?)\b.*$", "", name).strip(" -:|") or name
-        if _is_excluded_non_floor_datum(name_clean.upper()):
-            continue
-
-        nearby_elev_right = [
-            (t, v)
-            for t, v in right_elev_lines
-            if abs(t["cy"] - dy_coord) <= y_match_tol and t["cx"] >= right_elev_x
-        ]
-        nearby_elev_any = [
-            (t, v) for t, v in right_elev_lines if abs(t["cy"] - dy_coord) <= y_match_tol
-        ]
-        elev_candidates = nearby_elev_right if nearby_elev_right else nearby_elev_any
-        elev_candidates.sort(key=lambda item: abs(item[0]["cy"] - dy_coord))
-
-        item_warnings: list[str] = []
-        if elev_candidates:
-            elevation_m = round(elev_candidates[0][1], 4)
-            conf = 0.92
-        else:
-            elevation_m = 0.0
-            conf = 0.55
-            item_warnings.append("No elevation value matched near datum line; verify elevation_m.")
-
-        candidates.append(
-            DetectedLevel(
-                level_id=_new_id("lvl"),
-                name=name_clean,
-                elevation_m=elevation_m,
-                story_height_m=None,
+    # Zero-dependency fallback when floor labels are stroked AutoCAD SHX outlines
+    if not candidates and not all_structural_lines:
+        if story_dim_lines and len(datum_clusters) >= 2:
+            dim_levels, dim_warnings = _derive_levels_from_dim_chain_and_datums(
+                datum_clusters=datum_clusters,
+                text_lines=text_lines,
+                story_dim_lines=story_dim_lines,
                 page_number=page_info.page_number,
                 region_id=region_id,
-                y_px=round(dy_coord, 2),
-                confidence=conf,
-                review_status=ReviewStatus.PENDING,
-                engineer_approved=False,
-                warnings=item_warnings,
+                bw=bw,
+                y_match_tol=y_match_tol,
             )
-        )
+            if len(dim_levels) >= 2:
+                return dim_levels, dim_warnings
 
-    # Fallback: pair adjacent datum lines with nearby vertical/rotated mm dimensions (e.g. 3000, 2800, 2700)
-    # when datum labels have no inline EL. +X.XXm values
-    if len(candidates) >= 2 and mm_dim_lines and any(c.confidence < 0.80 for c in candidates):
-        candidates.sort(key=lambda l: -l.y_px)  # bottom-to-top (Ground Floor first)
-        used_dim_ids: set[int] = set()
-        if candidates[0].confidence < 0.80:
-            candidates[0].elevation_m = 0.0
-            candidates[0].confidence = 0.85
-            candidates[0].warnings = []
-        cum_elev = candidates[0].elevation_m
-        for idx in range(1, len(candidates)):
-            if candidates[idx].confidence >= 0.80:
-                cum_elev = candidates[idx].elevation_m
-                continue
-            low_y = candidates[idx - 1].y_px
-            high_y = candidates[idx].y_px
-            mid_y = 0.5 * (low_y + high_y)
-            between = [
-                (di, t, m_val)
-                for di, (t, m_val) in enumerate(mm_dim_lines)
-                if di not in used_dim_ids and (high_y - 12.0) <= t["cy"] <= (low_y + 12.0)
-            ]
-            if between:
-                between.sort(key=lambda item: abs(item[1]["cy"] - mid_y))
-                di_best, _, story_m = between[0]
-                used_dim_ids.add(di_best)
-                cum_elev = round(cum_elev + story_m, 4)
-                candidates[idx].elevation_m = cum_elev
-                candidates[idx].confidence = 0.85
-                candidates[idx].warnings = []
-            else:
-                cum_elev = round(cum_elev + 3.0, 4)
-                candidates[idx].elevation_m = cum_elev
-                candidates[idx].confidence = 0.60
-                candidates[idx].warnings = [
-                    "No millimeter dimension matched between datums; defaulted +3.00 m — verify."
-                ]
-    elif (
-        len(candidates) >= 2
-        and any(c.confidence < 0.80 for c in candidates)
-        and calibration is not None
-        and calibration.confirmed
-        and calibration.pixels_per_m > 0
-    ):
-        # Confirmed ScaleCalibration fallback anchored to lowest confident datum (or bottom datum)
-        candidates.sort(key=lambda l: -l.y_px)
-        anchor = next((c for c in candidates if c.confidence >= 0.80), candidates[0])
-        anchor_y = anchor.y_px
-        anchor_elev = anchor.elevation_m if anchor.confidence >= 0.80 else 0.0
-        for cand in candidates:
-            if cand.confidence >= 0.80:
-                continue
-            cand.elevation_m = round(anchor_elev + (anchor_y - cand.y_px) / calibration.pixels_per_m, 3)
-            cand.confidence = 0.82
-            cand.warnings = []
+        if calibration is not None and calibration.pixels_per_m > 1.0:
+            # Filter out datum lines tied to explicitly excluded non-floor text (NGL, CEILING, PARAPET)
+            clean_shx_clusters: list[dict] = []
+            for cl in datum_clusters:
+                dy = cl["coord"]
+                near_excl = any(
+                    _is_excluded_non_floor_datum(t["upper"]) and abs(t["cy"] - dy) <= max(18.0, y_match_tol * 0.6)
+                    for t in text_lines
+                )
+                if not near_excl:
+                    clean_shx_clusters.append(cl)
+            clean_shx_clusters.sort(key=lambda cl: -cl["coord"])
+            kept_shx: list[dict] = []
+            for cl in clean_shx_clusters:
+                if not kept_shx:
+                    kept_shx.append(cl)
+                else:
+                    gap_m = (kept_shx[-1]["coord"] - cl["coord"]) / calibration.pixels_per_m
+                    if 1.8 <= gap_m <= 6.5:
+                        kept_shx.append(cl)
+            if len(kept_shx) >= 2:
+                base_y = kept_shx[0]["coord"]
+                shx_levels: list[DetectedLevel] = []
+                for idx, cl in enumerate(kept_shx):
+                    elev = round((base_y - cl["coord"]) / calibration.pixels_per_m, 2) if idx > 0 else 0.0
+                    prev_e = shx_levels[-1].elevation_m if shx_levels else 0.0
+                    sh_m = round(elev - prev_e, 2) if idx > 0 else None
+                    if idx == 0:
+                        nm = "GF"
+                    elif idx == len(kept_shx) - 1:
+                        nm = "ROOF"
+                    else:
+                        nm = f"{idx + 1}F"
+                    shx_levels.append(
+                        DetectedLevel(
+                            level_id=_new_id("lvl"),
+                            page_number=page_info.page_number,
+                            region_id=region_id,
+                            name=nm,
+                            elevation_m=elev,
+                            story_height_m=sh_m,
+                            y_px=round(cl["coord"], 2),
+                            confidence=0.65 if calibration.confirmed else 0.58,
+                            review_status=ReviewStatus.PENDING,
+                            engineer_approved=False,
+                        )
+                    )
+                shx_warn = (
+                    "Stroked AutoCAD SHX / raster elevation: auto-derived levels from calibrated datum line spacing — verify labels & elevations."
+                    if calibration.confirmed
+                    else (
+                        auto_scale_note
+                        or "Stroked AutoCAD SHX / raster elevation: auto-derived approximate levels from sheet scale callout — verify scale, labels & elevations."
+                    )
+                )
+                return shx_levels, [shx_warn]
+
+        return [], [
+            "No selectable PDF text found (stroked AutoCAD SHX font) — add levels manually below or upload the .dxf file."
+        ]
 
     # Sort ascending by elevation_m (tie-break bottom-to-top by descending y_px)
     candidates.sort(key=lambda l: (l.elevation_m, -l.y_px))
 
-    # Filter out micro-step non-story slivers (gap < 1.50 m from adjacent kept structural floor)
+    # Filter out micro-step non-story slivers (gap < 1.50 m from adjacent kept structural floor),
+    # preserving any flagged conflicting levels from side-by-side views so neither is silently lost.
     levels: list[DetectedLevel] = []
     for cand in candidates:
         if not levels:
             levels.append(cand)
             continue
+        if _canonical_floor_key(cand.name) in conflict_keys:
+            levels.append(cand)
+            continue
         gap = cand.elevation_m - levels[-1].elevation_m
         if gap < MIN_STORY_STEP_M:
-            # Prefer higher-confidence or primary "FLOOR"/"ROOF DECK" label over a secondary sliver
             prev = levels[-1]
             cand_prio = (cand.confidence, 1 if ("FLOOR" in cand.name.upper() or "ROOF DECK" in cand.name.upper()) else 0)
             prev_prio = (prev.confidence, 1 if ("FLOOR" in prev.name.upper() or "ROOF DECK" in prev.name.upper()) else 0)
@@ -3685,12 +4242,16 @@ def extract_levels_from_elevation_or_section(
             continue
         levels.append(cand)
 
-    # Check duplicate level tags across kept structural floor levels
+    # Check duplicate level tags across kept structural floor levels (excluding already-explained view conflicts)
     tag_counts: dict[str, int] = {}
     for lvl in levels:
+        if _canonical_floor_key(lvl.name) in conflict_keys:
+            continue
         tag = _normalize_level_tag(lvl.name)
         tag_counts[tag] = tag_counts.get(tag, 0) + 1
     for lvl in levels:
+        if _canonical_floor_key(lvl.name) in conflict_keys:
+            continue
         tag = _normalize_level_tag(lvl.name)
         if tag_counts.get(tag, 0) > 1:
             msg = f"Duplicate level label detected: '{tag}'."

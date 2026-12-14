@@ -163,10 +163,19 @@ GENERAL_TITLE_RE = re.compile(
     r"SITE DEVELOPMENT PLAN|SITE DEVELOPMENT|LOT PLAN|"
     r"(?:BASEMENT|GROUND|FIRST|SECOND|THIRD|FOURTH|FIFTH|SIXTH|MEZZANINE|TYPICAL)?\s*FLOOR PLAN|"
     r"ROOF DECK PLAN|ROOF PLAN|"
-    r"(?:FRONT|REAR|LEFT|RIGHT|SIDE)?\s*ELEVATION|"
-    r"CROSS SECTION|LONGITUDINAL SECTION|SECTION|"
+    r"(?:(?:FRONT|REAR|BACK|LEFT\s+SIDE|RIGHT\s+SIDE|NORTH|SOUTH|EAST|WEST|SIDE|LEFT|RIGHT)\s+)*ELEVATION(?:\s*\([A-Z0-9\s/-]{1,20}\))?|"
+    r"(?:CROSS|LONGITUDINAL)\s+SECTION(?:\s*[A-Z0-9]+(?:\s*-\s*[A-Z0-9]+)?)?|"
+    r"SECTION\s+[A-Z0-9]+(?:\s*-\s*[A-Z0-9]+)?|SECTION|"
     r"DOORS AND WINDOWS SCHEDULE|SCHEDULE OF DOORS AND WINDOWS|DOORS AND WINDOWS|SCHEDULE"
-    r")\b",
+    r")(?=\s|$|[:/|,\.])",
+    re.IGNORECASE,
+)
+ELEVATION_VIEW_TITLE_RE = re.compile(
+    r"\b("
+    r"(?:FRONT|REAR|BACK|LEFT\s+SIDE|RIGHT\s+SIDE|NORTH|SOUTH|EAST|WEST|SIDE|LEFT|RIGHT)\s+ELEVATION(?:\s*\([A-Z0-9\s/-]{1,20}\))?"
+    r"|(?:CROSS|LONGITUDINAL)\s+SECTION(?:\s*[A-Z0-9]+(?:\s*-\s*[A-Z0-9]+)?)?"
+    r"|SECTION\s+(?!THROUGH\b|CUT\b|AT\b|OF\b|DETAIL\b)[A-Z0-9]+(?:\s*-\s*[A-Z0-9]+)?"
+    r")(?=\s|$|[:/|,\.])",
     re.IGNORECASE,
 )
 
@@ -437,7 +446,14 @@ def _extract_sheet_title(blocks: list[dict], sheet_type: SheetType, full_norm: s
                 seen.add(title)
                 matched_titles.append(title)
     if matched_titles:
-        return " / ".join(matched_titles[:3])
+        specific_views = [t for t in matched_titles if t.upper() not in ("ELEVATION", "SECTION")]
+        if (
+            specific_views
+            and any(t.upper() in ("ELEVATION", "SECTION") for t in matched_titles)
+            and any("ELEVATION" in t.upper() or "SECTION" in t.upper() for t in specific_views)
+        ):
+            matched_titles = specific_views
+        return " / ".join(matched_titles[:4])
     return ""
 
 
@@ -772,6 +788,222 @@ def build_floor_plan_regions(
     ]
 
 
+def build_elevation_regions(
+    page: pymupdf.Page,
+    png_path: Path,
+    page_number: int,
+    width_px: int,
+    height_px: int,
+    blocks: list[dict],
+    sheet_title: str,
+    sheet_type: str = "elevation",
+) -> tuple[int, list[PlanRegion]]:
+    """Split multi-view elevation/section sheets (Left/Right or Top/Bottom) into separate regions."""
+    margin_x = round(width_px * 0.025, 2)
+    margin_y = round(height_px * 0.03, 2)
+    usable_bottom = round(height_px * 0.88, 2)
+    usable_h = max(20.0, round(usable_bottom - margin_y, 2))
+    full_w = max(20.0, round(float(width_px) - 2.0 * margin_x, 2))
+
+    raw_matches: list[dict] = []
+    for blk in blocks:
+        if blk["cy"] > usable_bottom + height_px * 0.04:
+            continue
+        if _is_cross_ref_or_note_block(blk["norm"]):
+            continue
+        norm_txt = blk["norm"]
+        norm_len = max(len(norm_txt), 1)
+        bx0 = float(blk.get("x0", blk["cx"]))
+        bx1 = float(blk.get("x1", blk["cx"]))
+        bw = max(bx1 - bx0, 0.0)
+        by0 = float(blk.get("y0", blk["cy"]))
+        by1 = float(blk.get("y1", blk["cy"]))
+        for m in ELEVATION_VIEW_TITLE_RE.finditer(norm_txt):
+            title = re.sub(r"\s+", " ", m.group(1)).strip(" -:/|")
+            if not title:
+                continue
+            mx0 = bx0 + (m.start() / norm_len) * bw
+            mx1 = bx0 + (m.end() / norm_len) * bw
+            mcx = (mx0 + mx1) * 0.5
+            raw_matches.append(
+                {
+                    "title": title,
+                    "cx": mcx,
+                    "cy": float(blk["cy"]),
+                    "x0": mx0,
+                    "x1": mx1,
+                    "y0": by0,
+                    "y1": by1,
+                    "font_size": float(blk.get("font_size", 0.0) or 0.0),
+                }
+            )
+
+    max_font = max((item["font_size"] for item in raw_matches), default=0.0)
+    prominent_matches = (
+        [item for item in raw_matches if item["font_size"] >= max_font * 0.68]
+        if max_font > 0.0
+        else raw_matches
+    )
+
+    # Deduplicate same-title occurrences, preserving first prominent match per title
+    by_title: dict[str, dict] = {}
+    for item in sorted(prominent_matches, key=lambda x: (-x["font_size"], x["cy"], x["cx"])):
+        key = item["title"].upper()
+        if key not in by_title:
+            by_title[key] = item
+    unique_items = list(by_title.values())
+
+    divider_x = _detect_center_viewport_divider_x_raster(png_path)
+    if divider_x is None:
+        divider_x = _detect_center_viewport_divider_x_vector(page, width_px, height_px)
+
+    if len(unique_items) >= 2:
+        xs = [it["cx"] for it in unique_items]
+        ys = [it["cy"] for it in unique_items]
+        x_spread = max(xs) - min(xs)
+        y_spread = max(ys) - min(ys)
+
+        # Case 1: Stacked Top / Bottom multi-elevation or multi-section views
+        if divider_x is None and y_spread >= usable_h * 0.22 and x_spread < width_px * 0.25:
+            stacked = sorted(unique_items, key=lambda it: it["cy"])[:2]
+            top_it, bot_it = stacked[0], stacked[1]
+            if top_it["cy"] >= margin_y + usable_h * 0.28 and bot_it["cy"] >= margin_y + usable_h * 0.65:
+                # Titles sit below each elevation drawing
+                split_y = min(bot_it["y0"] - 16.0, top_it["y1"] + max(10.0, height_px * 0.018))
+            elif top_it["cy"] <= margin_y + usable_h * 0.25 and bot_it["cy"] <= margin_y + usable_h * 0.68:
+                # Titles sit above each elevation drawing
+                split_y = max(top_it["y1"] + 16.0, bot_it["y0"] - max(10.0, height_px * 0.018))
+            else:
+                split_y = 0.5 * (top_it["cy"] + bot_it["cy"])
+            split_y = max(margin_y + 24.0, min(usable_bottom - 24.0, round(split_y, 2)))
+            top_h = max(20.0, round(split_y - margin_y - 2.0, 2))
+            bot_y = round(split_y + 2.0, 2)
+            bot_h = max(20.0, round(usable_bottom - bot_y, 2))
+            return 2, [
+                PlanRegion(
+                    region_id=f"reg-p{page_number}-elev-T",
+                    page_number=page_number,
+                    name=top_it["title"],
+                    region_type="elevation",
+                    floor_level="",
+                    x_px=margin_x,
+                    y_px=margin_y,
+                    width_px=full_w,
+                    height_px=top_h,
+                    auto_detected=True,
+                ),
+                PlanRegion(
+                    region_id=f"reg-p{page_number}-elev-B",
+                    page_number=page_number,
+                    name=bot_it["title"],
+                    region_type="elevation",
+                    floor_level="",
+                    x_px=margin_x,
+                    y_px=bot_y,
+                    width_px=full_w,
+                    height_px=bot_h,
+                    auto_detected=True,
+                ),
+            ]
+
+        # Case 2: Side-by-side Left / Right multi-elevation views
+        by_x = sorted(unique_items, key=lambda it: it["cx"])
+        if divider_x is not None:
+            split_x = float(divider_x)
+        elif x_spread >= width_px * 0.22:
+            split_x = max(width_px * 0.30, min(width_px * 0.70, 0.5 * (by_x[0]["cx"] + by_x[-1]["cx"])))
+        else:
+            split_x = None
+
+        if split_x is not None:
+            left_it = next((it for it in by_x if it["cx"] < split_x), by_x[0])
+            right_it = next((it for it in reversed(by_x) if it["cx"] >= split_x), by_x[-1])
+            if left_it["title"].upper() != right_it["title"].upper() or divider_x is not None:
+                sx_round = round(split_x, 2)
+                left_w = max(20.0, round(sx_round - margin_x - 4.0, 2))
+                right_x = round(sx_round + 4.0, 2)
+                right_w = max(20.0, round((float(width_px) - margin_x) - right_x, 2))
+                return 2, [
+                    PlanRegion(
+                        region_id=f"reg-p{page_number}-elev-L",
+                        page_number=page_number,
+                        name=left_it["title"],
+                        region_type="elevation",
+                        floor_level="",
+                        x_px=margin_x,
+                        y_px=margin_y,
+                        width_px=left_w,
+                        height_px=usable_h,
+                        auto_detected=True,
+                    ),
+                    PlanRegion(
+                        region_id=f"reg-p{page_number}-elev-R",
+                        page_number=page_number,
+                        name=right_it["title"],
+                        region_type="elevation",
+                        floor_level="",
+                        x_px=right_x,
+                        y_px=margin_y,
+                        width_px=right_w,
+                        height_px=usable_h,
+                        auto_detected=True,
+                    ),
+                ]
+
+    if divider_x is not None:
+        sx_round = round(float(divider_x), 2)
+        left_w = max(20.0, round(sx_round - margin_x - 4.0, 2))
+        right_x = round(sx_round + 4.0, 2)
+        right_w = max(20.0, round((float(width_px) - margin_x) - right_x, 2))
+        base_label = "Elevation" if sheet_type == "elevation" else "Section"
+        return 2, [
+            PlanRegion(
+                region_id=f"reg-p{page_number}-elev-L",
+                page_number=page_number,
+                name=f"Left {base_label}",
+                region_type="elevation",
+                floor_level="",
+                x_px=margin_x,
+                y_px=margin_y,
+                width_px=left_w,
+                height_px=usable_h,
+                auto_detected=True,
+            ),
+            PlanRegion(
+                region_id=f"reg-p{page_number}-elev-R",
+                page_number=page_number,
+                name=f"Right {base_label}",
+                region_type="elevation",
+                floor_level="",
+                x_px=right_x,
+                y_px=margin_y,
+                width_px=right_w,
+                height_px=usable_h,
+                auto_detected=True,
+            ),
+        ]
+
+    single_name = (
+        unique_items[0]["title"]
+        if len(unique_items) == 1
+        else (sheet_title or ("Elevation" if sheet_type == "elevation" else "Section"))
+    )
+    return 1, [
+        PlanRegion(
+            region_id=f"reg-p{page_number}-elev-1",
+            page_number=page_number,
+            name=single_name,
+            region_type="elevation",
+            floor_level="",
+            x_px=margin_x,
+            y_px=margin_y,
+            width_px=full_w,
+            height_px=round(height_px * 0.85, 2),
+            auto_detected=True,
+        )
+    ]
+
+
 
 def estimate_raster_skew_deg(png_path: Path, max_skew_deg: float = 5.0) -> float:
     """
@@ -895,22 +1127,17 @@ def inspect_and_render_pdf(
                 )
                 regions.extend(page_regions)
             elif sheet_type in ("elevation", "section"):
-                pad_x = round(width_px * 0.025, 2)
-                pad_y = round(height_px * 0.03, 2)
-                regions.append(
-                    PlanRegion(
-                        region_id=f"reg-p{page_number}-elev-1",
-                        page_number=page_number,
-                        name=sheet_title or ("Elevation" if sheet_type == "elevation" else "Section"),
-                        region_type="elevation",
-                        floor_level="",
-                        x_px=pad_x,
-                        y_px=pad_y,
-                        width_px=round(width_px - 2.0 * pad_x, 2),
-                        height_px=round(height_px * 0.85, 2),
-                        auto_detected=True,
-                    )
+                viewport_count, page_regions = build_elevation_regions(
+                    page,
+                    png_path,
+                    page_number,
+                    width_px,
+                    height_px,
+                    blocks,
+                    sheet_title,
+                    sheet_type=sheet_type,
                 )
+                regions.extend(page_regions)
 
             pages.append(
                 PageInfo(

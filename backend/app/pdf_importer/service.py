@@ -1453,13 +1453,61 @@ def extract_levels(
     pdf_path = _original_pdf_path(project_id, doc_id)
     png_path = _pages_dir(project_id, doc_id) / page.image_filename
 
+    auto_scale_note: str | None = None
+    if cal is None:
+        callout = detect_scale_callout_from_page(pdf_path, page, region=region)
+        if callout is None and region is not None:
+            callout = detect_scale_callout_from_page(pdf_path, page, region=None)
+        if callout is not None:
+            denom, callout_ppm, matched_txt = callout
+            if callout_ppm > 1.0:
+                cal = ScaleCalibration(
+                    page_number=page_number,
+                    p1=PointPx(x_px=0.0, y_px=0.0),
+                    p2=PointPx(x_px=round(callout_ppm, 4), y_px=0.0),
+                    origin_px=PointPx(x_px=0.0, y_px=float(page.height_px)),
+                    known_distance=1.0,
+                    unit="m",
+                    pixel_distance=round(callout_ppm, 4),
+                    real_distance_m=1.0,
+                    meters_per_px=round(1.0 / callout_ppm, 8),
+                    pixels_per_m=round(callout_ppm, 4),
+                    confirmed=False,
+                    calibrated_at=datetime.now(timezone.utc).isoformat(),
+                    notes=f"Auto-inferred from sheet scale callout '{matched_txt}' (1:{denom})",
+                )
+                auto_scale_note = (
+                    f"Derived approximate levels using sheet scale callout ({matched_txt}) without 2-point calibration "
+                    "— verify elevations & floor labels."
+                )
+
     levels, warnings = extract_levels_from_elevation_or_section(
         pdf_path,
         png_path,
         page,
         region=region,
         calibration=cal,
+        auto_scale_note=auto_scale_note,
     )
+
+    if region is not None and page.sheet_type not in ("elevation", "section"):
+        elev_pages = [
+            str(p.page_number)
+            for p in state.pages
+            if p.page_number != page_number and p.sheet_type in ("elevation", "section")
+        ]
+        if elev_pages:
+            mismatch_warn = (
+                f"Extracted Elevation region on a '{page.sheet_type}' page (page {page_number}); "
+                f"dedicated elevation/section sheet(s) found on page(s) {', '.join(elev_pages)}."
+            )
+        else:
+            mismatch_warn = (
+                f"Extracted Elevation region on a '{page.sheet_type}' page (page {page_number}) "
+                "— verify vertical datum orientation."
+            )
+        if mismatch_warn not in warnings:
+            warnings = [mismatch_warn, *warnings]
 
     if region_id is not None:
         # Selective replacement: replace ONLY un-transferred levels from this specific elevation region
