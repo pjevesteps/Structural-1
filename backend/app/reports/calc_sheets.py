@@ -500,8 +500,11 @@ def build_member_calculation_sheets(
             ),
         )
         ag_mm2 = gov.width_mm * gov.depth_mm
+        ast_mm2 = max(0.0, gov.rho_provided) * ag_mm2
         mu_res = math.hypot(gov.mux_max_knm, gov.muy_max_knm)
-        phi_pn_str = _implied_capacity(gov.pu_max_kn, gov.pm_dcr)
+        # NSCP Sec. 422.4.2.1 tied column max design axial capacity (phi=0.65, alpha=0.80)
+        phi_pn_max_kn = 0.65 * 0.80 * (0.85 * fc * max(ag_mm2 - ast_mm2, 0.0) + fy * ast_mm2) / 1000.0
+        phi_pn_str = f"{phi_pn_max_kn:,.1f}"
         phi_vn_str = _implied_capacity(gov.vu_max_kn, gov.shear_dcr)
         # Slenderness check k*lu/r (r = 0.3*h for rectangular column, NSCP Sec. 406.2.5)
         r_min_mm = 0.30 * min(gov.width_mm, gov.depth_mm)
@@ -509,12 +512,13 @@ def build_member_calculation_sheets(
         k_eff = 1.0
         klu_r = (k_eff * lu_mm) / max(r_min_mm, 1.0)
         slender_class = "SHORT COLUMN (k*lu/r <= 22)" if klu_r <= 22.0 else "SLENDER (P-Delta magnified)"
-        # Stability Index Q from story drift (NSCP Sec. 406.6.4.4)
+        # Stability Index Q from story drift (NSCP Sec. 406.6.4.4) summed across all columns on gov.floor_level
         st_dr = drift_by_floor.get(gov.floor_level)
         if st_dr is not None and st_dr.story_height_m > 0:
             delta_o_m = max(st_dr.delta_s_x_mm, st_dr.delta_s_z_mm) / 1000.0
-            v_story_kn = max(gov.vu_max_kn * max(len(grp), 1), 1.0)
-            p_story_kn = gov.pu_max_kn * max(len(grp), 1)
+            floor_cols = [c for c in ad.column_designs if c.floor_level == gov.floor_level]
+            p_story_kn = sum(max(c.pu_max_kn, 0.0) for c in floor_cols) if floor_cols else max(gov.pu_max_kn, 0.0)
+            v_story_kn = max(sum(abs(c.vu_max_kn) for c in floor_cols), 1.0) if floor_cols else max(abs(gov.vu_max_kn), 1.0)
             q_idx = (p_story_kn * delta_o_m) / (v_story_kn * st_dr.story_height_m)
             sway_label = "Non-Sway (Q <= 0.05)" if q_idx <= 0.05 else "Sway Frame (Q > 0.05)"
             q_str = f"Q = {q_idx:.4f} -> {sway_label}"
@@ -537,7 +541,7 @@ def build_member_calculation_sheets(
                     ["Design Forces (Pu / Mux / Muy)", f"Pu,max = {gov.pu_max_kn:.2f} kN (Pu,min = {gov.pu_min_kn:.2f} kN) | Mux = {gov.mux_max_knm:.2f} kN·m | Muy = {gov.muy_max_knm:.2f} kN·m | M_Res = {mu_res:.2f} kN·m", "3D DSM Envelope"],
                     [
                         "Axial-Flexural (P-M-M) Check",
-                        f"Pu = {gov.pu_max_kn:.2f} kN (Cap. @ e = {phi_pn_str} kN) | Main Bars: {gov.main_bars} (rho = {gov.rho_provided * 100:.2f}%, 1.0%-6.0% SMRF, s_clr={c_s_clr:.0f}>={c_s_min:.0f}mm) | P-M DCR = {gov.pm_dcr:.3f}",
+                        f"Pu = {gov.pu_max_kn:.2f} kN (phi*Pn,max = {phi_pn_str} kN) | Main Bars: {gov.main_bars} (rho = {gov.rho_provided * 100:.2f}%, 1.0%-6.0% SMRF, s_clr={c_s_clr:.0f}>={c_s_min:.0f}mm) | P-M DCR = {gov.pm_dcr:.3f}",
                         "NSCP Sec. 410.5 / 422.4 / 425.2",
                     ],
                     [

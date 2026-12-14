@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { apiUrl } from "./api.js";
 import { useDialogA11y } from "./utils/useDialogA11y.js";
 
 export default function VerificationCenter({ open, onClose, onStatusChange }) {
@@ -16,8 +17,8 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
     setError("");
     try {
       const [res, auditRes] = await Promise.all([
-        fetch("/api/verification/status", { credentials: "include" }),
-        fetch("/api/verification/audit-integrity", { credentials: "include" }).catch(() => null),
+        fetch(apiUrl("/api/verification/status"), { credentials: "include" }),
+        fetch(apiUrl("/api/verification/audit-integrity"), { credentials: "include" }).catch(() => null),
       ]);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
@@ -37,7 +38,7 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
     setRunning(true);
     setError("");
     try {
-      const res = await fetch("/api/verification/run", {
+      const res = await fetch(apiUrl("/api/verification/run"), {
         method: "POST",
         credentials: "include",
       });
@@ -123,7 +124,7 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
               {running ? "Running 15 Benchmarks..." : "Run V&V Suite Now"}
             </button>
             <a
-              href="/api/verification/report/pdf"
+              href={apiUrl("/api/verification/report/pdf")}
               target="_blank"
               rel="noreferrer"
               className="secondary"

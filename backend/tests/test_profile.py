@@ -51,7 +51,7 @@ def test_profile_get_put_defaults_corrupt_recovery_and_utf8(tmp_path, monkeypatc
     monkeypatch.setenv("DATA_DIR", str(vol))
     monkeypatch.setenv("AUTH_ENABLED", "false")
 
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://testserver"})
 
     # 1. Missing profile returns empty defaults with Cache-Control: no-store
     r0 = client.get("/api/profile")
@@ -100,8 +100,8 @@ def test_profile_isolated_per_user_when_auth_enabled(tmp_path, monkeypatch):
     monkeypatch.setenv("BETA_USERS", "alice:apass,bob:bpass")
     monkeypatch.setenv("AUTH_ROLES", "alice:engineer,bob:engineer")
 
-    alice = TestClient(app)
-    bob = TestClient(app)
+    alice = TestClient(app, headers={"Origin": "http://testserver"})
+    bob = TestClient(app, headers={"Origin": "http://testserver"})
 
     assert alice.post("/api/auth/login", json={"username": "alice", "password": "apass"}).status_code == 200
     assert bob.post("/api/auth/login", json={"username": "bob", "password": "bpass"}).status_code == 200
@@ -162,7 +162,7 @@ def test_exports_auto_populate_from_saved_engineer_profile(tmp_path, monkeypatch
     monkeypatch.setenv("DATA_DIR", str(vol))
     monkeypatch.setenv("AUTH_ENABLED", "false")
 
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://testserver"})
 
     # Save engineer profile with Ñ/ñ characters
     r_prof = client.put(

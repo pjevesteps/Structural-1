@@ -1499,9 +1499,13 @@ def override_member_design(
                 dcr = max(biaxial, axial)
             worst_pm = max(worst_pm, dcr)
 
-        d_mm = max(50.0, max(b_mm, h_mm) - dp.clear_cover_column_mm - ds - 0.5 * d_bar)
-        nu_n = max(0.0, target.pu_min_kn * 1000.0)
-        vc_kn = 0.17 * (1.0 + nu_n / (14.0 * ag)) * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
+        d_mm = max(50.0, min(b_mm, h_mm) - dp.clear_cover_column_mm - ds - 0.5 * d_bar)
+        nu_n = target.pu_min_kn * 1000.0
+        if nu_n < 0.0:
+            axial_mod = max(0.0, 1.0 + nu_n / (3.5 * ag))
+        else:
+            axial_mod = 1.0 + nu_n / (14.0 * ag)
+        vc_kn = 0.17 * axial_mod * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
         av = 2.0 * _bar_area_mm2(ds)
         vs_prov_kn = (av * fyt * d_mm / max(s_conf, 25.0)) / 1000.0
         vs_max_kn = 0.66 * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
@@ -1540,7 +1544,8 @@ def override_member_design(
                 asgn = asgn_by_mid.get(m.member_id)
                 sec = sec_by_id.get(asgn.section_id) if asgn else None
                 if sec is not None:
-                    cx_m, cz_m = sec.width_mm / 1000.0, sec.depth_mm / 1000.0
+                    dx_mm, dz_mm = column_global_dims_mm(sec.width_mm, sec.depth_mm, asgn.beta_angle_deg)
+                    cx_m, cz_m = dx_mm / 1000.0, dz_mm / 1000.0
                     break
 
         t_m = target.thickness_mm / 1000.0
@@ -1554,11 +1559,17 @@ def override_member_design(
         d_mm = max(100.0, target.thickness_mm - dp.clear_cover_footing_mm - dp.main_bar_dia_beam_mm)
         d_m = d_mm / 1000.0
         qu_kpa = target.pu_kn / area
-        c_min = min(cx_m, cz_m)
-        cant_1w = max(0.0, 0.5 * (max(target.b_m, target.l_m) - c_min) - d_m)
-        vu_1w = qu_kpa * min(target.b_m, target.l_m) * cant_1w
-        phi_vc_1w = 0.75 * 0.17 * math.sqrt(fc) * (min(target.b_m, target.l_m) * 1000.0) * d_mm / 1000.0
-        dcr_1w = vu_1w / max(phi_vc_1w, 1e-6)
+        cant_1w_x = max(0.0, 0.5 * (target.b_m - cx_m) - d_m)
+        vu_1w_x = qu_kpa * target.l_m * cant_1w_x
+        phi_vc_1w_x = 0.75 * 0.17 * math.sqrt(fc) * (target.l_m * 1000.0) * d_mm / 1000.0
+        dcr_1w_x = vu_1w_x / max(phi_vc_1w_x, 1e-6)
+
+        cant_1w_z = max(0.0, 0.5 * (target.l_m - cz_m) - d_m)
+        vu_1w_z = qu_kpa * target.b_m * cant_1w_z
+        phi_vc_1w_z = 0.75 * 0.17 * math.sqrt(fc) * (target.b_m * 1000.0) * d_mm / 1000.0
+        dcr_1w_z = vu_1w_z / max(phi_vc_1w_z, 1e-6)
+
+        dcr_1w = max(dcr_1w_x, dcr_1w_z)
 
         bx = cx_m + d_m
         bz = cz_m + d_m

@@ -28,7 +28,8 @@ def test_health_and_dynamic_data_dir_override(tmp_path, monkeypatch):
         assert health.status_code == 200, health.text
         body = health.json()
         assert body["status"] == "ok"
-        assert Path(body["data_dir"]).resolve() == fresh_vol.resolve()
+        assert "data_dir" not in body
+        assert storage.get_data_dir().resolve() == fresh_vol.resolve()
         assert (fresh_vol / "projects").is_dir()
         assert (fresh_vol / "imports").is_dir()
         assert (fresh_vol / "exports").is_dir()

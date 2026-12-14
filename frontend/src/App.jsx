@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { apiUrl } from "./api.js";
 import { MODULE_IDS, STATUS_LABELS, deriveModuleStatuses } from "./utils/moduleStatus.js";
 import { useEscapeKey } from "./utils/useDialogA11y.js";
 
@@ -149,7 +150,7 @@ export default function App() {
     setMessage("");
     setConfirmRestoreId("");
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(p.project_id)}`);
+      const res = await fetch(apiUrl(`/api/projects/${encodeURIComponent(p.project_id)}`));
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(body?.detail || `HTTP ${res.status}`);
       setRevProject(body);
@@ -169,7 +170,7 @@ export default function App() {
     setMessage("");
     try {
       const pid = encodeURIComponent(revProject?.project_info?.project_id || revProject?.project_id || "");
-      const r = await fetch(`/api/projects/${pid}/revisions`, {
+      const r = await fetch(apiUrl(`/api/projects/${pid}/revisions`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -179,7 +180,7 @@ export default function App() {
       });
       const b = await r.json().catch(() => null);
       if (!r.ok) throw Error(b?.detail || `HTTP ${r.status}`);
-      const fullRes = await fetch(`/api/projects/${pid}`);
+      const fullRes = await fetch(apiUrl(`/api/projects/${pid}`));
       const full = await fullRes.json().catch(() => null);
       if (!fullRes.ok) throw new Error(full?.detail || `HTTP ${fullRes.status}`);
       setRevProject(full);
@@ -201,7 +202,7 @@ export default function App() {
     setConfirmRestoreId("");
     try {
       const pid = encodeURIComponent(revProject?.project_info?.project_id || revProject?.project_id || "");
-      const r = await fetch(`/api/projects/${pid}/revisions/${encodeURIComponent(revId)}/restore`, {
+      const r = await fetch(apiUrl(`/api/projects/${pid}/revisions/${encodeURIComponent(revId)}/restore`), {
         method: "POST",
       });
       const b = await r.json().catch(() => null);
@@ -228,10 +229,10 @@ export default function App() {
 
   async function refresh() {
     try {
-      const hRes = await fetch("/api/health");
+      const hRes = await fetch(apiUrl("/api/health"));
       const h = hRes.ok ? await hRes.json() : { status: "error" };
       setHealth(h.status === "ok" ? "Connected" : "Unavailable");
-      const listRes = await fetch("/api/projects");
+      const listRes = await fetch(apiUrl("/api/projects"));
       const list = listRes.ok ? await listRes.json() : [];
       const safeList = Array.isArray(list) ? list : [];
       setProjects(safeList);
@@ -283,7 +284,7 @@ export default function App() {
     let cancelled = false;
     async function bootstrapSession() {
       try {
-        const res = await fetch("/api/auth/me", { credentials: "include" });
+        const res = await fetch(apiUrl("/api/auth/me"), { credentials: "include" });
         const data = await res.json().catch(() => ({ auth_enabled: false, authenticated: false, username: null }));
         if (cancelled) return;
         const enabled = Boolean(data.auth_enabled);
@@ -291,7 +292,7 @@ export default function App() {
         setAuthEnabled(enabled);
         setAuthenticated(authed);
         setAuthUsername(data.username || "");
-        setAuthRole(data.role || "engineer");
+        setAuthRole(data.role || "viewer");
         setAuthChecked(true);
         if (!enabled || authed) {
           await refresh();
@@ -325,7 +326,7 @@ export default function App() {
   useEffect(() => {
     if (authEnabled && !authenticated) return undefined;
     let cancelled = false;
-    fetch("/api/verification/status", { credentials: "include" })
+    fetch(apiUrl("/api/verification/status"), { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!cancelled && d?.release_gate) setVerificationGate(d.release_gate);
@@ -370,7 +371,7 @@ export default function App() {
     if (!activeProjectId || (authEnabled && !authenticated) || workspaceOpen) return undefined;
     let cancelled = false;
     const pid = encodeURIComponent(activeProjectId);
-    fetch(`/api/projects/${pid}`)
+    fetch(apiUrl(`/api/projects/${pid}`))
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!cancelled) setActiveFull(d && d.project_info ? d : null);
@@ -378,7 +379,7 @@ export default function App() {
       .catch(() => {
         if (!cancelled) setActiveFull(null);
       });
-    fetch(`/api/projects/${pid}/pdf-imports`)
+    fetch(apiUrl(`/api/projects/${pid}/pdf-imports`))
       .then((r) => (r.ok ? r.json() : []))
       .then((d) => {
         if (!cancelled) setActiveImports(Array.isArray(d) ? d : []);
@@ -397,7 +398,7 @@ export default function App() {
     setLoginBusy(true);
     setLoginError("");
     try {
-      const res = await fetch("/api/auth/login", {
+      const res = await fetch(apiUrl("/api/auth/login"), {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -414,7 +415,7 @@ export default function App() {
       setAuthenticated(true);
       setAuthUsername(body.username || loginUser.trim().toLowerCase());
       try {
-        const meRes = await fetch("/api/auth/me", { credentials: "include" });
+        const meRes = await fetch(apiUrl("/api/auth/me"), { credentials: "include" });
         const me = await meRes.json().catch(() => null);
         if (meRes.ok && me) {
           setAuthRole(me.role || "viewer");
@@ -438,7 +439,7 @@ export default function App() {
   async function handleLogout() {
     setBusy(true);
     try {
-      await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+      await fetch(apiUrl("/api/auth/logout"), { method: "POST", credentials: "include" });
     } catch {
       // ignore
     } finally {
@@ -458,7 +459,7 @@ export default function App() {
       const sampleRes = await fetch("/sample_project.json");
       if (!sampleRes.ok) throw Error("Failed to load sample project template");
       const sample = await sampleRes.json();
-      const r = await fetch("/api/projects", {
+      const r = await fetch(apiUrl("/api/projects"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(sample),
@@ -507,7 +508,7 @@ export default function App() {
       levels: [{ id: "BASE", elevation_m: 0.0 }],
       columns: [],
     };
-    const r = await fetch("/api/projects", {
+    const r = await fetch(apiUrl("/api/projects"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -558,7 +559,7 @@ export default function App() {
     setBusy(true);
     setMessage("");
     try {
-      const r = await fetch(`/api/projects/${encodeURIComponent(id)}/${a}`, { method: "POST" });
+      const r = await fetch(apiUrl(`/api/projects/${encodeURIComponent(id)}/${a}`), { method: "POST" });
       const b = await r.json();
       if (!r.ok) throw Error(b.detail || "Request failed");
       if (a === "staad-preview" && typeof b.std_preview === "string") {
@@ -880,7 +881,7 @@ export default function App() {
       </header>
 
       <main>
-      <ModuleErrorBoundary resetKey={activeProjectId} onRecover={() => { setShowModule01(false); setImportProject(null); setGeometryProject(null); setSizingProject(null); setLoadsProject(null); setDesignProject(null); setCadProject(null); setReportProject(null); }}>
+      <ModuleErrorBoundary resetKey={`${activeProjectId}:${showModule01 ? "m01" : importProject ? "m02" : geometryProject ? "m03" : sizingProject ? "m04" : loadsProject ? "m05" : designProject ? "m06" : cadProject ? "m07" : reportProject ? "m08" : "dash"}`} onRecover={() => { setShowModule01(false); setImportProject(null); setGeometryProject(null); setSizingProject(null); setLoadsProject(null); setDesignProject(null); setCadProject(null); setReportProject(null); }}>
       <Suspense fallback={<div className="panel" style={{ padding: 24 }}>Loading module...</div>}>
       {showModule01 ? (
         <ProjectManagement

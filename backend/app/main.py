@@ -1,3 +1,5 @@
+import math
+from fastapi.exceptions import RequestValidationError
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
@@ -152,6 +154,21 @@ app.include_router(cad_router)
 app.include_router(verification_router)
 
 
+
+def _sanitize_for_json(obj):
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return str(obj)
+    if isinstance(obj, dict):
+        return {k: _sanitize_for_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_for_json(v) for v in obj]
+    return obj
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_exception_handler(_request: Request, exc: RequestValidationError):
+    return JSONResponse(status_code=422, content={"detail": _sanitize_for_json(exc.errors())})
+
 @app.exception_handler(Exception)
 async def _global_exception_handler(_request: Request, exc: Exception):
     import logging
@@ -167,7 +184,7 @@ class LoginRequest(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": "1.2.0", "data_dir": str(get_data_dir())}
+    return {"status": "ok", "version": "1.2.0"}
 
 
 @app.get("/api/auth/me")
@@ -390,7 +407,10 @@ def create_project_revision(project_id: str, payload: CreateRevisionRequest):
         raise HTTPException(status_code=400, detail=str(exc))
     snap = create_revision_snapshot(p, label=payload.label, notes=payload.notes)
     p.revisions.append(snap)
-    save_project(p)
+    try:
+        save_project(p)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return snap
 
 
@@ -411,7 +431,10 @@ def restore_project_revision(project_id: str, revision_id: str):
         raise HTTPException(status_code=422, detail=str(exc))
     # Restored snapshots require fresh engineer verification/sign-off
     clear_design_approval(restored.analysis_design)
-    save_project(restored)
+    try:
+        save_project(restored)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return restored
 
 

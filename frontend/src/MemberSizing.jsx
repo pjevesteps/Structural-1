@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { apiJson } from "./api.js";
 import {
   handleInteractiveKeyDown,
   handleTabListKeyDown,
@@ -121,14 +122,6 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
   const [slabDrafts, setSlabDrafts] = useState({});
   const [rwDrafts, setRwDrafts] = useState({});
 
-  async function apiJson(url, options) {
-    const res = await fetch(url, options);
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(body.detail || `Request failed (${res.status})`);
-    }
-    return body;
-  }
 
   function syncFormsFromSizing(sz) {
     if (!sz) return;

@@ -233,6 +233,28 @@ def _rotate_backup(target: Path, project_id: str, keep: int = 3) -> None:
         logger.debug("Backup rotation skipped for %s: %s", project_id, exc)
 
 
+def replace_with_retry(src: Path | str, dst: Path | str, attempts: int = 6) -> None:
+    """Atomically replace `dst` with `src`, retrying briefly on transient Windows file locks."""
+    last_exc: OSError | None = None
+    for attempt in range(max(1, attempts)):
+        try:
+            os.replace(str(src), str(dst))
+            return
+        except PermissionError as exc:
+            last_exc = exc
+            if attempt + 1 >= attempts:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+        except OSError as exc:
+            if getattr(exc, "winerror", None) in {5, 32} and attempt + 1 < attempts:
+                last_exc = exc
+                time.sleep(0.05 * (attempt + 1))
+            else:
+                raise
+    if last_exc is not None:
+        raise last_exc
+
+
 def atomic_write_bytes(target: Path, data: bytes, prefix: str | None = None) -> None:
     """
     Atomically write raw bytes to `target` using _STORAGE_WRITE_LOCK, temp file,
@@ -257,19 +279,7 @@ def atomic_write_bytes(target: Path, data: bytes, prefix: str | None = None) -> 
                     os.fsync(fh.fileno())
                 except OSError:
                     pass
-            for attempt in range(6):
-                try:
-                    os.replace(str(tmp_path), str(target))
-                    break
-                except PermissionError:
-                    if attempt == 5:
-                        raise
-                    time.sleep(0.015 * (attempt + 1))
-                except OSError as exc:
-                    if getattr(exc, "winerror", None) in (5, 32) and attempt < 5:
-                        time.sleep(0.015 * (attempt + 1))
-                    else:
-                        raise
+            replace_with_retry(tmp_path, target)
             tmp_path = None
         finally:
             if tmp_path is not None and tmp_path.exists():
@@ -488,9 +498,9 @@ def list_projects():
 def _handle_remove_readonly(func, path_str, _exc):
     try:
         os.chmod(path_str, stat.S_IWRITE)
-        func(path_str)
     except OSError:
         pass
+    func(path_str)
 
 
 def _rmtree_safe(path: Path) -> None:
@@ -562,16 +572,21 @@ def delete_project(project_id: str) -> dict:
             if d.exists():
                 _rmtree_safe(d)
 
+        cleanup_warnings: list[str] = []
         for ef in export_files:
             if ef.is_file():
                 try:
                     ef.unlink()
                     removed_exports += 1
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.warning("Failed to remove export file %s: %s", ef.name, exc)
+                    cleanup_warnings.append(f"Failed to remove export {ef.name}: {exc}")
             elif ef.is_dir():
                 _rmtree_safe(ef)
                 removed_exports += 1
 
-    _append_audit_event("delete_project", safe, {"removed_exports": removed_exports})
-    return {"deleted": True, "project_id": safe}
+    _append_audit_event("delete_project", safe, {"removed_exports": removed_exports, "warnings": len(cleanup_warnings)})
+    result: dict = {"deleted": True, "project_id": safe}
+    if cleanup_warnings:
+        result["warnings"] = cleanup_warnings
+    return result

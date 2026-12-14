@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { apiJson, apiUrl } from "./api.js";
 import { handleTabListKeyDown } from "./utils/useDialogA11y.js";
 
 const DEFAULT_SIGNATORY = {
@@ -119,14 +120,8 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
   const [revDelta, setRevDelta] = useState(null);
   const [deliverables, setDeliverables] = useState(null);
 
-  async function apiJson(url, opts) {
-    const res = await fetch(url, opts);
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(body.detail || `Request failed (${res.status})`);
-    }
-    return body;
-  }
+
+  const safeNum = (raw, fallback) => { const n = Number(raw); return raw === "" || !Number.isFinite(n) ? fallback : n; };
 
   async function loadProjectState() {
     setBusy(true);
@@ -281,7 +276,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
       setPdfPreviewLoading(true);
       setPdfPreviewError("");
       try {
-        const res = await fetch(`/api/projects/${pid}/reports/structural-report/preview/pdf`);
+        const res = await fetch(apiUrl(`/api/projects/${pid}/reports/structural-report/preview/pdf`));
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
           throw new Error(body.detail || `Failed to load PDF preview (${res.status})`);
@@ -541,7 +536,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
     setDownloading(true);
     setError("");
     try {
-      const res = await fetch(`/api/projects/${pid}/reports/${endpoint}`);
+      const res = await fetch(apiUrl(`/api/projects/${pid}/reports/${endpoint}`));
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.detail || `Download failed (${res.status})`);
@@ -1379,7 +1374,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                       setBomParams({
                         ...bomParams,
                         region_preset: "custom",
-                        rate_concrete_php_m3: Number(e.target.value),
+                        rate_concrete_php_m3: safeNum(e.target.value, bomParams.rate_concrete_php_m3),
                       })
                     }
                   />
@@ -1394,7 +1389,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                       setBomParams({
                         ...bomParams,
                         region_preset: "custom",
-                        rate_rebar_php_kg: Number(e.target.value),
+                        rate_rebar_php_kg: safeNum(e.target.value, bomParams.rate_rebar_php_kg),
                       })
                     }
                   />
@@ -1409,7 +1404,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                       setBomParams({
                         ...bomParams,
                         region_preset: "custom",
-                        rate_formwork_php_m2: Number(e.target.value),
+                        rate_formwork_php_m2: safeNum(e.target.value, bomParams.rate_formwork_php_m2),
                       })
                     }
                   />
@@ -1424,7 +1419,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                       setBomParams({
                         ...bomParams,
                         region_preset: "custom",
-                        rate_chb_wall_php_m2: Number(e.target.value),
+                        rate_chb_wall_php_m2: safeNum(e.target.value, bomParams.rate_chb_wall_php_m2),
                       })
                     }
                   />
@@ -1439,7 +1434,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                       setBomParams({
                         ...bomParams,
                         region_preset: "custom",
-                        labor_pct_of_materials: Number(e.target.value),
+                        labor_pct_of_materials: safeNum(e.target.value, bomParams.labor_pct_of_materials),
                       })
                     }
                   />
@@ -1454,7 +1449,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                       setBomParams({
                         ...bomParams,
                         region_preset: "custom",
-                        labor_concrete_pct: e.target.value === "" ? null : Number(e.target.value),
+                        labor_concrete_pct: e.target.value === "" ? null : safeNum(e.target.value, bomParams.labor_concrete_pct ?? 0),
                       })
                     }
                   />
@@ -1469,7 +1464,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                       setBomParams({
                         ...bomParams,
                         region_preset: "custom",
-                        labor_rebar_pct: e.target.value === "" ? null : Number(e.target.value),
+                        labor_rebar_pct: e.target.value === "" ? null : safeNum(e.target.value, bomParams.labor_rebar_pct ?? 0),
                       })
                     }
                   />
@@ -1484,7 +1479,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                       setBomParams({
                         ...bomParams,
                         region_preset: "custom",
-                        labor_formwork_pct: e.target.value === "" ? null : Number(e.target.value),
+                        labor_formwork_pct: e.target.value === "" ? null : safeNum(e.target.value, bomParams.labor_formwork_pct ?? 0),
                       })
                     }
                   />
@@ -1496,7 +1491,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                     onChange={(e) =>
                       setBomParams({
                         ...bomParams,
-                        commercial_bar_length_m: Number(e.target.value),
+                        commercial_bar_length_m: safeNum(e.target.value, bomParams.commercial_bar_length_m),
                       })
                     }
                   >
@@ -1514,7 +1509,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                     step="0.5"
                     value={bomParams.concrete_waste_pct}
                     onChange={(e) =>
-                      setBomParams({ ...bomParams, concrete_waste_pct: Number(e.target.value) })
+                      setBomParams({ ...bomParams, concrete_waste_pct: safeNum(e.target.value, bomParams.concrete_waste_pct) })
                     }
                   />
                 </label>
@@ -1525,7 +1520,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                     step="1"
                     value={bomParams.rebar_waste_splice_pct}
                     onChange={(e) =>
-                      setBomParams({ ...bomParams, rebar_waste_splice_pct: Number(e.target.value) })
+                      setBomParams({ ...bomParams, rebar_waste_splice_pct: safeNum(e.target.value, bomParams.rebar_waste_splice_pct) })
                     }
                   />
                 </label>

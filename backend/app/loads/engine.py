@@ -1614,8 +1614,10 @@ def generate_loads(
         qz_kpa = 0.000613 * kz * wind_params.topographic_kzt * wind_params.directionality_kd * (v_ms ** 2)
         p_x_kpa = qz_kpa * wind_params.gust_factor_g * wind_params.cp_windward - qh_kpa * wind_params.gust_factor_g * wind_params.cp_leeward_x
         p_z_kpa = qz_kpa * wind_params.gust_factor_g * wind_params.cp_windward - qh_kpa * wind_params.gust_factor_g * wind_params.cp_leeward_z
-        w_fx = max(p_x_kpa, 0.0) * h_trib * bz
-        w_fz = max(p_z_kpa, 0.0) * h_trib * bx
+        # NSCP 2015 Sec. 207B.4.7: minimum MWFRS design wind pressure on walls is 0.77 kPa (16 psf)
+        min_wind_kpa = 0.77 if v_ms > 0.0 else 0.0
+        w_fx = max(p_x_kpa, min_wind_kpa) * h_trib * bz
+        w_fz = max(p_z_kpa, min_wind_kpa) * h_trib * bx
         wind_stories.append(
             StoryWindResult(
                 floor_level=lv.id,

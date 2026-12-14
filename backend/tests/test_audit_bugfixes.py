@@ -61,7 +61,7 @@ def test_viewer_blocked_across_all_mutating_api_endpoints(tmp_path, monkeypatch)
     monkeypatch.setenv("BETA_USERS", "vuser:vpass")
     monkeypatch.delenv("AUTH_ROLES", raising=False)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         assert client.post("/api/auth/login", json={"username": "vuser", "password": "vpass"}).status_code == 200
         assert client.get("/api/projects").status_code == 200
 

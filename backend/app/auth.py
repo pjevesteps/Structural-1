@@ -5,6 +5,7 @@ from contextvars import ContextVar
 import getpass
 import hashlib
 import hmac
+import ipaddress
 import logging
 import os
 import re
@@ -371,13 +372,48 @@ def _normalize_origin(raw: str) -> Optional[str]:
     return f"{scheme}://{host_fmt}:{port}"
 
 
+_DEFAULT_TRUSTED_PROXY_NETS = (
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("100.64.0.0/10"),
+)
+
+
+def _is_trusted_proxy(request: Request) -> bool:
+    """Return True only when the immediate peer IP is a trusted reverse proxy."""
+    peer = (request.client.host if request.client and request.client.host else "").strip()
+    if not peer:
+        return False
+    extra = [x.strip() for x in os.getenv("TRUSTED_PROXY_IPS", "").split(",") if x.strip()]
+    if "*" in extra or peer in extra:
+        return True
+    try:
+        peer_ip = ipaddress.ip_address(peer)
+    except ValueError:
+        return False
+    for net in _DEFAULT_TRUSTED_PROXY_NETS:
+        if peer_ip in net:
+            return True
+    for item in extra:
+        try:
+            if "/" in item and peer_ip in ipaddress.ip_network(item, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def get_allowed_origins(request: Request) -> set[str]:
     allowed: set[str] = set()
 
-    # Effective origin of the request itself (honoring reverse proxy headers)
-    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    # Effective origin of the request itself (honor reverse proxy headers only from trusted proxies)
+    trusted_proxy = _is_trusted_proxy(request)
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower() if trusted_proxy else ""
     scheme = forwarded_proto if forwarded_proto in ("http", "https") else (request.url.scheme or "http").lower()
-    forwarded_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    forwarded_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip() if trusted_proxy else ""
     host = forwarded_host or (request.headers.get("host") or "").strip() or (request.url.netloc or "")
     if host:
         self_origin = _normalize_origin(f"{scheme}://{host}")
@@ -414,7 +450,10 @@ def validate_csrf_origin(request: Request) -> tuple[bool, str]:
             return False, "Untrusted Referer header rejected by CSRF policy."
         return True, ""
 
-    return True, ""
+    if sec_fetch_site in ("same-origin", "same-site"):
+        return True, ""
+
+    return False, "Missing Origin/Referer header rejected by CSRF policy."
 
 
 def _rate_limit_settings() -> tuple[int, int]:
@@ -430,11 +469,12 @@ def _rate_limit_settings() -> tuple[int, int]:
 
 
 def get_client_ip(request: Request) -> str:
-    xff = (request.headers.get("x-forwarded-for") or "").strip()
-    if xff:
-        parts = [p.strip() for p in xff.split(",") if p.strip()]
-        if parts:
-            return parts[-1]
+    if _is_trusted_proxy(request):
+        xff = (request.headers.get("x-forwarded-for") or "").strip()
+        if xff:
+            parts = [p.strip() for p in xff.split(",") if p.strip()]
+            if parts:
+                return parts[-1]
     if request.client and request.client.host:
         return request.client.host
     return "unknown"

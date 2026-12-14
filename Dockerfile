@@ -26,8 +26,12 @@ RUN pip install --no-cache-dir -r backend/requirements.txt
 COPY backend/ ./backend/
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
-RUN mkdir -p /app/data/projects /app/data/imports /app/data/exports /app/data/revisions
+RUN useradd --create-home --shell /usr/sbin/nologin appuser && \
+    mkdir -p /app/data/projects /app/data/imports /app/data/exports /app/data/revisions && \
+    chown -R appuser:appuser /app/data
+
+USER appuser
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]
+CMD ["sh", "-c", "uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips=${FORWARDED_ALLOW_IPS:-127.0.0.1}"]

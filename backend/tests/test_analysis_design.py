@@ -67,8 +67,8 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     projects_dir = tmp_path / "data" / "projects"
     projects_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(storage, "DATA_DIR", projects_dir)
-    client = TestClient(app)
-    return client, tmp_path / "data"
+    with TestClient(app) as client:
+        yield client, tmp_path / "data"
 
 
 def _setup_loaded_project(client: TestClient, pid: str) -> ProjectState:

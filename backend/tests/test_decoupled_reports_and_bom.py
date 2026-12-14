@@ -58,7 +58,7 @@ def test_decoupled_structural_report_and_bom_lifecycle_and_stale_detection(tmp_p
     monkeypatch.setenv("DATA_DIR", str(vol))
     monkeypatch.setenv("AUTH_ENABLED", "false")
 
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://testserver"})
     pid = "DEC-LIFE-01"
 
     # 0. Before Phase 6 -> prerequisites not met; independent status reports missing + clear prereqs
@@ -213,8 +213,8 @@ def test_decoupled_report_artifacts_isolated_per_user_when_auth_enabled(tmp_path
     monkeypatch.setenv("BETA_USERS", "alice:apass,bob:bpass")
     monkeypatch.setenv("AUTH_ROLES", "alice:engineer,bob:engineer")
 
-    alice = TestClient(app)
-    bob = TestClient(app)
+    alice = TestClient(app, headers={"Origin": "http://testserver"})
+    bob = TestClient(app, headers={"Origin": "http://testserver"})
 
     assert alice.post("/api/auth/login", json={"username": "alice", "password": "apass"}).status_code == 200
     assert bob.post("/api/auth/login", json={"username": "bob", "password": "bpass"}).status_code == 200

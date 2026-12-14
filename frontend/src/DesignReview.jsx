@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { apiJson, apiUrl } from "./api.js";
 import PostDesignViewer from "./PostDesignViewer";
 import {
   handleInteractiveKeyDown,
@@ -236,14 +237,6 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
   const [colSection, setColSection] = useState("ALL");
   const [colStatus, setColStatus] = useState("ALL");
 
-  async function apiJson(url, opts) {
-    const res = await fetch(url, opts);
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(body.detail || `Request failed (${res.status})`);
-    }
-    return body;
-  }
 
   async function loadProjectState() {
     setBusy(true);
@@ -735,7 +728,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
     setDownloading(true);
     setError("");
     try {
-      const res = await fetch(`/api/projects/${pid}/design/export-csv`);
+      const res = await fetch(apiUrl(`/api/projects/${pid}/design/export-csv`));
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.detail || `Download failed (${res.status})`);

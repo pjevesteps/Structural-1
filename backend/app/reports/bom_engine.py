@@ -492,8 +492,8 @@ def compute_bom_summary(
     for f in ad.footing_designs:
         nx, dx = parse_bar_callout(f.bottom_bars_x, 4, dp.main_bar_dia_beam_mm)
         nz, dz = parse_bar_callout(f.bottom_bars_z, 4, dp.main_bar_dia_beam_mm)
-        cut_x = max(0.20, f.l_m - 2.0 * cover_ftg_m + 2.0 * hook_len_m)
-        cut_z = max(0.20, f.b_m - 2.0 * cover_ftg_m + 2.0 * hook_len_m)
+        cut_x = max(0.20, f.b_m - 2.0 * cover_ftg_m + 2.0 * hook_len_m)
+        cut_z = max(0.20, f.l_m - 2.0 * cover_ftg_m + 2.0 * hook_len_m)
         _add_bar(dx, nx * cut_x)
         _add_bar(dz, nz * cut_z)
 

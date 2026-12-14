@@ -16,3 +16,8 @@ data/
 *.log
 .DS_Store
 Thumbs.db
+backend/tests/
+benchmarks/
+docs/
+scripts/
+*.patch

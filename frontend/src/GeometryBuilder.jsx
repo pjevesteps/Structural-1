@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { apiJson } from "./api.js";
 import { handleInteractiveKeyDown, useDialogA11y, useEscapeKey } from "./utils/useDialogA11y.js";
 
 const MEMBER_COLORS = {
@@ -200,36 +201,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
     pan2dRef.current.dragging = false;
   }
 
-  function formatApiError(body, status) {
-    const d = body?.detail;
-    if (typeof d === "string" && d.trim()) return d;
-    if (Array.isArray(d) && d.length > 0) {
-      return d
-        .map((item) => {
-          if (typeof item === "string") return item;
-          if (item && typeof item === "object") {
-            const loc = Array.isArray(item.loc)
-              ? item.loc.filter((part) => part !== "body").join(".")
-              : "";
-            const msg = item.msg || JSON.stringify(item);
-            return loc ? `${loc}: ${msg}` : msg;
-          }
-          return String(item);
-        })
-        .join(" · ");
-    }
-    if (d && typeof d === "object") return d.msg || JSON.stringify(d);
-    return `Request failed (${status})`;
-  }
 
-  async function apiJson(url, options) {
-    const res = await fetch(url, options);
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(formatApiError(body, res.status));
-    }
-    return body;
-  }
 
   async function loadProject() {
     try {

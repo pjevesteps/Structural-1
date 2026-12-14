@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { apiUrl } from "./api.js";
 
 function formatTimestamp(iso) {
   if (!iso) return "—";
@@ -54,7 +55,7 @@ export default function ProjectManagement({
       setActiveLoadError("");
       try {
         const res = await fetch(
-          `/api/projects/${encodeURIComponent(activeProject.project_id)}`
+          apiUrl(`/api/projects/${encodeURIComponent(activeProject.project_id)}`)
         );
         if (!res.ok) {
           const errBody = await res.json().catch(() => null);
@@ -152,7 +153,7 @@ export default function ProjectManagement({
     setError("");
     setNotice("");
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+      const res = await fetch(apiUrl(`/api/projects/${encodeURIComponent(projectId)}`), {
         method: "DELETE",
       });
       const body = await res.json().catch(() => ({}));
@@ -191,7 +192,7 @@ export default function ProjectManagement({
           },
         },
       };
-      const res = await fetch("/api/projects", {
+      const res = await fetch(apiUrl("/api/projects"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updatedPayload),

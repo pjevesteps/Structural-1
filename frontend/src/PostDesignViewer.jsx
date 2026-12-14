@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { apiJson, apiUrl } from "./api.js";
 import Member3DDetailViewer from "./Member3DDetailViewer";
 import { handleInteractiveKeyDown, useDialogA11y } from "./utils/useDialogA11y.js";
 
@@ -469,14 +470,6 @@ export default function PostDesignViewer({
   const rawProjectId = project?.project_info?.project_id || project?.project_id || "";
   const pid = encodeURIComponent(rawProjectId);
 
-  async function apiJson(url, opts) {
-    const res = await fetch(url, opts);
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(body.detail || `Request failed (${res.status})`);
-    }
-    return body;
-  }
   const canvasRef = useRef(null);
   const svg2dRef = useRef(null);
   const modal3dRef = useRef(null);
@@ -1191,7 +1184,7 @@ export default function PostDesignViewer({
   async function handlePinCustomSnapshot(title, caption, imageDataUrl) {
     setSaving(true);
     try {
-      const res = await fetch(`/api/projects/${pid}/design/pin-snapshot`, {
+      const res = await fetch(apiUrl(`/api/projects/${pid}/design/pin-snapshot`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title, caption, image_data_url: imageDataUrl }),
@@ -1216,7 +1209,10 @@ export default function PostDesignViewer({
       } else if (svg2dRef.current) {
         const svgEl = svg2dRef.current;
         const xml = new XMLSerializer().serializeToString(svgEl);
-        const svgDataUrl = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(xml)))}`;
+        const svgBytes = new TextEncoder().encode(xml);
+        let svgBin = "";
+        for (let i = 0; i < svgBytes.length; i += 1) svgBin += String.fromCharCode(svgBytes[i]);
+        const svgDataUrl = `data:image/svg+xml;base64,${btoa(svgBin)}`;
         // Rasterize 2D SVG onto an offscreen PNG canvas so DOCX/PDF reports render it natively
         try {
           const rect = svgEl.getBoundingClientRect();
@@ -1241,7 +1237,7 @@ export default function PostDesignViewer({
         }
       }
       if (!dataUrl) throw new Error("No active viewport image available to capture.");
-      const res = await fetch(`/api/projects/${pid}/design/pin-snapshot`, {
+      const res = await fetch(apiUrl(`/api/projects/${pid}/design/pin-snapshot`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1269,7 +1265,7 @@ export default function PostDesignViewer({
         selectedEntity.type === "footing"
           ? `N${selectedEntity.id}`
           : `M${selectedEntity.id}`;
-      const res = await fetch(`/api/projects/${pid}/design/override-member`, {
+      const res = await fetch(apiUrl(`/api/projects/${pid}/design/override-member`), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

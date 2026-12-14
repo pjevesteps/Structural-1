@@ -6,13 +6,14 @@ from pydantic import BaseModel, Field, ConfigDict, field_validator, model_valida
 
 
 class ProjectMaterialProperties(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     fc_mpa: float = Field(gt=0)
     fy_mpa: float = Field(gt=0)
     concrete_density_kn_m3: float = Field(gt=0)
 
 
 class ProjectInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     project_id: str = Field(min_length=1, max_length=80)
     project_name: str = Field(min_length=1, max_length=200)
     location: str = ""
@@ -21,21 +22,25 @@ class ProjectInfo(BaseModel):
 
 
 class Level(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     id: str = Field(min_length=1)
     elevation_m: float
 
 
 class GridLine(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     label: str
     coord_m: float
 
 
 class Grids(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     x_grids: list[GridLine] = Field(default_factory=list)
     y_grids: list[GridLine] = Field(default_factory=list)
 
 
 class Column(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     id: str
     grid: str = ""
     floor_level: str = ""
@@ -46,6 +51,7 @@ class Column(BaseModel):
 
 
 class Beam(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     id: str
     start_col: str
     end_col: str
@@ -56,6 +62,7 @@ class Beam(BaseModel):
 
 
 class FloorOpening(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     id: str
     label: str
     category: Literal["stairwell", "airwell", "shaft_other"]
@@ -65,7 +72,7 @@ class FloorOpening(BaseModel):
 
 
 class AnalyticalNode(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     node_id: int = Field(ge=1)
     x_m: float
     y_m: float  # STAAD Y-up elevation
@@ -77,7 +84,7 @@ class AnalyticalNode(BaseModel):
 
 
 class AnalyticalMember(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     member_id: int = Field(ge=1)
     start_node: int = Field(ge=1)
     end_node: int = Field(ge=1)
@@ -99,7 +106,7 @@ class AnalyticalMember(BaseModel):
 
 
 class SlabPanel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     panel_id: str
     floor_level: str
     polygon_m: list[list[float]] = Field(min_length=3)
@@ -112,7 +119,7 @@ class SlabPanel(BaseModel):
 
 
 class GeometryCheckIssue(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     severity: Literal["error", "warning", "info"]
     code: str
     message: str
@@ -128,7 +135,7 @@ class GeometryCheckIssue(BaseModel):
 
 
 class GeometryGenerationOptions(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     snap_tolerance_m: float = Field(default=0.05, gt=0.0, le=0.5)
     default_support_type: Literal["FIXED", "PINNED"] = "FIXED"
     include_base_tie_beams: bool = False
@@ -146,7 +153,7 @@ class GeometryGenerationOptions(BaseModel):
 
 
 class ManualBeamOverride(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     override_id: str
     floor_level: str
     start_xyz_m: list[float] = Field(min_length=3, max_length=3)
@@ -163,14 +170,14 @@ class ManualBeamOverride(BaseModel):
 
 
 class OmittedBeamOverride(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     floor_level: str
     start_xyz_m: list[float] = Field(min_length=3, max_length=3)
     end_xyz_m: list[float] = Field(min_length=3, max_length=3)
 
 
 class StructuralModelState(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     generated_at: str | None = None
     options: GeometryGenerationOptions = Field(default_factory=GeometryGenerationOptions)
     nodes: list[AnalyticalNode] = Field(default_factory=list)
@@ -183,7 +190,7 @@ class StructuralModelState(BaseModel):
 
 
 class MaterialProperties(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     name: str = "CONCRETE"
     fc_mpa: float = Field(default=28.0, gt=0)
     fy_main_mpa: float = Field(default=415.0, gt=0)
@@ -210,10 +217,11 @@ class MaterialProperties(BaseModel):
 
 
 class SectionDefinition(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     section_id: str = Field(min_length=1)
     label: str = Field(min_length=1)
     category: Literal["column", "primary_beam", "secondary_beam", "tie_beam", "trimmer_beam"]
+    shape: Literal["rectangular", "circular"] = "rectangular"
     width_mm: float = Field(gt=0.0, le=5000.0)
     depth_mm: float = Field(gt=0.0, le=5000.0)
     material_name: str = "CONCRETE"
@@ -224,7 +232,7 @@ class SectionDefinition(BaseModel):
 
 
 class MemberPropertyAssignment(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     member_id: int = Field(ge=1)
     section_id: str = Field(min_length=1)
     beta_angle_deg: float = 0.0
@@ -234,7 +242,7 @@ class MemberPropertyAssignment(BaseModel):
 
 
 class SlabPropertyAssignment(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     panel_id: str = Field(min_length=1)
     floor_level: str
     slab_tag: str = "S1"
@@ -244,7 +252,7 @@ class SlabPropertyAssignment(BaseModel):
 
 
 class SizingOptions(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     seismic_smrf_zone4: bool = True
     include_cracked_modifiers: bool = True
     pin_secondary_beams: bool = True
@@ -254,7 +262,7 @@ class SizingOptions(BaseModel):
 
 
 class PropertyCheckIssue(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     severity: Literal["error", "warning", "info"]
     code: str
     message: str
@@ -262,7 +270,7 @@ class PropertyCheckIssue(BaseModel):
 
 
 class MemberSizingState(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     generated_at: str | None = None
     material: MaterialProperties = Field(default_factory=MaterialProperties)
     options: SizingOptions = Field(default_factory=SizingOptions)
@@ -274,7 +282,7 @@ class MemberSizingState(BaseModel):
 
 
 class FloorGravityLoad(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     floor_level: str = Field(min_length=1)
     occupancy_preset: str = "residential"
     sdl_finish_kpa: float = Field(default=1.20, ge=0.0)
@@ -289,7 +297,7 @@ class FloorGravityLoad(BaseModel):
 
 
 class SeismicParameters(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     zone: Literal[2, 4] = 4
     soil_profile: Literal["SA", "SB", "SC", "SD", "SE"] = "SD"
     occupancy_category: Literal[
@@ -314,7 +322,7 @@ class SeismicParameters(BaseModel):
 
 
 class WindParameters(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     basic_wind_speed_kph: float = Field(default=250.0, gt=0.0)
     exposure_category: Literal["B", "C", "D"] = "B"
     topographic_kzt: float = Field(default=1.0, ge=1.0)
@@ -326,7 +334,7 @@ class WindParameters(BaseModel):
 
 
 class BeamDistributedLoad(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     member_id: int = Field(ge=1)
     load_case: Literal["DL", "LL", "LR", "WX+", "WX-", "WZ+", "WZ-"]
     load_shape: Literal["UNI", "TRAP"]
@@ -338,7 +346,7 @@ class BeamDistributedLoad(BaseModel):
 
 
 class StorySeismicResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     floor_level: str
     elevation_m: float
     weight_kn: float
@@ -349,7 +357,7 @@ class StorySeismicResult(BaseModel):
 
 
 class StoryWindResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     floor_level: str
     elevation_m: float
     kz: float
@@ -359,7 +367,7 @@ class StoryWindResult(BaseModel):
 
 
 class SeismicSummary(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     z_factor: float = 0.40
     na: float = 1.0
     nv: float = 1.0
@@ -381,14 +389,14 @@ class SeismicSummary(BaseModel):
 
 
 class WindSummary(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     base_shear_x_kn: float = 0.0
     base_shear_z_kn: float = 0.0
     stories: list[StoryWindResult] = Field(default_factory=list)
 
 
 class LoadCombinationDef(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     combo_id: int = Field(ge=1)
     name: str = Field(min_length=1)
     design_basis: Literal["LRFD", "ASD"]
@@ -396,7 +404,7 @@ class LoadCombinationDef(BaseModel):
 
 
 class LoadGenerationOptions(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     include_rigid_diaphragm: bool = True
     use_repeat_load_combos: bool = False
     include_lrfd_combos: bool = True
@@ -405,7 +413,7 @@ class LoadGenerationOptions(BaseModel):
 
 
 class LoadCheckIssue(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     severity: Literal["error", "warning", "info"]
     code: str
     message: str
@@ -413,7 +421,7 @@ class LoadCheckIssue(BaseModel):
 
 
 class LoadGenerationState(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     generated_at: str | None = None
     floor_loads: list[FloorGravityLoad] = Field(default_factory=list)
     seismic: SeismicParameters = Field(default_factory=SeismicParameters)
@@ -428,7 +436,7 @@ class LoadGenerationState(BaseModel):
 
 
 class DesignParameters(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     clear_cover_beam_mm: float = Field(default=40.0, gt=0.0)
     clear_cover_column_mm: float = Field(default=40.0, gt=0.0)
     clear_cover_footing_mm: float = Field(default=75.0, gt=0.0)
@@ -442,7 +450,7 @@ class DesignParameters(BaseModel):
 
 
 class StoryDriftResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     floor_level: str
     elevation_m: float
     story_height_m: float
@@ -462,7 +470,7 @@ class StoryDriftResult(BaseModel):
 
 
 class SupportReactionEnvelope(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     node_id: int = Field(ge=1)
     grid_ref: str = ""
     floor_level: str
@@ -477,14 +485,14 @@ class SupportReactionEnvelope(BaseModel):
 
 
 class BarGroupSpec(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     count: int = Field(ge=1)
     diameter_mm: int = Field(ge=8, le=40)
     role: Literal["main", "corner", "side", "outer", "inner"] = "main"
 
 
 class BarCalloutSpec(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     callout: str
     groups: list[BarGroupSpec] = Field(default_factory=list)
     total_bars: int = Field(ge=0, default=0)
@@ -498,7 +506,7 @@ class BarCalloutSpec(BaseModel):
 
 
 class BeamDesignResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     member_id: int = Field(ge=1)
     section_id: str
     floor_level: str
@@ -529,7 +537,7 @@ class BeamDesignResult(BaseModel):
 
 
 class ColumnDesignResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     member_id: int = Field(ge=1)
     section_id: str
     floor_level: str
@@ -555,7 +563,7 @@ class ColumnDesignResult(BaseModel):
 
 
 class FootingDesignResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     footing_tag: str
     node_id: int = Field(ge=1)
     grid_ref: str = ""
@@ -577,7 +585,7 @@ class FootingDesignResult(BaseModel):
 
 
 class DesignCheckIssue(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     severity: Literal["error", "warning", "info"]
     code: str
     message: str
@@ -585,7 +593,7 @@ class DesignCheckIssue(BaseModel):
 
 
 class SmrfJointCheckResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     joint_node_id: int = Field(ge=1)
     floor_level: str
     grid_ref: str = ""
@@ -600,7 +608,7 @@ class SmrfJointCheckResult(BaseModel):
 
 
 class RetainingWallInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     wall_id: str = "RW-1"
     label: str = "Perimeter Basement Retaining Wall"
     retained_height_m: float = Field(default=2.8, gt=0.3, le=12.0)
@@ -639,7 +647,7 @@ class RetainingWallInput(BaseModel):
 
 
 class RetainingWallDesign(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     wall_id: str
     label: str = ""
     retained_height_m: float
@@ -664,7 +672,7 @@ class RetainingWallDesign(BaseModel):
 
 
 class SlabDesignSchedule(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     panel_id: str
     floor_level: str
     lx_m: float
@@ -679,7 +687,7 @@ class SlabDesignSchedule(BaseModel):
 
 
 class StairDesignInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     stair_id: str = "ST-1"
     flight_span_m: float = Field(default=3.6, gt=1.0, le=10.0)
     riser_mm: float = Field(default=175.0, ge=100.0, le=220.0)
@@ -690,7 +698,7 @@ class StairDesignInput(BaseModel):
 
 
 class StairDesignResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     stair_id: str
     flight_span_m: float
     riser_mm: float
@@ -705,7 +713,7 @@ class StairDesignResult(BaseModel):
 
 
 class StrapFootingDesign(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     strap_id: str
     exterior_node_id: int = Field(ge=1)
     interior_node_id: int = Field(ge=1)
@@ -723,7 +731,7 @@ class StrapFootingDesign(BaseModel):
 
 
 class RoofTrussInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     truss_id: str = "TR-1"
     span_m: float = Field(default=8.0, gt=2.0, le=40.0)
     truss_spacing_m: float = Field(default=3.0, gt=0.5, le=10.0)
@@ -735,7 +743,7 @@ class RoofTrussInput(BaseModel):
 
 
 class RoofTrussDesign(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     truss_id: str
     span_m: float
     truss_spacing_m: float
@@ -761,14 +769,14 @@ class RoofTrussDesign(BaseModel):
 
 
 class MemberOverrideRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     target_type: Literal["beam", "column", "footing"]
     target_id: str
     updates: dict[str, Any] = Field(default_factory=dict)
 
 
 class PinDesignSnapshotRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     title: str = Field(min_length=1, max_length=200)
     caption: str = ""
     image_data_url: str = Field(min_length=10, max_length=2_500_000)
@@ -802,7 +810,7 @@ class PinDesignSnapshotRequest(BaseModel):
 
 
 class SoilInvestigationParams(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     report_ref: str = ""
     allowable_bearing_kpa: float = Field(default=150.0, gt=10.0, le=2000.0)
     soil_unit_weight_kn_m3: float = Field(default=18.0, gt=10.0, le=26.0)
@@ -814,7 +822,7 @@ class SoilInvestigationParams(BaseModel):
 
 
 class CombinedFootingDesign(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     combined_id: str
     merged_node_ids: list[int] = Field(default_factory=list)
     merged_footing_marks: list[str] = Field(default_factory=list)
@@ -839,7 +847,7 @@ class CombinedFootingDesign(BaseModel):
 
 
 class MatFoundationDesign(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     mat_id: str = "MAT-1"
     y_m: float
     min_x_m: float
@@ -869,7 +877,7 @@ class MatFoundationDesign(BaseModel):
 
 
 class ModalModeResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     mode_no: int = Field(ge=1)
     direction: Literal["X", "Z"]
     period_sec: float = Field(ge=0.0)
@@ -881,7 +889,7 @@ class ModalModeResult(BaseModel):
 
 
 class ResponseSpectrumSummary(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     active: bool = False
     combination_method: Literal["CQC", "SRSS"] = "CQC"
     damping_ratio: float = 0.05
@@ -907,7 +915,7 @@ class ResponseSpectrumSummary(BaseModel):
 
 
 class AnalysisDesignState(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     generated_at: str | None = None
     source: Literal["internal_dsm", "staad_anl"] = "internal_dsm"
     source_filename: str = ""
@@ -954,7 +962,7 @@ class AnalysisDesignState(BaseModel):
 
 
 class EngineerSignatory(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     engineer_name: str = ""
     title: str = "Civil / Structural Engineer"
     prc_license_no: str = ""
@@ -971,7 +979,7 @@ class EngineerSignatory(BaseModel):
 
 
 class BomCostParameters(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     region_preset: Literal["custom", "car_baguio", "ncr_manila", "cebu_visayas", "davao_mindanao"] = "car_baguio"
     concrete_waste_pct: float = Field(default=5.0, ge=0.0, le=50.0)
     rebar_waste_splice_pct: float = Field(default=12.0, ge=0.0, le=50.0)
@@ -1001,7 +1009,7 @@ class BomCostParameters(BaseModel):
 
 
 class ConcreteQuantityRow(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     element_group: str
     member_count: int = Field(ge=0)
     net_volume_m3: float = Field(ge=0.0)
@@ -1010,7 +1018,7 @@ class ConcreteQuantityRow(BaseModel):
 
 
 class RebarQuantityRow(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     diameter_mm: int = Field(gt=0)
     grade_label: str
     unit_mass_kg_m: float = Field(gt=0.0)
@@ -1021,7 +1029,7 @@ class RebarQuantityRow(BaseModel):
 
 
 class BomCostLine(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     item_no: str
     description: str
     quantity: float = Field(ge=0.0)
@@ -1033,7 +1041,7 @@ class BomCostLine(BaseModel):
 
 
 class BomSummary(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     total_concrete_net_m3: float = 0.0
     total_concrete_gross_m3: float = 0.0
     total_rebar_kg: float = 0.0
@@ -1051,7 +1059,7 @@ class BomSummary(BaseModel):
 
 
 class ReportGenerationOptions(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     template_preset: Literal["obo_executive", "standard_technical"] = "obo_executive"
     appendix_depth: Literal["compact", "full_obo"] = "compact"
     include_toc: bool = True
@@ -1071,7 +1079,7 @@ class ReportGenerationOptions(BaseModel):
 
 
 class ReportState(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     generated_at: str | None = None
     signatory: EngineerSignatory = Field(default_factory=EngineerSignatory)
     bom_params: BomCostParameters = Field(default_factory=BomCostParameters)
@@ -1081,7 +1089,7 @@ class ReportState(BaseModel):
 
 
 class CadSheetConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     sheet_no: str = Field(min_length=1, max_length=20)
     title: str = Field(min_length=1, max_length=160)
     plan_scale: int | None = Field(default=None, ge=20, le=500)
@@ -1089,7 +1097,7 @@ class CadSheetConfig(BaseModel):
 
 
 class CadDrawingOptions(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     sheet_size: Literal["A1", "A2", "A3"] = "A1"
     plan_scale: int = Field(default=100, ge=20, le=500)
     detail_scale: int = Field(default=25, ge=5, le=100)
@@ -1105,7 +1113,7 @@ class CadDrawingOptions(BaseModel):
 
 
 class CadSheetSummary(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     sheet_no: str
     title: str
     contents: list[str] = Field(default_factory=list)
@@ -1114,7 +1122,7 @@ class CadSheetSummary(BaseModel):
 
 
 class CadDrawingState(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     generated_at: str | None = None
     options: CadDrawingOptions = Field(default_factory=CadDrawingOptions)
     sheets: list[CadSheetSummary] = Field(default_factory=list)
@@ -1125,7 +1133,7 @@ class CadDrawingState(BaseModel):
 
 
 class ProjectRevisionSnapshot(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     revision_id: str = Field(min_length=1, max_length=40)
     label: str = Field(min_length=1, max_length=200)
     created_at: str
@@ -1139,7 +1147,7 @@ class ProjectRevisionSnapshot(BaseModel):
 
 
 class ChbWallLine(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     wall_id: str = Field(min_length=1)
     floor_level: str = ""
     start_m: list[float] = Field(min_length=2, max_length=2)
@@ -1153,7 +1161,7 @@ class ChbWallLine(BaseModel):
 
 
 class ProjectState(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     schema_version: int = Field(default=2, ge=1)
     project_info: ProjectInfo
     levels: list[Level]

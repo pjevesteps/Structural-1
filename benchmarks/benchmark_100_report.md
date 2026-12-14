@@ -1,10 +1,10 @@
 # ASEO v1.2.0 — 100-Model Structural V&V Benchmark Report
 
 - **ASEO Version:** `1.2.0`
-- **Git Commit:** `1a4f115` (`dirty`)
-- **Generated (UTC):** `2026-12-13T17:44:54.121516+00:00`
+- **Git Commit:** `936b7cc` (`dirty`)
+- **Generated (UTC):** `2026-12-13T23:22:22.475854+00:00`
 - **OS / Platform:** `Windows-11-10.0.26300-SP0`
-- **Total Runtime:** `136.65 s`
+- **Total Runtime:** `135.73 s`
 - **Environment:** Python `3.15.2`, NumPy `2.5.5`, SciPy `1.18.1`, PyNiteFEA `3.2.2`
 
 ## Per-Tier Scorecard
@@ -145,7 +145,7 @@
 | `T3-08` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 08_closely_spaced_modes_4f | **PASS** | `8.1100%` | STAAD.Pro 2025 SPECTRUM CQC X/Z testing Der Kiureghian modal cross-correlation (scaled to 0.90 V_static).; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
 | `T3-09` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 09_torsional_ax_irregular_3f | **PASS** | `8.4600%` | Asymmetric west-bay column stiffening driving Delta_max/Delta_avg > 1.20 and NSCP Eq. 208-18 Ax.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
 | `T3-10` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 10_soft_storey_4f | **PASS** | `4.9700%` | High ground-floor interstorey drift and soft-storey stiffness ratio screening.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
-| `T3-11` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 11_transfer_girder_3f | **PASS** | `5.7000%` | Deep 400x750 transfer girder at 2F carrying discontinuous column C-TRANS from 2F to 3F.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
+| `T3-11` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 11_transfer_girder_3f | **PASS** | `5.6600%` | Deep 400x750 transfer girder at 2F carrying discontinuous column C-TRANS from 2F to 3F.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
 | `T3-12` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 12_l_shaped_diaphragm_3f | **PASS** | `3.2100%` | Re-entrant L-shaped floor diaphragm under bidirectional NSCP 2015 seismic & wind loads.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
 | `T3-13` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 13_setback_tower_5f | **PASS** | `4.1500%` | Vertical geometric mass/stiffness irregularity above 2F.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |
 | `T3-14` | 3 | STAAD.Pro 2025 (Evaluated .anl) | 14_hybrid_releases_cantilever_2f | **PASS** | `3.2400%` | MEMBER RELEASE interior secondary girders + 2.0 m exterior cantilevered balconies.; engine=Bentley STAAD.Pro 2025; completeness=100.0%; match=8/8, documented_close=0 |

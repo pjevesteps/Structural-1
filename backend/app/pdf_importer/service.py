@@ -1,3 +1,4 @@
+from ..storage import replace_with_retry
 from datetime import datetime, timezone
 from contextlib import contextmanager
 import hashlib
@@ -578,7 +579,7 @@ def append_pdf(
     finally:
         existing_doc.close()
 
-    os.replace(str(tmp_path), str(pdf_path))
+    replace_with_retry(tmp_path, pdf_path)
 
     project = _ensure_project_exists(project_id)
     new_pages, new_regions = inspect_and_render_pdf(

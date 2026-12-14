@@ -70,7 +70,7 @@ def _full_pipeline_project(client: TestClient, pid: str = "AUDIT-PIPE", name: st
 
 def test_combined_footing_obo_summary_and_pdf_xml_escaping(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "vol"))
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://testserver"})
     proj = _full_pipeline_project(client, "XML-CF-01", "A & B Engineering <Phase 1>")
     proj.analysis_design.combined_footing_designs = [
         CombinedFootingDesign(
@@ -138,7 +138,7 @@ END OF LATEST ANALYSIS
 
 def test_add_member_replicate_all_floors_never_duplicates_member_ids(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "vol"))
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://testserver"})
     pid = "DUP-MID-01"
     assert client.post("/api/projects", json=_minimal_project_dict(pid)).status_code == 200
     assert client.post(f"/api/projects/{pid}/geometry/generate", json={}).status_code == 200
@@ -169,7 +169,7 @@ def test_add_member_replicate_all_floors_never_duplicates_member_ids(tmp_path, m
 
 def test_bom_includes_mat_and_combined_footings(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "vol"))
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://testserver"})
     proj = _full_pipeline_project(client, "BOM-MAT-01")
     proj.foundation_system = "mat_raft"
     proj.analysis_design.footing_designs = []
@@ -312,10 +312,10 @@ def test_security_rbac_and_approval_field_protection(tmp_path, monkeypatch):
     monkeypatch.setenv("BETA_USERS", "viewer1:viewpass,eng1:engpass")
     monkeypatch.setenv("AUTH_ROLES", "eng1:engineer")
 
-    viewer = TestClient(app)
+    viewer = TestClient(app, headers={"Origin": "http://testserver"})
     assert viewer.post("/api/auth/login", json={"username": "viewer1", "password": "viewpass"}).status_code == 200
 
-    eng = TestClient(app)
+    eng = TestClient(app, headers={"Origin": "http://testserver"})
     assert eng.post("/api/auth/login", json={"username": "eng1", "password": "engpass"}).status_code == 200
 
     forged = _minimal_project_dict("SEC-01")
@@ -467,7 +467,7 @@ def test_image_validation_and_readonly_get_downloads(tmp_path, monkeypatch):
     p.load_generation = generate_loads(p)
     p.analysis_design, _ = run_analysis_and_design(p)
     storage.save_project(p)
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://testserver"})
 
     r_std = client.get("/api/projects/RO-DL-01/staad/download")
     assert r_std.status_code == 200
@@ -709,7 +709,7 @@ def test_shx_vector_grids_chamfer_omitted_beams_and_scwb_presizing(tmp_path, mon
         ],
     )
     storage.save_project(p)
-    client = TestClient(app)
+    client = TestClient(app, headers={"Origin": "http://testserver"})
 
     r_gen = client.post("/api/projects/FEAT-23/geometry/generate", json={"max_beam_span_m": 15.0})
     assert r_gen.status_code == 200, r_gen.text

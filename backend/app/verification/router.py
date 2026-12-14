@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 
 from .engine import (
@@ -44,7 +44,10 @@ def api_verification_report_pdf():
     status = get_verification_status()
     latest = status.get("latest_run")
     if latest is None:
-        latest = run_verification_suite(persist=True)
+        raise HTTPException(
+            status_code=409,
+            detail="No verification run recorded yet. Execute POST /api/verification/run first.",
+        )
     else:
         latest = {
             **latest,

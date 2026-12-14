@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { apiUrl } from "./api.js";
 import { handleInteractiveKeyDown, useDialogA11y } from "./utils/useDialogA11y.js";
 import { pdfImportApiJson } from "./api/pdfImportApi.js";
 
@@ -254,7 +255,10 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
     return ctrl.signal;
   }
 
-  function stopBusy() {
+  function stopBusy(expectedSignal = null) {
+    if (expectedSignal && (!abortCtrlRef.current || abortCtrlRef.current.signal !== expectedSignal)) {
+      return;
+    }
     abortCtrlRef.current = null;
     setBusyOp("");
     setBusy(false);
@@ -1306,7 +1310,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
     } catch (err) {
       if (err?.name !== "AbortError") setError(err.message);
     } finally {
-      stopBusy();
+      stopBusy(signal);
     }
   }
 
@@ -1342,7 +1346,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
     } catch (err) {
       if (err?.name !== "AbortError") setError(err.message);
     } finally {
-      stopBusy();
+      stopBusy(signal);
     }
   }
 
@@ -1374,7 +1378,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
     } catch (err) {
       if (err?.name !== "AbortError") setError(err.message);
     } finally {
-      stopBusy();
+      stopBusy(signal);
     }
   }
 
@@ -1407,7 +1411,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
     } catch (err) {
       if (err?.name !== "AbortError") setError(err.message);
     } finally {
-      stopBusy();
+      stopBusy(signal);
     }
   }
 
@@ -1419,7 +1423,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
   async function executeDeleteImport(target) {
     if (!target || busy) return;
     setDeleteImportConfirm(null);
-    startBusy(`Deleting ${target.filename}...`);
+    const signal = startBusy(`Deleting ${target.filename}...`);
     setError("");
     setNotice("");
     try {
@@ -1433,7 +1437,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
     } catch (err) {
       if (err?.name !== "AbortError") setError(err.message);
     } finally {
-      stopBusy();
+      stopBusy(signal);
     }
   }
 
@@ -2433,9 +2437,9 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
 
   const imageUrl =
     doc && activePage
-      ? `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/pages/${activePage.page_number}/image${
+      ? apiUrl(`/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/pages/${activePage.page_number}/image${
           imgRevision > 0 ? `?v=${imgRevision}` : ""
-        }`
+        }`)
       : null;
 
   // Inverse zoom scale for crisp overlays at high magnification

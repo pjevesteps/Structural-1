@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { apiJson, apiUrl } from "./api.js";
 import { sanitizeSvg } from "./utils/sanitizeSvg.js";
 import { handleTabListKeyDown } from "./utils/useDialogA11y.js";
 
@@ -82,14 +83,6 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
   const [zoom, setZoom] = useState(1.0);
   const [pan, setPan] = useState({ x: 0, y: 0 });
 
-  async function apiJson(url, opts) {
-    const res = await fetch(url, opts);
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(body.detail || `Request failed (${res.status})`);
-    }
-    return body;
-  }
 
   async function loadSheetPreview(sheetNo) {
     try {
@@ -361,7 +354,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
     setDownloading(true);
     setError("");
     try {
-      const res = await fetch(`/api/projects/${pid}/cad/${endpoint}`);
+      const res = await fetch(apiUrl(`/api/projects/${pid}/cad/${endpoint}`));
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.detail || `Download failed (${res.status})`);

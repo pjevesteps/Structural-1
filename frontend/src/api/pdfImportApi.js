@@ -1,4 +1,4 @@
-import { apiUrl } from "../api.js";
+import { apiUrl, formatApiError } from "../api.js";
 
 /**
  * Low-level JSON fetch helper for Module 02 (PDF / CAD / STAAD Importer).
@@ -16,7 +16,7 @@ export async function pdfImportApiJson(path, options = {}, defaultSignal = null)
   const res = await fetch(url, fetchOpts);
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(body.detail || `Request failed (${res.status})`);
+    throw new Error(formatApiError(body, `Request failed (${res.status})`));
   }
   return body;
 }

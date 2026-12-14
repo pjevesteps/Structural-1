@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { apiJson, apiUrl } from "./api.js";
 import { handleTabListKeyDown, useEscapeKey } from "./utils/useDialogA11y.js";
 
 const OCCUPANCY_PRESET_MAP = {
@@ -227,14 +228,6 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
     f1_live_load_factor: 0.5,
   });
 
-  async function apiJson(url, opts) {
-    const res = await fetch(url, opts);
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(body.detail || `Request failed (${res.status})`);
-    }
-    return body;
-  }
 
   function syncDrafts(lg) {
     if (!lg) return;
@@ -415,7 +408,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
     setDownloading(true);
     setError("");
     try {
-      const res = await fetch(`/api/projects/${pid}/staad/download`);
+      const res = await fetch(apiUrl(`/api/projects/${pid}/staad/download`));
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.detail || `Download failed (${res.status})`);

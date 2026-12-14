@@ -1,10 +1,10 @@
 {
   "suite": "ASEO v1.2.0 \u2014 100-Model Structural V&V Benchmark Suite",
   "aseo_version": "1.2.0",
-  "git_commit": "1a4f115",
+  "git_commit": "936b7cc",
   "git_dirty": true,
-  "timestamp_utc": "2026-12-13T17:44:54.121516+00:00",
-  "duration_sec": 136.65,
+  "timestamp_utc": "2026-12-13T23:22:22.475854+00:00",
+  "duration_sec": 135.73,
   "environment": {
     "python": "3.15.2",
     "numpy": "2.5.5",
@@ -14,9 +14,9 @@
   },
   "provenance": {
     "aseo_version": "1.2.0",
-    "git_commit": "1a4f115",
+    "git_commit": "936b7cc",
     "git_dirty": true,
-    "timestamp_utc": "2026-12-13T17:44:54.121516+00:00",
+    "timestamp_utc": "2026-12-13T23:22:22.475854+00:00",
     "os_platform": "Windows-11-10.0.26300-SP0",
     "python": "3.15.2",
     "numpy": "2.5.5",
@@ -9592,12 +9592,12 @@
       "name": "11_transfer_girder_3f",
       "category": "STAAD.Pro 2025 (Evaluated .anl)",
       "status": "PASS",
-      "max_abs_diff_pct": 5.7,
+      "max_abs_diff_pct": 5.66,
       "metrics": [
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 3622.36,
-          "actual": 3611.82,
+          "actual": 3611.81,
           "unit": "kN",
           "diff_pct": -0.29,
           "tol_pct": 2.0,
@@ -9627,9 +9627,9 @@
         {
           "name": "Governing Beam Negative Moment (Mu-)",
           "expected": 300.0,
-          "actual": 292.29,
+          "actual": 292.39,
           "unit": "kN-m",
-          "diff_pct": -2.57,
+          "diff_pct": -2.54,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9637,9 +9637,9 @@
         {
           "name": "Governing Beam Positive Moment (Mu+)",
           "expected": 254.85,
-          "actual": 251.66,
+          "actual": 251.7,
           "unit": "kN-m",
-          "diff_pct": -1.25,
+          "diff_pct": -1.24,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9647,9 +9647,9 @@
         {
           "name": "Governing Beam Factored Shear (Vu)",
           "expected": 230.52,
-          "actual": 226.89,
+          "actual": 226.94,
           "unit": "kN",
-          "diff_pct": -1.57,
+          "diff_pct": -1.55,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9667,9 +9667,9 @@
         {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 149.95,
-          "actual": 158.49,
+          "actual": 158.43,
           "unit": "kN-m",
-          "diff_pct": 5.7,
+          "diff_pct": 5.66,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9885,7 +9885,7 @@
         {
           "name": "Total Support Reaction Sum(Ry, ASD)",
           "expected": 1719.39,
-          "actual": 1716.01,
+          "actual": 1716.0,
           "unit": "kN",
           "diff_pct": -0.2,
           "tol_pct": 2.0,
@@ -9915,9 +9915,9 @@
         {
           "name": "Governing Beam Negative Moment (Mu-)",
           "expected": 104.65,
-          "actual": 104.5,
+          "actual": 104.44,
           "unit": "kN-m",
-          "diff_pct": -0.14,
+          "diff_pct": -0.2,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9935,9 +9935,9 @@
         {
           "name": "Governing Beam Factored Shear (Vu)",
           "expected": 85.77,
-          "actual": 85.67,
+          "actual": 85.64,
           "unit": "kN",
-          "diff_pct": -0.12,
+          "diff_pct": -0.15,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""
@@ -9955,9 +9955,9 @@
         {
           "name": "Governing Column Biaxial Moment (Mu)",
           "expected": 75.84,
-          "actual": 76.4,
+          "actual": 76.31,
           "unit": "kN-m",
-          "diff_pct": 0.74,
+          "diff_pct": 0.62,
           "tol_pct": 10.0,
           "status": "PASS",
           "note": ""

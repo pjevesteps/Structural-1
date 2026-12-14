@@ -19,7 +19,9 @@ This repository packages **Structural AI Office** as a single-container full-sta
    - **Phase 1 Beta Authentication & Per-User Isolation (Optional)**:
      - `AUTH_ENABLED=true` (omit or set `false` for open local development)
      - `AUTH_SECRET=<random-64-char-hex-secret>` (keeps signed `sao_session` cookies valid across container restarts)
-     - `BETA_USERS=paul:StrongPass1,engr_juan:StrongPass2` (comma-separated `username:password` pairs; each user's projects, imports, and exports are isolated under `/app/data/users/<username>/`)
+     - `BETA_USERS=paul:scrypt$...,engr_juan:scrypt$...` (generate hashes with `python -m backend.app.auth hash-password`; plaintext passwords are rejected in production; each user's projects, imports, and exports are isolated under `/app/data/users/<username>/`)
+     - `AUTH_ROLES=paul:admin,engr_juan:engineer` (explicit RBAC roles; unlisted users default to `viewer`)
+     - `TRUSTED_PROXY_IPS=100.64.0.0/10` *(optional additional trusted reverse-proxy CIDRs for `X-Forwarded-For`/`X-Forwarded-Host`)*
      - `BOT_API_KEY=<random-api-key>` and optional `BOT_API_USER=paul` (allows `my-bots-room` or automation clients to authenticate via the `X-API-Key` header without a browser cookie)
 5. Generate a public domain under **Settings → Networking → Generate Domain**.
 6. Verify deployment health at:
@@ -28,7 +30,7 @@ This repository packages **Structural AI Office** as a single-container full-sta
    ```
    Expected response:
    ```json
-   {"status": "ok", "version": "0.1.0", "data_dir": "/app/data"}
+   {"status": "ok", "version": "1.2.0"}
    ```
 
 ## 2. Connect `my-bots-room` (Building AI Agent)

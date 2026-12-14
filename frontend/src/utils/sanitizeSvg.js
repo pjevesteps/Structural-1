@@ -4,6 +4,11 @@ const FORBIDDEN_TAGS = new Set([
   "iframe",
   "object",
   "embed",
+  "style",
+  "animate",
+  "set",
+  "animatetransform",
+  "animatemotion",
 ]);
 
 function normalizeSchemeCheck(value) {
@@ -45,7 +50,12 @@ export function sanitizeSvg(rawSvg) {
         if (
           normalized.startsWith("javascript:") ||
           normalized.startsWith("vbscript:") ||
-          normalized.startsWith("data:text/html")
+          normalized.startsWith("data:text/html") ||
+          normalized.startsWith("data:image/svg+xml") ||
+          (normalized.startsWith("data:") &&
+            !normalized.startsWith("data:image/png;") &&
+            !normalized.startsWith("data:image/jpeg;") &&
+            !normalized.startsWith("data:image/webp;"))
         ) {
           el.removeAttribute(attr.name);
         }

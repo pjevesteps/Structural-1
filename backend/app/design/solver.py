@@ -938,12 +938,21 @@ def solve_frame_dsm(project: ProjectState, include_shear_deformation: bool = Tru
 
         b_m = sec.width_mm / 1000.0
         h_m = sec.depth_mm / 1000.0
-        area = b_m * h_m
-        iz = (b_m * (h_m ** 3) / 12.0) * (sec.cracked_iz if use_cracked else 1.0)
-        iy = (h_m * (b_m ** 3) / 12.0) * (sec.cracked_iy if use_cracked else 1.0)
-        j_val = _torsional_j(b_m, h_m) * (sec.cracked_ix if use_cracked else 1.0)
+        sec_shape = str(getattr(sec, "shape", "rectangular")).lower()
+        if sec_shape == "circular":
+            d_m = 0.5 * (b_m + h_m)
+            area = math.pi * (d_m ** 2) / 4.0
+            i_gross = math.pi * (d_m ** 4) / 64.0
+            iz = i_gross * (sec.cracked_iz if use_cracked else 1.0)
+            iy = i_gross * (sec.cracked_iy if use_cracked else 1.0)
+            j_val = (math.pi * (d_m ** 4) / 32.0) * (sec.cracked_ix if use_cracked else 1.0)
+        else:
+            area = b_m * h_m
+            iz = (b_m * (h_m ** 3) / 12.0) * (sec.cracked_iz if use_cracked else 1.0)
+            iy = (h_m * (b_m ** 3) / 12.0) * (sec.cracked_iy if use_cracked else 1.0)
+            j_val = _torsional_j(b_m, h_m) * (sec.cracked_ix if use_cracked else 1.0)
 
-        a_sy, a_sz = _shear_areas_m2(b_m, h_m, getattr(sec, "shape", "rectangular"))
+        a_sy, a_sz = _shear_areas_m2(b_m, h_m, sec_shape)
         r3, L = _rotation_matrix_3x3(na, nb, asgn.beta_angle_deg)
         T = _transform_12x12(r3)
         k_loc = _local_stiffness_12x12(
@@ -1049,6 +1058,9 @@ def solve_frame_dsm(project: ProjectState, include_shear_deformation: bool = Tru
                 "dofs": dofs,
                 "T": T,
                 "k_loc": k_loc,
+                "k_eff": k_eff,
+                "release_start": asgn.release_start_moment,
+                "release_end": asgn.release_end_moment,
                 "f_fe_raw": f_fe_raw,
                 "released": released,
                 "kept": kept,
@@ -1479,10 +1491,13 @@ def solve_frame_dsm(project: ProjectState, include_shear_deformation: bool = Tru
                 continue
             dxs = [abs(float(U_glob[node_idx[n.node_id] * 6 + 0, PRIMARY_IDX["EX+"]])) for n in target_nodes]
             dzs = [abs(float(U_glob[node_idx[n.node_id] * 6 + 2, PRIMARY_IDX["EZ+"]])) for n in target_nodes]
-            avg_dx = sum(dxs) / len(dxs)
+            # NSCP 2015 Sec. 208.5.6 Eq. 208-18: delta_avg = 0.5 * (delta_max + delta_min)
             max_dx = max(dxs)
-            avg_dz = sum(dzs) / len(dzs)
+            min_dx = min(dxs)
+            avg_dx = 0.5 * (max_dx + min_dx)
             max_dz = max(dzs)
+            min_dz = min(dzs)
+            avg_dz = 0.5 * (max_dz + min_dz)
             rx = (max_dx / avg_dx) if avg_dx > 1e-9 else 1.0
             rz = (max_dz / avg_dz) if avg_dz > 1e-9 else 1.0
             ax_x = min(3.0, (rx / 1.20) ** 2) if rx > 1.20 else 1.0
@@ -1570,8 +1585,23 @@ def solve_frame_dsm(project: ProjectState, include_shear_deformation: bool = Tru
             p_comp = max(0.0, float(f_g[0]))  # +f_loc[0] is compression on start node
             if p_comp > 1e-3:
                 kg_loc = _local_geometric_stiffness_12x12(p_comp, ec["length"])
-                ec["kg_loc"] = kg_loc
-                kg_g = T.T @ kg_loc @ T
+                if ec["released"]:
+                    try:
+                        k_comb_cond, _, _, _, _, _ = _condense_releases(
+                            k_loc + kg_loc,
+                            f_fe,
+                            ec["release_start"],
+                            ec["release_end"],
+                        )
+                        kg_eff = k_comb_cond - ec["k_eff"]
+                    except np.linalg.LinAlgError:
+                        kg_eff = kg_loc.copy()
+                        kg_eff[ec["released"], :] = 0.0
+                        kg_eff[:, ec["released"]] = 0.0
+                else:
+                    kg_eff = kg_loc
+                ec["kg_loc"] = kg_eff
+                kg_g = T.T @ kg_eff @ T
                 if _HAS_SCIPY:
                     d_arr = np.asarray(dofs, dtype=np.int32)
                     kg_rows_list.append(np.repeat(d_arr, 12))

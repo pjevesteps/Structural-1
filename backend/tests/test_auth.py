@@ -49,7 +49,7 @@ def test_auth_disabled_keeps_api_open_with_existing_data_dir_layout(tmp_path, mo
     monkeypatch.setenv("DATA_DIR", str(vol))
     monkeypatch.setenv("AUTH_ENABLED", "false")
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         me = client.get("/api/auth/me")
         assert me.status_code == 200
         assert me.json() == {"auth_enabled": False, "authenticated": False, "username": None, "role": "engineer"}
@@ -75,7 +75,7 @@ def test_auth_enabled_gates_api_and_isolates_per_user_storage(tmp_path, monkeypa
     monkeypatch.setenv("BOT_API_KEY", "super-bot-key-xyz")
     monkeypatch.setenv("BOT_API_USER", "Paul")
 
-    with TestClient(app) as anon:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as anon:
         # 1. Public routes remain accessible when AUTH_ENABLED=true
         h = anon.get("/api/health")
         assert h.status_code == 200
@@ -101,7 +101,7 @@ def test_auth_enabled_gates_api_and_isolates_per_user_storage(tmp_path, monkeypa
         assert r_bad_login.status_code == 401
 
     # 2. Login as Alice (case-insensitive username) -> creates project under DATA_DIR/users/alice/
-    with TestClient(app) as alice_client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as alice_client:
         r_alice_login = alice_client.post(
             "/api/auth/login", json={"username": "ALICE", "password": "alicepass"}
         )
@@ -120,7 +120,7 @@ def test_auth_enabled_gates_api_and_isolates_per_user_storage(tmp_path, monkeypa
         assert not (vol / "projects" / "ALICE-01.json").exists()
 
         # 3. Login as Bob -> cannot see or access Alice's project
-        with TestClient(app) as bob_client:
+        with TestClient(app, headers={"Origin": "http://testserver"}) as bob_client:
             r_bob_login = bob_client.post("/api/auth/login", json={"username": "bob", "password": "bobpass"})
             assert r_bob_login.status_code == 200
 
@@ -131,18 +131,18 @@ def test_auth_enabled_gates_api_and_isolates_per_user_storage(tmp_path, monkeypa
 
         # 4. Expired or tampered sao_session cookie rejected with 401
         expired_tok = create_session_token("alice", ttl_seconds=-10, now=time.time())
-        with TestClient(app) as exp_client:
+        with TestClient(app, headers={"Origin": "http://testserver"}) as exp_client:
             exp_client.cookies.set(SESSION_COOKIE_NAME, expired_tok)
             assert exp_client.get("/api/projects").status_code == 401
 
         valid_tok = create_session_token("alice")
         tampered_tok = valid_tok[:-4] + ("0000" if not valid_tok.endswith("0000") else "ffff")
-        with TestClient(app) as tamp_client:
+        with TestClient(app, headers={"Origin": "http://testserver"}) as tamp_client:
             tamp_client.cookies.set(SESSION_COOKIE_NAME, tampered_tok)
             assert tamp_client.get("/api/projects").status_code == 401
 
         # 5. Valid X-API-Key authenticates as BOT_API_USER ('paul') without browser cookie
-        with TestClient(app) as bot_client:
+        with TestClient(app, headers={"Origin": "http://testserver"}) as bot_client:
             r_bot_me = bot_client.get("/api/auth/me", headers={"X-API-Key": "super-bot-key-xyz"})
             assert r_bot_me.status_code == 200
             assert r_bot_me.json() == {"auth_enabled": True, "authenticated": True, "username": "paul", "role": "engineer"}
@@ -169,7 +169,7 @@ def test_auth_enabled_unmapped_user_defaults_to_viewer_and_blocked_from_approval
     monkeypatch.setenv("BETA_USERS", "carol:carolpass")
     monkeypatch.delenv("AUTH_ROLES", raising=False)
 
-    with TestClient(app) as carol_client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as carol_client:
         r_login = carol_client.post("/api/auth/login", json={"username": "carol", "password": "carolpass"})
         assert r_login.status_code == 200
 
@@ -194,7 +194,7 @@ def test_production_auth_fail_closed_startup(tmp_path, monkeypatch):
     monkeypatch.delenv("RAILWAY_ENVIRONMENT", raising=False)
 
     with pytest.raises(RuntimeError, match="AUTH_ENABLED"):
-        with TestClient(app):
+        with TestClient(app, headers={"Origin": "http://testserver"}):
             pass
 
     # Missing AUTH_SECRET on Railway
@@ -202,46 +202,46 @@ def test_production_auth_fail_closed_startup(tmp_path, monkeypatch):
     monkeypatch.setenv("RAILWAY_ENVIRONMENT", "production")
     monkeypatch.setenv("AUTH_ENABLED", "true")
     with pytest.raises(RuntimeError, match="AUTH_SECRET"):
-        with TestClient(app):
+        with TestClient(app, headers={"Origin": "http://testserver"}):
             pass
 
     # Short / weak AUTH_SECRET
     monkeypatch.setenv("AUTH_SECRET", "short-secret")
     with pytest.raises(RuntimeError, match="AUTH_SECRET"):
-        with TestClient(app):
+        with TestClient(app, headers={"Origin": "http://testserver"}):
             pass
 
     # Low-entropy placeholder secret
     monkeypatch.setenv("AUTH_SECRET", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
     with pytest.raises(RuntimeError, match="AUTH_SECRET"):
-        with TestClient(app):
+        with TestClient(app, headers={"Origin": "http://testserver"}):
             pass
 
     # Strong persistent secret allows startup cleanly
     monkeypatch.setenv("AUTH_SECRET", "prod-persistent-secret-key-9876543210-alpha")
     monkeypatch.delenv("AUTH_REQUIRE_HASHED_PASSWORDS", raising=False)
     monkeypatch.delenv("BETA_USERS", raising=False)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         assert client.get("/api/health").status_code == 200
 
     # Production defaults AUTH_REQUIRE_HASHED_PASSWORDS to True unless explicitly disabled
     assert is_hashed_passwords_required() is True
     monkeypatch.setenv("BETA_USERS", "alice:plaintext-legacy-pass")
     with pytest.raises(RuntimeError, match="AUTH_REQUIRE_HASHED_PASSWORDS"):
-        with TestClient(app):
+        with TestClient(app, headers={"Origin": "http://testserver"}):
             pass
 
     # Explicit opt-out allows legacy plaintext BETA_USERS
     monkeypatch.setenv("AUTH_REQUIRE_HASHED_PASSWORDS", "false")
     assert is_hashed_passwords_required() is False
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         assert client.get("/api/health").status_code == 200
 
     # With scrypt-hashed BETA_USERS, production startup succeeds with default setting
     monkeypatch.delenv("AUTH_REQUIRE_HASHED_PASSWORDS", raising=False)
     monkeypatch.setenv("BETA_USERS", f"alice:{hash_password('prod-strong-pass-123')}")
     assert is_hashed_passwords_required() is True
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         assert client.get("/api/health").status_code == 200
 
     # Local/non-production environments keep AUTH_REQUIRE_HASHED_PASSWORDS defaulting to False
@@ -262,7 +262,7 @@ def test_csrf_protection_blocks_cross_origin_cookie_mutations(tmp_path, monkeypa
     monkeypatch.setenv("CORS_ORIGINS", "http://localhost:5173")
 
     with TestClient(app) as alice:
-        assert alice.post("/api/auth/login", json={"username": "alice", "password": "alicepass"}).status_code == 200
+        assert alice.post("/api/auth/login", headers={"Origin": "http://testserver"}, json={"username": "alice", "password": "alicepass"}).status_code == 200
 
         # Cross-origin Origin rejected
         r_bad_origin = alice.post(
@@ -316,7 +316,8 @@ def test_csrf_protection_blocks_cross_origin_cookie_mutations(tmp_path, monkeypa
             == 200
         )
 
-        # Forwarded HTTPS proxy origin matching self-origin succeeds
+        # Forwarded HTTPS proxy origin matching self-origin succeeds (when peer is a trusted proxy)
+        monkeypatch.setenv("TRUSTED_PROXY_IPS", "testclient")
         assert (
             alice.post(
                 "/api/projects",
@@ -331,7 +332,7 @@ def test_csrf_protection_blocks_cross_origin_cookie_mutations(tmp_path, monkeypa
         )
 
     # Machine-to-machine X-API-Key requests are exempt from browser CSRF origin checks
-    with TestClient(app) as bot:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as bot:
         r_bot = bot.post(
             "/api/projects",
             headers={"X-API-Key": "bot-api-key-csrf", "Origin": "https://external-agent.local"},
@@ -347,8 +348,9 @@ def test_login_rate_limiting_blocks_after_threshold(tmp_path, monkeypatch):
     monkeypatch.setenv("BETA_USERS", "alice:alicepass")
     monkeypatch.setenv("LOGIN_RATE_LIMIT_MAX", "3")
     monkeypatch.setenv("LOGIN_RATE_LIMIT_WINDOW_SEC", "60")
+    monkeypatch.setenv("TRUSTED_PROXY_IPS", "testclient")
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         attacker_hdr = {"X-Forwarded-For": "203.0.113.10"}
         for _ in range(3):
             r = client.post(
@@ -395,7 +397,7 @@ def test_multi_user_isolation_protects_same_project_id_and_delete(tmp_path, monk
     monkeypatch.setenv("BETA_USERS", "alice:alicepass,bob:bobpass")
     monkeypatch.setenv("AUTH_ROLES", "alice:engineer,bob:engineer")
 
-    with TestClient(app) as alice, TestClient(app) as bob:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as alice, TestClient(app, headers={"Origin": "http://testserver"}) as bob:
         assert alice.post("/api/auth/login", json={"username": "alice", "password": "alicepass"}).status_code == 200
         assert bob.post("/api/auth/login", json={"username": "bob", "password": "bobpass"}).status_code == 200
 
@@ -454,7 +456,7 @@ def test_project_save_invalidates_stale_approval_on_engineering_input_change(tmp
     assert res.converged is True
     storage.save_project(p)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         # New project spoofing engineer_approved=True is stripped on creation
         spoofed = _sample_project("SPOOF-APP", "Spoofed Project")
         spoofed["analysis_design"] = {"engineer_approved": True}
@@ -489,3 +491,59 @@ def test_project_save_invalidates_stale_approval_on_engineering_input_change(tmp
         assert after_eng["engineer_approved"] is False
         assert after_eng["approved_at"] is None
         assert after_eng["approved_input_fingerprint"] is None
+
+
+def test_spoofed_xff_cannot_bypass_login_rate_limit(tmp_path, monkeypatch):
+    """BE-01: Untrusted peer cannot spoof X-Forwarded-For to bypass login throttling."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "spoof_rl"))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_SECRET", "spoof-rl-secret-key-0123456789abcdef")
+    monkeypatch.setenv("BETA_USERS", "alice:alicepass")
+    monkeypatch.setenv("LOGIN_RATE_LIMIT_MAX", "2")
+    monkeypatch.setenv("LOGIN_RATE_LIMIT_WINDOW_SEC", "60")
+    monkeypatch.delenv("TRUSTED_PROXY_IPS", raising=False)
+
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
+        for i in range(2):
+            r = client.post(
+                "/api/auth/login",
+                headers={"X-Forwarded-For": f"203.0.113.{10 + i}"},
+                json={"username": "alice", "password": "wrong"},
+            )
+            assert r.status_code == 401
+        r3 = client.post(
+            "/api/auth/login",
+            headers={"X-Forwarded-For": "198.51.100.99"},
+            json={"username": "alice", "password": "alicepass"},
+        )
+        assert r3.status_code == 429
+
+
+def test_cookie_mutation_without_origin_or_referer_rejected(tmp_path, monkeypatch):
+    """BE-02: Cookie-authenticated state mutation without Origin or Referer fails closed with 403."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "csrf_fail_closed"))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_SECRET", "csrf-secret-key-0123456789abcdef01234")
+    monkeypatch.setenv("BETA_USERS", "alice:alicepass")
+    monkeypatch.setenv("AUTH_ROLES", "alice:engineer")
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/auth/login",
+            headers={"Origin": "http://testserver"},
+            json={"username": "alice", "password": "alicepass"},
+        )
+        assert login.status_code == 200
+        # Omit Origin and Referer completely -> 403
+        resp = client.post("/api/projects", json=_sample_project("CSRF-BLOCK", "No Origin"))
+        assert resp.status_code == 403
+
+
+def test_nan_or_inf_project_payload_rejected_422(tmp_path, monkeypatch):
+    """BE-04: Non-finite floats in ProjectState sub-models are rejected with 422."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "nan_test"))
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+    with TestClient(app) as client:
+        raw_json = '{"project_info":{"project_id":"NAN-1","project_name":"NaN Test","location":"Manila","design_code":"NSCP 2015","materials":{"fc_mpa":NaN,"fy_mpa":415.0}},"levels":[],"grids":{"x_grids":[],"y_grids":[]},"columns":[]}'
+        resp = client.post("/api/projects", content=raw_json, headers={"Content-Type": "application/json"})
+        assert resp.status_code == 422
