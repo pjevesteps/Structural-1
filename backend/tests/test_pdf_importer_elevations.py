@@ -5,6 +5,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import cv2
+import numpy as np
 import pymupdf
 from fastapi.testclient import TestClient
 
@@ -395,3 +397,247 @@ def test_elevation_region_extraction_on_floor_plan_page_warns_not_fails(tmp_path
         lvls = [l for l in body["document"]["detected_levels"] if l["region_id"] == new_reg_id]
         assert [round(l["elevation_m"], 2) for l in lvls] == [0.0, 3.2, 6.2]
         assert any("floor_plan" in w and "page(s) 2" in w for w in body["warnings"])
+
+
+def _draw_stroked_shx_label(
+    page: pymupdf.Page,
+    x_pt: float,
+    y_bottom_pt: float,
+    text: str,
+    target_h_pt: float = 10.5,
+) -> None:
+    """Render crisp AutoCAD-style vector stroke paths into `page` (zero selectable PDF text)."""
+    canvas = np.zeros((80, max(160, len(text) * 44)), dtype=np.uint8)
+    cv2.putText(canvas, text, (8, 58), cv2.FONT_HERSHEY_SIMPLEX, 1.4, 255, 2, cv2.LINE_8)
+    ys, xs = np.where(canvas > 0)
+    if len(ys) == 0:
+        return
+    y_min, y_max = int(ys.min()), int(ys.max())
+    x_min, x_max = int(xs.min()), int(xs.max())
+    px_h = max(float(y_max - y_min + 1), 1.0)
+    scale = target_h_pt / px_h
+    y_top_pt = y_bottom_pt - target_h_pt
+    shape = page.new_shape()
+    for r in range(y_min, y_max + 1):
+        row = canvas[r, x_min : x_max + 1] > 0
+        c = 0
+        n = len(row)
+        py = y_top_pt + (r - y_min + 0.5) * scale
+        while c < n:
+            if row[c]:
+                start = c
+                while c < n and row[c]:
+                    c += 1
+                px0 = x_pt + start * scale
+                px1 = x_pt + c * scale
+                if px1 - px0 < scale * 0.6:
+                    px1 = px0 + scale * 0.6
+                shape.draw_line(pymupdf.Point(px0, py), pymupdf.Point(px1, py))
+            else:
+                c += 1
+    shape.finish(color=(0.0, 0.0, 0.0), width=max(0.35, scale * 1.15))
+    shape.commit()
+
+
+def test_stroked_shx_labels_decode_and_normalize_gf_offset_over_scale_1_75(tmp_path, monkeypatch):
+    """
+    Vector-stroked SHX datum callouts (NGL +0.00, GF +0.45, 2F +3.65, 3F +6.85, RB +9.65, APEX +11.25)
+    paired with Fit-to-Paper selectable title text ('SCALE 1:75 M') must:
+      1) Decode stroked datum callouts directly via the zero-dep strip recognizer (no monkeypatch),
+      2) Ignore 'SCALE 1:75 M' Fit-to-Paper scaling distortion (~1.139x),
+      3) Exclude NGL & APEX, keep GF / 2F / 3F / RB, and normalize GF +0.45 -> GF = 0.00 m
+         yielding [0.0, 3.2, 6.4, 9.2].
+    """
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path / "projects")
+    pid = "ELEV-SHX-GF45"
+
+    # Simulated Fit-to-Paper 1:75 plot (~1.139x scale distortion): 1 m real = 33.24 pt (wrong for 1:75 = 37.795 pt/m)
+    fit_pt_per_m = 33.24
+    base_ngl_y_pt = 500.0
+    specs = [
+        (0.00, "NGL +0.00"),
+        (0.45, "GF +0.45"),
+        (3.65, "2F +3.65"),
+        (6.85, "3F +6.85"),
+        (9.65, "RB +9.65"),
+        (11.25, "APEX +11.25"),
+    ]
+
+    pdf_doc = pymupdf.open()
+    p = pdf_doc.new_page(width=900, height=620)
+    p.insert_text((320, 40), "FRONT ELEVATION", fontsize=14)
+    p.insert_text((360, 585), "SCALE 1:75 M", fontsize=10)
+    sh = p.new_shape()
+    for elev_raw, shx_txt in specs:
+        y_pt = base_ngl_y_pt - elev_raw * fit_pt_per_m
+        sh.draw_line((190.0, y_pt), (720.0, y_pt))
+        _draw_stroked_shx_label(p, 55.0, y_pt - 2.0, shx_txt, target_h_pt=9.5)
+    sh.finish(color=(0.1, 0.1, 0.1), width=0.8, dashes="[6 4]")
+    sh.commit()
+    pdf_bytes = pdf_doc.tobytes()
+    pdf_doc.close()
+
+    with TestClient(app) as client:
+        assert client.post("/api/projects", json=_make_sample_project(pid)).status_code == 200
+        up = client.post(
+            f"/api/projects/{pid}/pdf-imports",
+            files={"file": ("shx_gf_offset.pdf", pdf_bytes, "application/pdf")},
+        )
+        assert up.status_code == 200, up.text
+        doc_id = up.json()["doc_id"]
+
+        ex = client.post(f"/api/projects/{pid}/pdf-imports/{doc_id}/pages/1/extract-levels")
+        assert ex.status_code == 200, ex.text
+        body = ex.json()
+        assert body["levels_detected"] == 4
+        lvls = sorted(body["document"]["detected_levels"], key=lambda l: l["elevation_m"])
+        names = [l["name"].upper() for l in lvls]
+        assert names == ["GF", "2F", "3F", "RB"]
+        assert [round(l["elevation_m"], 2) for l in lvls] == [0.0, 3.2, 6.4, 9.2]
+        assert [round(l["story_height_m"], 2) if l["story_height_m"] is not None else None for l in lvls] == [None, 3.2, 3.2, 2.8]
+        assert not any("NGL" in n or "APEX" in n for n in names)
+        assert any("0.45 m" in w and "NGL-to-GF offset" in w for w in body["warnings"])
+
+
+def test_ocr_collinearity_gate_corrects_isolated_digit_misread(tmp_path, monkeypatch):
+    """
+    When OCR misreads one digit on an elevation datum ('2F +8.65' instead of '+3.65'),
+    the y_px vs elevation_m linear collinearity gate (<= 0.08 m tolerance) detects the outlier,
+    corrects it from the consensus px/m fit, and normalizes GF = 0.00 -> [0.0, 3.2, 6.4, 9.2].
+    """
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path / "projects")
+    pid = "ELEV-COLLINEAR-FIX"
+
+    pt_per_m = 32.0
+    base_y_pt = 480.0
+    elevs_true = [0.45, 3.65, 6.85, 9.65]
+    ocr_labels = ["GF +0.45", "2F +8.65", "3F +6.85", "RB +9.65"]  # intentional 3->8 misread on 2F
+
+    pdf_doc = pymupdf.open()
+    page = pdf_doc.new_page(width=840, height=594)
+    page.insert_text((320, 42), "FRONT ELEVATION", fontsize=14)
+    for em in elevs_true:
+        y_pt = base_y_pt - em * pt_per_m
+        page.draw_line((80, y_pt), (760, y_pt), color=(0, 0, 0), width=0.8)
+    pdf_bytes = pdf_doc.tobytes()
+    pdf_doc.close()
+
+    dpi_scale = 150.0 / 72.0
+    fake_ocr = [
+        _ocr_line(lbl, 90.0 * dpi_scale, (base_y_pt - em * pt_per_m) * dpi_scale)
+        for lbl, em in zip(ocr_labels, elevs_true)
+    ]
+    monkeypatch.setattr(detector, "_run_optional_ocr_on_crop", lambda *args, **kwargs: list(fake_ocr))
+
+    with TestClient(app) as client:
+        assert client.post("/api/projects", json=_make_sample_project(pid)).status_code == 200
+        up = client.post(
+            f"/api/projects/{pid}/pdf-imports",
+            files={"file": ("collinear_ocr.pdf", pdf_bytes, "application/pdf")},
+        )
+        assert up.status_code == 200, up.text
+        doc_id = up.json()["doc_id"]
+
+        ex = client.post(f"/api/projects/{pid}/pdf-imports/{doc_id}/pages/1/extract-levels")
+        assert ex.status_code == 200, ex.text
+        body = ex.json()
+        assert body["levels_detected"] == 4
+        lvls = sorted(body["document"]["detected_levels"], key=lambda l: l["elevation_m"])
+        assert [round(l["elevation_m"], 2) for l in lvls] == [0.0, 3.2, 6.4, 9.2]
+        assert any("Collinearity check adjusted" in w and "2F" in w for w in body["warnings"])
+
+
+def test_plural_parenthetical_elevation_heading_splits_cleanly(tmp_path, monkeypatch):
+    """
+    A combined plural elevation sheet heading like 'FRONT (SOUTH) & REAR (NORTH) ELEVATIONS'
+    is classified as 'elevation' and automatically splits into two distinct Elevation regions.
+    """
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path / "projects")
+    pid = "ELEV-PLURAL-SPLIT"
+
+    pdf_doc = pymupdf.open()
+    p = pdf_doc.new_page(width=1000, height=620)
+    # Left elevation geometry + Right elevation geometry separated by blank middle column
+    for y_pt in (430, 330, 230, 140):
+        p.draw_line((60, y_pt), (430, y_pt), color=(0, 0, 0), width=0.9)
+        p.draw_line((570, y_pt), (940, y_pt), color=(0, 0, 0), width=0.9)
+    p.draw_rect(pymupdf.Rect(140, 140, 360, 430), color=(0, 0, 0), width=1.0)
+    p.draw_rect(pymupdf.Rect(640, 140, 860, 430), color=(0, 0, 0), width=1.0)
+    p.insert_text((260, 575), "FRONT (SOUTH) & REAR (NORTH) ELEVATIONS", fontsize=14)
+    p.insert_text((440, 595), "SCALE 1:75 M", fontsize=10)
+    pdf_bytes = pdf_doc.tobytes()
+    pdf_doc.close()
+
+    with TestClient(app) as client:
+        assert client.post("/api/projects", json=_make_sample_project(pid)).status_code == 200
+        up = client.post(
+            f"/api/projects/{pid}/pdf-imports",
+            files={"file": ("plural_elevs.pdf", pdf_bytes, "application/pdf")},
+        )
+        assert up.status_code == 200, up.text
+        doc_state = up.json()
+        p_info = doc_state["pages"][0]
+        assert p_info["sheet_type"] == "elevation"
+        assert "FRONT (SOUTH) & REAR (NORTH) ELEVATIONS" in p_info["sheet_title"]
+        assert p_info["viewport_count"] == 2
+        regs = [r for r in doc_state["regions"] if r["page_number"] == 1]
+        assert len(regs) == 2
+        assert all(r["region_type"] == "elevation" for r in regs)
+        assert [r["name"] for r in regs] == ["FRONT (SOUTH) ELEVATION", "REAR (NORTH) ELEVATION"]
+
+
+def test_confirmed_calibration_takes_precedence_over_scale_callout(tmp_path, monkeypatch):
+    """
+    On a lines-only SHX elevation sheet containing a 'SCALE 1:75 M' callout (78.74 px/m at 150 DPI),
+    a user-confirmed ScaleCalibration (e.g. 120 px/m due to custom PDF plot scale) must take
+    strict precedence over 'SCALE 1:75 M'.
+    """
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path / "projects")
+    pid = "ELEV-CONFIRMED-CAL"
+
+    # At 150 DPI (2.0833 px/pt), choose 120.0 px/m -> 57.6 pt/m (very different from 1:75 = 37.795 pt/m)
+    true_pt_per_m = 57.6
+    base_y_pt = 500.0
+    elevs = [0.0, 3.0, 6.0]
+
+    pdf_doc = pymupdf.open()
+    p = pdf_doc.new_page(width=840, height=594)
+    p.insert_text((320, 40), "FRONT ELEVATION", fontsize=14)
+    p.insert_text((340, 560), "SCALE 1:75 M", fontsize=10)
+    for em in elevs:
+        y_pt = base_y_pt - em * true_pt_per_m
+        p.draw_line((100, y_pt), (720, y_pt), color=(0, 0, 0), width=0.9)
+    pdf_bytes = pdf_doc.tobytes()
+    pdf_doc.close()
+
+    with TestClient(app) as client:
+        assert client.post("/api/projects", json=_make_sample_project(pid)).status_code == 200
+        up = client.post(
+            f"/api/projects/{pid}/pdf-imports",
+            files={"file": ("confirmed_cal_vs_1_75.pdf", pdf_bytes, "application/pdf")},
+        )
+        assert up.status_code == 200, up.text
+        doc_id = up.json()["doc_id"]
+
+        dpi_scale = 150.0 / 72.0
+        cal_resp = client.post(
+            f"/api/projects/{pid}/pdf-imports/{doc_id}/pages/1/calibrate",
+            json={
+                "p1": {"x_px": 100.0, "y_px": base_y_pt * dpi_scale},
+                "p2": {"x_px": 100.0, "y_px": (base_y_pt - 3.0 * true_pt_per_m) * dpi_scale},
+                "known_distance": 3.0,
+                "unit": "m",
+                "confirmed": True,
+                "notes": "Confirmed vertical story scale",
+            },
+        )
+        assert cal_resp.status_code == 200, cal_resp.text
+
+        ex = client.post(f"/api/projects/{pid}/pdf-imports/{doc_id}/pages/1/extract-levels")
+        assert ex.status_code == 200, ex.text
+        body = ex.json()
+        assert body["levels_detected"] == 3
+        lvls = sorted(body["document"]["detected_levels"], key=lambda l: l["elevation_m"])
+        assert [round(l["elevation_m"], 2) for l in lvls] == [0.0, 3.0, 6.0]
+        assert not any("scale callout" in w.lower() for w in body["warnings"])
+

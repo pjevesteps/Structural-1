@@ -1454,7 +1454,11 @@ def extract_levels(
     png_path = _pages_dir(project_id, doc_id) / page.image_filename
 
     auto_scale_note: str | None = None
-    if cal is None:
+    if cal is not None and not cal.confirmed:
+        auto_scale_note = (
+            "Using unconfirmed page scale calibration — confirm with 2-point calibration and verify elevations."
+        )
+    elif cal is None:
         callout = detect_scale_callout_from_page(pdf_path, page, region=region)
         if callout is None and region is not None:
             callout = detect_scale_callout_from_page(pdf_path, page, region=None)

@@ -14,10 +14,11 @@ ENV DATA_DIR=/app/data \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
-# Minimal native runtime libraries required by opencv-python-headless / PyMuPDF on Linux
+# Minimal native runtime libraries required by opencv-python-headless / PyMuPDF / Tesseract OCR on Linux
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 \
     libgomp1 \
+    tesseract-ocr \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/requirements.txt ./backend/requirements.txt

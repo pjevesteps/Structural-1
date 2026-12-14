@@ -63,6 +63,7 @@ COMPOUND_KEYWORDS = (
     "LEFTELEVATION",
     "RIGHTELEVATION",
     "SIDEELEVATION",
+    "ELEVATIONS",
     "ELEVATION",
     "CROSSSECTION",
     "LONGITUDINALSECTION",
@@ -104,6 +105,7 @@ COMPOUND_REPLACEMENTS = {
     "LEFTELEVATION": "LEFT ELEVATION",
     "RIGHTELEVATION": "RIGHT ELEVATION",
     "SIDEELEVATION": "SIDE ELEVATION",
+    "ELEVATIONS": "ELEVATIONS",
     "ELEVATION": "ELEVATION",
     "CROSSSECTION": "CROSS SECTION",
     "LONGITUDINALSECTION": "LONGITUDINAL SECTION",
@@ -157,13 +159,19 @@ _CANONICAL_LEVEL_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("6TH", ("6F", "6TH")),
 )
 
+_DIR_VIEW_PART = r"(?:FRONT|REAR|BACK|LEFT\s+SIDE|RIGHT\s+SIDE|NORTH|SOUTH|EAST|WEST|SIDE|LEFT|RIGHT)(?:\s*\([A-Z0-9\s/-]{1,20}\))?"
+COMBINED_ELEVATION_TITLE_RE = re.compile(
+    rf"\b({_DIR_VIEW_PART})\s*(?:&|AND|/)\s*({_DIR_VIEW_PART})\s+ELEVATIONS?\b",
+    re.IGNORECASE,
+)
 GENERAL_TITLE_RE = re.compile(
     r"\b("
     r"TABLE OF CONTENTS|VICINITY MAP|EXTERIOR PERSPECTIVE|"
     r"SITE DEVELOPMENT PLAN|SITE DEVELOPMENT|LOT PLAN|"
     r"(?:BASEMENT|GROUND|FIRST|SECOND|THIRD|FOURTH|FIFTH|SIXTH|MEZZANINE|TYPICAL)?\s*FLOOR PLAN|"
     r"ROOF DECK PLAN|ROOF PLAN|"
-    r"(?:(?:FRONT|REAR|BACK|LEFT\s+SIDE|RIGHT\s+SIDE|NORTH|SOUTH|EAST|WEST|SIDE|LEFT|RIGHT)\s+)*ELEVATION(?:\s*\([A-Z0-9\s/-]{1,20}\))?|"
+    rf"{_DIR_VIEW_PART}(?:\s*(?:&|AND|/)\s*{_DIR_VIEW_PART})*\s+ELEVATIONS?(?:\s*\([A-Z0-9\s/-]{{1,20}}\))?|"
+    r"(?:(?:FRONT|REAR|BACK|LEFT\s+SIDE|RIGHT\s+SIDE|NORTH|SOUTH|EAST|WEST|SIDE|LEFT|RIGHT)\s+)*ELEVATIONS?(?:\s*\([A-Z0-9\s/-]{1,20}\))?|"
     r"(?:CROSS|LONGITUDINAL)\s+SECTION(?:\s*[A-Z0-9]+(?:\s*-\s*[A-Z0-9]+)?)?|"
     r"SECTION\s+[A-Z0-9]+(?:\s*-\s*[A-Z0-9]+)?|SECTION|"
     r"DOORS AND WINDOWS SCHEDULE|SCHEDULE OF DOORS AND WINDOWS|DOORS AND WINDOWS|SCHEDULE"
@@ -172,7 +180,7 @@ GENERAL_TITLE_RE = re.compile(
 )
 ELEVATION_VIEW_TITLE_RE = re.compile(
     r"\b("
-    r"(?:FRONT|REAR|BACK|LEFT\s+SIDE|RIGHT\s+SIDE|NORTH|SOUTH|EAST|WEST|SIDE|LEFT|RIGHT)\s+ELEVATION(?:\s*\([A-Z0-9\s/-]{1,20}\))?"
+    rf"{_DIR_VIEW_PART}\s+ELEVATIONS?(?:\s*\([A-Z0-9\s/-]{{1,20}}\))?"
     r"|(?:CROSS|LONGITUDINAL)\s+SECTION(?:\s*[A-Z0-9]+(?:\s*-\s*[A-Z0-9]+)?)?"
     r"|SECTION\s+(?!THROUGH\b|CUT\b|AT\b|OF\b|DETAIL\b)[A-Z0-9]+(?:\s*-\s*[A-Z0-9]+)?"
     r")(?=\s|$|[:/|,\.])",
@@ -216,8 +224,11 @@ def normalize_spaced_text(text: str) -> str:
 
     # Re-insert clean word boundaries for merged AutoCAD architectural titles
     for compact in COMPOUND_KEYWORDS:
-        if compact in s:
-            s = s.replace(compact, f" {COMPOUND_REPLACEMENTS[compact]} ")
+        repl = COMPOUND_REPLACEMENTS[compact]
+        if compact == repl:
+            s = re.sub(rf"{compact}(?![A-Z])", f" {repl} ", s)
+        elif compact in s:
+            s = s.replace(compact, f" {repl} ")
 
     return re.sub(r"\s+", " ", s).strip()
 
@@ -956,11 +967,23 @@ def build_elevation_regions(
         right_x = round(sx_round + 4.0, 2)
         right_w = max(20.0, round((float(width_px) - margin_x) - right_x, 2))
         base_label = "Elevation" if sheet_type == "elevation" else "Section"
+        combined_names: tuple[str, str] | None = None
+        for blk in blocks:
+            if _is_cross_ref_or_note_block(blk["norm"]):
+                continue
+            cm = COMBINED_ELEVATION_TITLE_RE.search(blk["norm"])
+            if cm:
+                v1 = f"{' '.join(cm.group(1).split())} ELEVATION"
+                v2 = f"{' '.join(cm.group(2).split())} ELEVATION"
+                combined_names = (v1, v2)
+                break
+        left_nm = combined_names[0] if combined_names else f"Left {base_label}"
+        right_nm = combined_names[1] if combined_names else f"Right {base_label}"
         return 2, [
             PlanRegion(
                 region_id=f"reg-p{page_number}-elev-L",
                 page_number=page_number,
-                name=f"Left {base_label}",
+                name=left_nm,
                 region_type="elevation",
                 floor_level="",
                 x_px=margin_x,
@@ -972,7 +995,115 @@ def build_elevation_regions(
             PlanRegion(
                 region_id=f"reg-p{page_number}-elev-R",
                 page_number=page_number,
-                name=f"Right {base_label}",
+                name=right_nm,
+                region_type="elevation",
+                floor_level="",
+                x_px=right_x,
+                y_px=margin_y,
+                width_px=right_w,
+                height_px=usable_h,
+                auto_detected=True,
+            ),
+        ]
+
+    # Check plural / combined heading (e.g. "FRONT (SOUTH) & REAR (NORTH) ELEVATIONS") when no individual view titles matched
+    combined_match = None
+    for blk in sorted(blocks, key=lambda x: (-float(x.get("font_size", 0.0) or 0.0), x["cy"])):
+        if _is_cross_ref_or_note_block(blk["norm"]):
+            continue
+        cm = COMBINED_ELEVATION_TITLE_RE.search(blk["norm"])
+        if cm:
+            combined_match = cm
+            break
+    if combined_match is None and sheet_title:
+        combined_match = COMBINED_ELEVATION_TITLE_RE.search(sheet_title)
+    if combined_match is not None:
+        view_1 = f"{' '.join(combined_match.group(1).split())} ELEVATION"
+        view_2 = f"{' '.join(combined_match.group(2).split())} ELEVATION"
+        split_mode = "lr"
+        split_coord = round(width_px * 0.5, 2)
+        if png_path.exists():
+            img_gray = cv2.imread(str(png_path), cv2.IMREAD_GRAYSCALE)
+            if img_gray is not None and img_gray.size > 0:
+                ry0 = max(0, int(round(margin_y)))
+                ry1 = min(img_gray.shape[0], int(round(usable_bottom)))
+                rx0 = max(0, int(round(margin_x)))
+                rx1 = min(img_gray.shape[1], int(round(width_px - margin_x)))
+                roi = img_gray[ry0:ry1, rx0:rx1]
+                if roi.shape[0] > 40 and roi.shape[1] > 40:
+                    ink = (roi < 240).astype(np.float32)
+                    row_prof = ink.mean(axis=1)
+                    col_prof = ink.mean(axis=0)
+                    r_lo = int(roi.shape[0] * 0.30)
+                    r_hi = max(r_lo + 1, int(roi.shape[0] * 0.70))
+                    c_lo = int(roi.shape[1] * 0.35)
+                    c_hi = max(c_lo + 1, int(roi.shape[1] * 0.65))
+                    best_ry = r_lo + int(np.argmin(row_prof[r_lo:r_hi]))
+                    best_cx = c_lo + int(np.argmin(col_prof[c_lo:c_hi]))
+                    h_min = float(row_prof[best_ry])
+                    v_min = float(col_prof[best_cx])
+                    top_ink = float(ink[:best_ry, :].mean()) > 0.002 if best_ry > 10 else False
+                    bot_ink = float(ink[best_ry + 1 :, :].mean()) > 0.002 if best_ry < roi.shape[0] - 10 else False
+                    left_ink = float(ink[:, :best_cx].mean()) > 0.002 if best_cx > 10 else False
+                    right_ink = float(ink[:, best_cx + 1 :].mean()) > 0.002 if best_cx < roi.shape[1] - 10 else False
+                    if top_ink and bot_ink and h_min <= 0.015 and (h_min < v_min or not (left_ink and right_ink) or v_min > 0.015):
+                        split_mode = "tb"
+                        split_coord = round(margin_y + best_ry, 2)
+                    elif left_ink and right_ink and v_min <= 0.025:
+                        split_mode = "lr"
+                        split_coord = round(margin_x + best_cx, 2)
+        if split_mode == "tb":
+            split_y = max(margin_y + 24.0, min(usable_bottom - 24.0, split_coord))
+            top_h = max(20.0, round(split_y - margin_y - 2.0, 2))
+            bot_y = round(split_y + 2.0, 2)
+            bot_h = max(20.0, round(usable_bottom - bot_y, 2))
+            return 2, [
+                PlanRegion(
+                    region_id=f"reg-p{page_number}-elev-T",
+                    page_number=page_number,
+                    name=view_1,
+                    region_type="elevation",
+                    floor_level="",
+                    x_px=margin_x,
+                    y_px=margin_y,
+                    width_px=full_w,
+                    height_px=top_h,
+                    auto_detected=True,
+                ),
+                PlanRegion(
+                    region_id=f"reg-p{page_number}-elev-B",
+                    page_number=page_number,
+                    name=view_2,
+                    region_type="elevation",
+                    floor_level="",
+                    x_px=margin_x,
+                    y_px=bot_y,
+                    width_px=full_w,
+                    height_px=bot_h,
+                    auto_detected=True,
+                ),
+            ]
+        sx_round = max(margin_x + 24.0, min(float(width_px) - margin_x - 24.0, split_coord))
+        left_w = max(20.0, round(sx_round - margin_x - 4.0, 2))
+        right_x = round(sx_round + 4.0, 2)
+        right_w = max(20.0, round((float(width_px) - margin_x) - right_x, 2))
+        return 2, [
+            PlanRegion(
+                region_id=f"reg-p{page_number}-elev-L",
+                page_number=page_number,
+                name=view_1,
+                region_type="elevation",
+                floor_level="",
+                x_px=margin_x,
+                y_px=margin_y,
+                width_px=left_w,
+                height_px=usable_h,
+                auto_detected=True,
+            ),
+            PlanRegion(
+                region_id=f"reg-p{page_number}-elev-R",
+                page_number=page_number,
+                name=view_2,
                 region_type="elevation",
                 floor_level="",
                 x_px=right_x,

@@ -1539,18 +1539,17 @@ def test_elevation_mm_dimensions_shx_diagnostic_and_manual_level_create(tmp_path
     assert up.status_code == 200, up.text
     doc_id = up.json()["doc_id"]
 
-    # 1. Extract levels from Page 1 -> cumulative elevations from mm dims (0.0, 3.0, 5.8, 8.5)
+    # 1. Extract levels from Page 1 -> cumulative elevations from mm dims (0.0, 3.0, 5.8); APEX excluded by default
     ex1 = client.post(f"/api/projects/{pid}/pdf-imports/{doc_id}/pages/1/extract-levels")
     assert ex1.status_code == 200, ex1.text
     lvls1 = [l for l in ex1.json()["document"]["detected_levels"] if l["page_number"] == 1]
     names1 = [l["name"].upper() for l in lvls1]
-    assert len(lvls1) == 4
+    assert len(lvls1) == 3
     assert any("GROUND FLOOR" in n for n in names1)
     assert any("2ND FLOOR" in n for n in names1)
     assert any("ROOF BEAM" in n for n in names1)
-    assert any("ROOF APEX" in n for n in names1)
-    assert not any("CEILING" in n or "NGL" in n or "PARAPET" in n for n in names1)
-    assert [round(l["elevation_m"], 2) for l in lvls1] == [0.0, 3.0, 5.8, 8.5]
+    assert not any("APEX" in n or "CEILING" in n or "NGL" in n or "PARAPET" in n for n in names1)
+    assert [round(l["elevation_m"], 2) for l in lvls1] == [0.0, 3.0, 5.8]
 
     # 2. Extract levels from Page 2 (stroked SHX) -> clear diagnostic warning
     ex2 = client.post(f"/api/projects/{pid}/pdf-imports/{doc_id}/pages/2/extract-levels")
