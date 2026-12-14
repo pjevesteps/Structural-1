@@ -75,7 +75,7 @@ def _build_cors_config() -> tuple[list[str], bool]:
     ).strip()
     if raw == "*":
         return ["*"], False
-    origins = [o.strip() for o in raw.split(",") if o.strip()]
+    origins = [o.strip().rstrip("/") for o in raw.split(",") if o.strip().rstrip("/")]
     if not origins:
         return ["*"], False
     return origins, True

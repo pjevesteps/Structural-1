@@ -212,7 +212,11 @@ def discover_staad_benchmarks(root: Path = BENCHMARKS_DIR) -> list[tuple[Path, P
             continue
         model_json = sub / "aseo_model.json"
         staad_dir = sub / "staad"
-        anl_files = sorted(staad_dir.glob("*.anl")) if staad_dir.is_dir() else []
+        anl_files = (
+            sorted(p for p in staad_dir.iterdir() if p.is_file() and p.suffix.lower() == ".anl")
+            if staad_dir.is_dir()
+            else []
+        )
         if model_json.is_file() and anl_files:
             found.append((sub, model_json, anl_files[0]))
     return found
