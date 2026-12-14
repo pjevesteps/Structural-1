@@ -6,7 +6,7 @@ import sys
 
 import docx
 import ezdxf
-import fitz
+import pymupdf
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -181,7 +181,7 @@ def test_stair_roof_truss_strap_footing_and_bom_cad_report_integration():
     assert "Secondary Elements & Retaining Walls" in "\n".join(par.text for par in doc.paragraphs)
 
     pdf_bytes = build_calculation_report_pdf(p)
-    pdf_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    pdf_doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     assert "Secondary Elements & Retaining Walls" in "\n".join(page.get_text() for page in pdf_doc)
 
     # Module 07 CAD optional items are listed in available_items and render valid DXF when selected

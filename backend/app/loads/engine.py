@@ -187,6 +187,9 @@ def resolve_seismic_base_elevation(levels: list) -> float:
             cid = cand.id.strip().upper()
             if abs(cand.elevation_m) <= 0.25 or cid in ("GF", "GL", "NGL", "FFL", "GROUND", "1F"):
                 return float(cand.elevation_m)
+        for cand in ordered[1:]:
+            if cand.elevation_m >= -0.05:
+                return float(cand.elevation_m)
     return float(lowest.elevation_m)
 
 
@@ -940,6 +943,37 @@ def _build_combinations(
                 )
             )
             cid += 1
+        if getattr(options, "include_orthogonal_seismic", True):
+            rho_30 = round(0.3 * rho, 4)
+            ortho_pairs = (
+                ("EX+", "EZ+"),
+                ("EX+", "EZ-"),
+                ("EX-", "EZ+"),
+                ("EX-", "EZ-"),
+                ("EZ+", "EX+"),
+                ("EZ+", "EX-"),
+                ("EZ-", "EX+"),
+                ("EZ-", "EX-"),
+            )
+            for e1, e2 in ortho_pairs:
+                combos.append(
+                    LoadCombinationDef(
+                        combo_id=cid,
+                        name=f"{dl_seis_pos:g} DL + {rho:g} {e1} + {rho_30:g} {e2} + {f1:g} LL",
+                        design_basis="LRFD",
+                        factors=_clean({"DL": dl_seis_pos, e1: rho, e2: rho_30, "LL": f1}),
+                    )
+                )
+                cid += 1
+                combos.append(
+                    LoadCombinationDef(
+                        combo_id=cid,
+                        name=f"{dl_seis_neg:g} DL + {rho:g} {e1} + {rho_30:g} {e2}",
+                        design_basis="LRFD",
+                        factors=_clean({"DL": dl_seis_neg, e1: rho, e2: rho_30}),
+                    )
+                )
+                cid += 1
 
     if options.include_asd_combos:
         cid = 201
@@ -1035,6 +1069,47 @@ def _build_combinations(
                 )
             )
             cid += 1
+        if getattr(options, "include_orthogonal_seismic", True):
+            asd_e30 = round(0.3 * asd_e, 4)
+            asd_e75_30 = round(0.3 * asd_e75, 4)
+            ortho_pairs = (
+                ("EX+", "EZ+"),
+                ("EX+", "EZ-"),
+                ("EX-", "EZ+"),
+                ("EX-", "EZ-"),
+                ("EZ+", "EX+"),
+                ("EZ+", "EX-"),
+                ("EZ-", "EX+"),
+                ("EZ-", "EX-"),
+            )
+            for e1, e2 in ortho_pairs:
+                combos.append(
+                    LoadCombinationDef(
+                        combo_id=cid,
+                        name=f"{asd_dl_e:g} DL + {asd_e:g} {e1} + {asd_e30:g} {e2}",
+                        design_basis="ASD",
+                        factors=_clean({"DL": asd_dl_e, e1: asd_e, e2: asd_e30}),
+                    )
+                )
+                cid += 1
+                combos.append(
+                    LoadCombinationDef(
+                        combo_id=cid,
+                        name=f"{asd_dl_e75:g} DL + 0.75 LL + {asd_e75:g} {e1} + {asd_e75_30:g} {e2}",
+                        design_basis="ASD",
+                        factors=_clean({"DL": asd_dl_e75, "LL": 0.75, e1: asd_e75, e2: asd_e75_30}),
+                    )
+                )
+                cid += 1
+                combos.append(
+                    LoadCombinationDef(
+                        combo_id=cid,
+                        name=f"{asd_dl_ovt:g} DL + {asd_e:g} {e1} + {asd_e30:g} {e2}",
+                        design_basis="ASD",
+                        factors=_clean({"DL": asd_dl_ovt, e1: asd_e, e2: asd_e30}),
+                    )
+                )
+                cid += 1
 
     return combos
 

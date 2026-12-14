@@ -147,9 +147,9 @@ def test_non_diaphragm_floor_distributes_lateral_force_by_tributary_weight() -> 
     v_frame_b = res.column_envelopes[3].vu_max_kn + res.column_envelopes[4].vu_max_kn
 
     assert v_frame_a > v_frame_b * 2.5
-    assert math.isclose(v_frame_a, 80.0 - couple_kn, rel_tol=5e-3)
+    assert math.isclose(v_frame_a, 80.0 + couple_kn, rel_tol=5e-3)
     assert math.isclose(v_frame_b, 20.0 + couple_kn, rel_tol=5e-3)
-    assert math.isclose(v_frame_a + v_frame_b, 100.0, rel_tol=1e-4)
+    assert math.isclose((v_frame_a - couple_kn) + (v_frame_b - couple_kn), 100.0, rel_tol=1e-4)
 
 
 def test_non_diaphragm_floor_zero_dl_falls_back_to_uniform_distribution() -> None:
@@ -162,7 +162,7 @@ def test_non_diaphragm_floor_zero_dl_falls_back_to_uniform_distribution() -> Non
     v_frame_a = res.column_envelopes[1].vu_max_kn + res.column_envelopes[2].vu_max_kn
     v_frame_b = res.column_envelopes[3].vu_max_kn + res.column_envelopes[4].vu_max_kn
 
-    # Uniform 50/50 split with +-couple_kn torsional amplification
-    assert math.isclose(v_frame_a, 50.0 - couple_kn, rel_tol=5e-3)
+    # Uniform 50/50 split with dual-sign +-couple_kn torsional amplification (+couple_kn governs both envelopes)
+    assert math.isclose(v_frame_a, 50.0 + couple_kn, rel_tol=5e-3)
     assert math.isclose(v_frame_b, 50.0 + couple_kn, rel_tol=5e-3)
-    assert math.isclose(v_frame_a + v_frame_b, 100.0, rel_tol=1e-4)
+    assert math.isclose((v_frame_a - couple_kn) + (v_frame_b - couple_kn), 100.0, rel_tol=1e-4)

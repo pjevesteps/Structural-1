@@ -7,7 +7,7 @@ import sys
 import docx
 import ezdxf
 from fastapi.testclient import TestClient
-import fitz
+import pymupdf
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -477,7 +477,7 @@ def test_mixed_callout_parity_across_state_smrf_bom_cad_and_obo_reports():
     assert "2-20mm (C) + 2-16mm (I)" in docx_full
 
     pdf_bytes = build_calculation_report_pdf(round_trip)
-    pdf_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    pdf_doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     pdf_text = "\n".join(page.get_text("text") for page in pdf_doc)
     assert "4-25mm (C) + 4-20mm (S)" in pdf_text
     assert "2-20mm (C) + 2-16mm (I)" in pdf_text

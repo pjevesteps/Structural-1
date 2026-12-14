@@ -438,6 +438,7 @@ class LoadGenerationOptions(BaseModel):
     use_repeat_load_combos: bool = False
     include_lrfd_combos: bool = True
     include_asd_combos: bool = True
+    include_orthogonal_seismic: bool = True
     f1_live_load_factor: float = Field(default=0.5, ge=0.0, le=1.0)
 
 

@@ -624,3 +624,34 @@ def test_chb_wall_line_tagging_module02_transfer_and_module05_beam_loads(isolate
     raw.pop("chb_walls", None)
     reloaded = ProjectState.model_validate(raw)
     assert reloaded.chb_walls == []
+
+
+def test_resolve_seismic_base_elevation_basement_fallback():
+    """ENG-08: When lowest level is below grade and no GF/1F label matches, fall back to lowest level >= -0.05 m."""
+    from backend.app.loads.engine import resolve_seismic_base_elevation
+    from backend.app.models import Level
+
+    levels = [
+        Level(id="B1", elevation_m=-3.0),
+        Level(id="PODIUM", elevation_m=0.80),
+        Level(id="2F", elevation_m=4.20),
+    ]
+    assert resolve_seismic_base_elevation(levels) == pytest.approx(0.80, abs=1e-6)
+
+
+def test_orthogonal_seismic_100_30_combinations_toggle():
+    """ENG-08: include_orthogonal_seismic generates NSCP 2015 Sec. 208.5.3 100%+30% LRFD/ASD combos by default."""
+    from backend.app.loads.engine import _build_combinations
+    from backend.app.models import LoadGenerationOptions, SeismicParameters
+
+    seis = SeismicParameters(redundancy_rho=1.0, include_vertical_ev=False)
+    combos_on = _build_combinations(0.44, seis, LoadGenerationOptions())
+    lrfd_ortho = [c for c in combos_on if c.design_basis == "LRFD" and ("EX+" in c.factors or "EX-" in c.factors) and ("EZ+" in c.factors or "EZ-" in c.factors)]
+    asd_ortho = [c for c in combos_on if c.design_basis == "ASD" and ("EX+" in c.factors or "EX-" in c.factors) and ("EZ+" in c.factors or "EZ-" in c.factors)]
+    assert len(lrfd_ortho) == 16  # 8 directional pairs * (1.2 DL+LL, 0.9 DL)
+    assert len(asd_ortho) == 24   # 8 directional pairs * (1.0 DL, 1.0 DL+0.75 LL, 0.6 DL)
+    assert any(c.factors.get("EX+") == pytest.approx(1.0) and c.factors.get("EZ+") == pytest.approx(0.3) for c in lrfd_ortho)
+    assert any(c.factors.get("EZ-") == pytest.approx(0.7) and c.factors.get("EX+") == pytest.approx(0.21) for c in asd_ortho)
+
+    combos_off = _build_combinations(0.44, seis, LoadGenerationOptions(include_orthogonal_seismic=False))
+    assert not any(("EX+" in c.factors or "EX-" in c.factors) and ("EZ+" in c.factors or "EZ-" in c.factors) for c in combos_off)

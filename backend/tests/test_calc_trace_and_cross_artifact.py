@@ -8,7 +8,7 @@ import uuid
 import docx
 import ezdxf
 from fastapi.testclient import TestClient
-import fitz
+import pymupdf
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -358,7 +358,7 @@ def test_module06_07_08_cross_artifact_consistency_audit():
     )
 
     pdf_bytes = build_calculation_report_pdf(project)
-    pdf_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    pdf_doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     pdf_text = "\n".join(page.get_text("text") for page in pdf_doc)
 
     # Module 07: DXF text entities

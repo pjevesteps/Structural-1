@@ -19,6 +19,7 @@ from backend.app.design.rc_design import run_analysis_and_design
 from backend.app.design.response_spectrum import (
     G_ACCEL,
     build_rsa_unit_loads,
+    build_rsa_unit_loads_3d,
     cqc_combine_matrix,
     cqc_correlation,
     nscp2015_spectral_accel_g,
@@ -532,92 +533,126 @@ def test_independent_numerical_rsa_member_forces_reactions_and_closely_spaced_mo
     free_dofs = [i for i in range(n_dof) if i not in restrained]
     K_ff = K_ind[np.ix_(free_dofs, free_dofs)]
 
-    # Independent Guyan condensation & eigenvalue extraction in X
+    # Independent coupled 3D (UX, UZ, RY) Guyan condensation & eigenvalue extraction
     stories = sorted(p.load_generation.seismic_summary.stories, key=lambda s: s.elevation_m)
-    bundle = build_rsa_unit_loads(free_dofs, nodes, node_idx, p.load_generation.seismic_summary)
-    rhs_x, _, fl_dofs_x, _, _ = bundle
-    u_unit_x = np.linalg.solve(K_ff, rhs_x)
+    bundle3d = build_rsa_unit_loads_3d(free_dofs, nodes, node_idx, p.load_generation.seismic_summary)
+    assert bundle3d is not None
+    rhs_3d = bundle3d["rhs_3d"]
+    plan_dims = bundle3d["plan_dims"]
+    u_3d = np.linalg.solve(K_ff, rhs_3d)
     n_s = len(stories)
-    flex_x = np.array(
-        [[float(np.mean(u_unit_x[fl_dofs_x[i], j])) for j in range(n_s)] for i in range(n_s)],
+    nd_3d = 3 * n_s
+    flex_3d = rhs_3d.T @ u_3d
+    K_cond = np.linalg.inv(0.5 * (flex_3d + flex_3d.T))
+    m_t = np.array([st.weight_kn / G_ACCEL for st in stories], dtype=float)
+    i_rot = np.array(
+        [m_t[k] * (lx ** 2 + lz ** 2) / 12.0 for k, (lx, lz) in enumerate(plan_dims)],
         dtype=float,
     )
-    K_cond = np.linalg.inv(0.5 * (flex_x + flex_x.T))
-    m_vec = np.array([st.weight_kn / G_ACCEL for st in stories], dtype=float)
+    m_vec = np.concatenate([m_t, m_t, i_rot])
     inv_sm = 1.0 / np.sqrt(m_vec)
     eigvals, eigvecs = np.linalg.eigh((inv_sm[:, None] * K_cond) * inv_sm[None, :])
     order = np.argsort(eigvals)
     omegas = np.sqrt(eigvals[order])
     eigvecs = eigvecs[:, order]
 
-    rho_x = np.array([[cqc_correlation(float(omegas[i]), float(omegas[j])) for j in range(n_s)] for i in range(n_s)])
-    f_modal_mat = np.zeros((n_s, n_s), dtype=float)
-    v_modal_mat = np.zeros((n_s, n_s), dtype=float)
-    ones = np.ones(n_s)
+    rho_x = np.array([[cqc_correlation(float(omegas[i]), float(omegas[j])) for j in range(nd_3d)] for i in range(nd_3d)])
+    f_modal_3d = np.zeros((nd_3d, n_s, 3), dtype=float)
+    v_modal_mat = np.zeros((nd_3d, n_s), dtype=float)
+    r_x = np.zeros(nd_3d, dtype=float)
+    r_x[:n_s] = 1.0
     seis = p.load_generation.seismic
-    for m_idx in range(n_s):
+    for m_idx in range(nd_3d):
         phi = inv_sm * eigvecs[:, m_idx]
-        if phi[-1] < 0:
+        if phi[n_s - 1] < 0:
             phi = -phi
-        gamma = float(np.dot(phi, m_vec * ones) / np.dot(phi, m_vec * phi))
+        gamma = float(np.dot(phi, m_vec * r_x) / np.dot(phi, m_vec * phi))
         sa_g = nscp2015_spectral_accel_g((2.0 * math.pi) / float(omegas[m_idx]), rsa.ca, rsa.cv)
-        f_modal_mat[m_idx, :] = gamma * m_vec * phi * (seis.importance_factor_i / seis.r_factor_x) * sa_g * G_ACCEL
-        v_modal_mat[m_idx, :] = np.cumsum(f_modal_mat[m_idx, ::-1])[::-1]
+        f3 = gamma * m_vec * phi * (seis.importance_factor_i / seis.r_factor_x) * sa_g * G_ACCEL
+        f_modal_3d[m_idx, :, 0] = f3[:n_s]
+        f_modal_3d[m_idx, :, 1] = f3[n_s : 2 * n_s]
+        f_modal_3d[m_idx, :, 2] = f3[2 * n_s : 3 * n_s]
+        v_modal_mat[m_idx, :] = np.cumsum(f3[:n_s][::-1])[::-1]
 
     v0_unscaled = float(cqc_combine_matrix(v_modal_mat[:, 0], rho_x))
     scale_x = max(1.0, (rsa.min_scale_ratio_req * p.load_generation.seismic_summary.v_design_x_kn) / v0_unscaled)
 
-    # Assemble per-mode global RHS with Ax accidental torsion from res.torsional_ax_by_floor
-    F_modes = np.zeros((n_dof, n_s), dtype=float)
-    for k_st, st in enumerate(stories):
-        ax_x = res.torsional_ax_by_floor.get(st.floor_level, {}).get("ax_x", 1.0)
-        lvl_nodes = [
-            n for n in nodes
-            if not n.floor_level.startswith("FTG_") and abs(n.y_m - st.elevation_m) <= 0.15
-            and not n.is_support and n.support_type == "NONE"
-        ]
-        zc = sum(nd.z_m for nd in lvl_nodes) / len(lvl_nodes)
-        lz_span = max(nd.z_m for nd in lvl_nodes) - min(nd.z_m for nd in lvl_nodes)
-        sum_dz2 = sum((nd.z_m - zc) ** 2 for nd in lvl_nodes)
-        fm_k = f_modal_mat[:, k_st]
-        m_ta = ax_x * 0.05 * lz_span * fm_k
-        raw_w = [max(0.0, float(-F_dl_ind[node_idx[nd.node_id] * 6 + 1])) for nd in lvl_nodes]
-        sum_w = sum(raw_w)
-        weights = [w / sum_w for w in raw_w] if sum_w > 1e-6 else [1.0 / len(lvl_nodes)] * len(lvl_nodes)
-        for nd, w_frac in zip(lvl_nodes, weights):
-            b = node_idx[nd.node_id] * 6
-            F_modes[b + 0, :] += fm_k * w_frac + m_ta * (nd.z_m - zc) / sum_dz2
+    # Assemble per-mode global RHS with 3D coupled (fx, fz, my) and dual-sign +/- e_acc Ax torsion
+    def _assemble_3d_rhs(acc_sign: float) -> np.ndarray:
+        F_mod = np.zeros((n_dof, nd_3d), dtype=float)
+        for k_st, st in enumerate(stories):
+            ax_x = res.torsional_ax_by_floor.get(st.floor_level, {}).get("ax_x", 1.0)
+            lvl_nodes = [
+                n for n in nodes
+                if not n.floor_level.startswith("FTG_") and abs(n.y_m - st.elevation_m) <= 0.15
+                and not n.is_support and n.support_type == "NONE"
+            ]
+            zc = sum(nd.z_m for nd in lvl_nodes) / len(lvl_nodes)
+            xc = sum(nd.x_m for nd in lvl_nodes) / len(lvl_nodes)
+            lz_span = max(nd.z_m for nd in lvl_nodes) - min(nd.z_m for nd in lvl_nodes)
+            sum_dz2 = sum((nd.z_m - zc) ** 2 for nd in lvl_nodes)
+            sum_r2 = sum_dz2 + sum((nd.x_m - xc) ** 2 for nd in lvl_nodes)
+            fx_k = f_modal_3d[:, k_st, 0]
+            fz_k = f_modal_3d[:, k_st, 1]
+            my_k = f_modal_3d[:, k_st, 2]
+            m_ta = acc_sign * ax_x * 0.05 * lz_span * fx_k
+            raw_w = [max(0.0, float(-F_dl_ind[node_idx[nd.node_id] * 6 + 1])) for nd in lvl_nodes]
+            sum_w = sum(raw_w)
+            weights = [w / sum_w for w in raw_w] if sum_w > 1e-6 else [1.0 / len(lvl_nodes)] * len(lvl_nodes)
+            for nd, w_frac in zip(lvl_nodes, weights):
+                b = node_idx[nd.node_id] * 6
+                F_mod[b + 0, :] += fx_k * w_frac + m_ta * (nd.z_m - zc) / sum_dz2 + my_k * (nd.z_m - zc) / sum_r2
+                F_mod[b + 2, :] += fz_k * w_frac - my_k * (nd.x_m - xc) / sum_r2
+        return F_mod
 
-    U_modes = np.zeros((n_dof, n_s), dtype=float)
-    U_modes[free_dofs, :] = np.linalg.solve(K_ff, F_modes[free_dofs, :])
-    R_modes = K_ind @ U_modes - F_modes
+    F_modes_pos = _assemble_3d_rhs(1.0)
+    F_modes_neg = _assemble_3d_rhs(-1.0)
+    U_modes_pos = np.zeros((n_dof, nd_3d), dtype=float)
+    U_modes_neg = np.zeros((n_dof, nd_3d), dtype=float)
+    U_modes_pos[free_dofs, :] = np.linalg.solve(K_ff, F_modes_pos[free_dofs, :])
+    U_modes_neg[free_dofs, :] = np.linalg.solve(K_ff, F_modes_neg[free_dofs, :])
+    R_modes_pos = K_ind @ U_modes_pos - F_modes_pos
+    R_modes_neg = K_ind @ U_modes_neg - F_modes_neg
 
-    # Verify EVERY support reaction against independent CQC
+    # Verify EVERY support reaction against independent 3D coupled CQC (max over +/- e_acc)
     for s_env in res.support_reactions:
         b = node_idx[s_env.node_id] * 6
-        r_cqc = cqc_combine_matrix(R_modes[b : b + 6, :], rho_x, scale=scale_x)
+        r_pos = cqc_combine_matrix(R_modes_pos[b : b + 6, :], rho_x, scale=scale_x)
+        r_neg = cqc_combine_matrix(R_modes_neg[b : b + 6, :], rho_x, scale=scale_x)
+        r_cqc = np.maximum(r_pos, r_neg)
         assert abs(s_env.max_lrfd_pu_kn - round(float(r_cqc[1]), 2)) <= 0.05
         assert abs(s_env.max_lrfd_mux_knm - round(float(r_cqc[3]), 2)) <= 0.05
         assert abs(s_env.max_lrfd_muz_knm - round(float(r_cqc[5]), 2)) <= 0.05
-        assert abs(s_env.max_lrfd_v_kn - round(float(math.hypot(r_cqc[0], r_cqc[2])), 2)) <= 0.05
+        v_max_exp = max(math.hypot(r_pos[0], r_pos[2]), math.hypot(r_neg[0], r_neg[2]))
+        assert abs(s_env.max_lrfd_v_kn - round(float(v_max_exp), 2)) <= 0.05
 
-    # Verify EVERY column and beam member force against independent CQC
+    # Verify EVERY column and beam member force against independent 3D coupled CQC
     for m, dofs, T, k_loc in elems:
-        f_m = k_loc @ (T @ U_modes[dofs, :])
+        f_mp = k_loc @ (T @ U_modes_pos[dofs, :])
+        f_mn = k_loc @ (T @ U_modes_neg[dofs, :])
         if m.member_type == "column":
             c_env = res.column_envelopes[m.member_id]
-            pu_exp = float(cqc_combine_matrix(0.5 * (f_m[0, :] - f_m[6, :]), rho_x, scale=scale_x))
+            pu_exp = max(
+                float(cqc_combine_matrix(0.5 * (f_mp[0, :] - f_mp[6, :]), rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(0.5 * (f_mn[0, :] - f_mn[6, :]), rho_x, scale=scale_x)),
+            )
             mux_exp = max(
-                float(cqc_combine_matrix(f_m[5, :], rho_x, scale=scale_x)),
-                float(cqc_combine_matrix(f_m[11, :], rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(f_mp[5, :], rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(f_mp[11, :], rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(f_mn[5, :], rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(f_mn[11, :], rho_x, scale=scale_x)),
             )
             muy_exp = max(
-                float(cqc_combine_matrix(f_m[4, :], rho_x, scale=scale_x)),
-                float(cqc_combine_matrix(f_m[10, :], rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(f_mp[4, :], rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(f_mp[10, :], rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(f_mn[4, :], rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(f_mn[10, :], rho_x, scale=scale_x)),
             )
             vu_exp = max(
-                float(cqc_combine_matrix(np.hypot(f_m[1, :], f_m[2, :]), rho_x, scale=scale_x)),
-                float(cqc_combine_matrix(np.hypot(f_m[7, :], f_m[8, :]), rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(np.hypot(f_mp[1, :], f_mp[2, :]), rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(np.hypot(f_mp[7, :], f_mp[8, :]), rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(np.hypot(f_mn[1, :], f_mn[2, :]), rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(np.hypot(f_mn[7, :], f_mn[8, :]), rho_x, scale=scale_x)),
             )
             assert abs(c_env.pu_max_kn - pu_exp) <= max(0.05, 1e-3 * pu_exp)
             assert abs(c_env.mux_max_knm - mux_exp) <= max(0.05, 1e-3 * mux_exp)
@@ -625,11 +660,19 @@ def test_independent_numerical_rsa_member_forces_reactions_and_closely_spaced_mo
             assert abs(c_env.vu_max_kn - vu_exp) <= max(0.05, 1e-3 * vu_exp)
         else:
             b_env = res.beam_envelopes[m.member_id]
-            m1_exp = float(cqc_combine_matrix(f_m[5, :], rho_x, scale=scale_x))
-            m2_exp = float(cqc_combine_matrix(f_m[11, :], rho_x, scale=scale_x))
+            m1_exp = max(
+                float(cqc_combine_matrix(f_mp[5, :], rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(f_mn[5, :], rho_x, scale=scale_x)),
+            )
+            m2_exp = max(
+                float(cqc_combine_matrix(f_mp[11, :], rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(f_mn[11, :], rho_x, scale=scale_x)),
+            )
             v_exp = max(
-                float(cqc_combine_matrix(f_m[1, :], rho_x, scale=scale_x)),
-                float(cqc_combine_matrix(f_m[7, :], rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(f_mp[1, :], rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(f_mp[7, :], rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(f_mn[1, :], rho_x, scale=scale_x)),
+                float(cqc_combine_matrix(f_mn[7, :], rho_x, scale=scale_x)),
             )
             assert abs(b_env.mu_neg_start_knm - m1_exp) <= max(0.05, 1e-3 * m1_exp)
             assert abs(b_env.mu_neg_end_knm - m2_exp) <= max(0.05, 1e-3 * m2_exp)

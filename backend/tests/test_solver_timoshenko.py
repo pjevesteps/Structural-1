@@ -6,19 +6,31 @@ import math
 from pathlib import Path
 import sys
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.app.design.solver import _local_stiffness_12x12, _shear_areas_m2, solve_frame_dsm
+from backend.app.design.solver import (
+    _local_stiffness_12x12,
+    _shear_areas_m2,
+    compute_lateral_story_displacements,
+    solve_frame_dsm,
+)
+from backend.app.geometry.generator import generate_structural_model
+from backend.app.loads.engine import generate_loads
 from backend.app.models import (
     AnalyticalMember,
     AnalyticalNode,
     BeamDistributedLoad,
+    Column,
+    GridLine,
+    Grids,
     Level,
     LoadCombinationDef,
+    LoadGenerationOptions,
     LoadGenerationState,
     MaterialProperties,
     MemberPropertyAssignment,
@@ -27,11 +39,15 @@ from backend.app.models import (
     ProjectMaterialProperties,
     ProjectState,
     SectionDefinition,
+    SeismicParameters,
+    SeismicSummary,
     SizingOptions,
+    StorySeismicResult,
     StoryWindResult,
     StructuralModelState,
     WindSummary,
 )
+from backend.app.sizing.engine import auto_size_members
 
 
 def _make_stocky_cantilever(
@@ -294,3 +310,275 @@ def test_local_stiffness_symmetry_and_euler_bernoulli_reduction() -> None:
     # Timoshenko diagonal bending stiffness must be strictly softer than Euler-Bernoulli
     assert k_timo[1, 1] < k_eb_flag[1, 1]
     assert k_timo[2, 2] < k_eb_flag[2, 2]
+
+
+def test_circular_shear_area_and_lateral_displacement_stiffness() -> None:
+    """ENG-05: Circular sections use mean diameter for shear area and circular A/Iz/Iy/J in Rayleigh lateral drift."""
+    a_sy, a_sz = _shear_areas_m2(0.40, 0.60, "circular")
+    expected_area = math.pi * (0.50 ** 2) / 4.0
+    assert a_sy == pytest.approx(0.9 * expected_area, rel=1e-9)
+    assert a_sz == pytest.approx(0.9 * expected_area, rel=1e-9)
+
+    def _build_single_bay(shape: str) -> ProjectState:
+        p = ProjectState(
+            project_info=ProjectInfo(
+                project_id=f"CIRC-{shape.upper()}",
+                project_name=f"Circular {shape}",
+                materials=ProjectMaterialProperties(fc_mpa=28.0, fy_mpa=415.0, concrete_density_kn_m3=24.0),
+            ),
+            levels=[Level(id="1F", elevation_m=0.0), Level(id="ROOF", elevation_m=3.5)],
+            grids=Grids(
+                x_grids=[GridLine(label="A", coord_m=0.0), GridLine(label="B", coord_m=5.0)],
+                y_grids=[GridLine(label="1", coord_m=0.0), GridLine(label="2", coord_m=5.0)],
+            ),
+            columns=[
+                Column(id="C1", grid="A-1", x_m=0.0, y_m=0.0, width_mm=500.0, depth_mm=500.0),
+                Column(id="C2", grid="B-1", x_m=5.0, y_m=0.0, width_mm=500.0, depth_mm=500.0),
+                Column(id="C3", grid="A-2", x_m=0.0, y_m=5.0, width_mm=500.0, depth_mm=500.0),
+                Column(id="C4", grid="B-2", x_m=5.0, y_m=5.0, width_mm=500.0, depth_mm=500.0),
+            ],
+        )
+        p.structural_model = generate_structural_model(p)
+        p.member_sizing = auto_size_members(p)
+        for sec in p.member_sizing.sections:
+            if sec.category == "column":
+                sec.shape = shape
+                sec.width_mm = 500.0
+                sec.depth_mm = 500.0
+        p.load_generation = generate_loads(p)
+        return p
+
+    p_circ = _build_single_bay("circular")
+    p_rect = _build_single_bay("rectangular")
+    disp_circ = compute_lateral_story_displacements(p_circ, [("ROOF", 3.5, 100.0, 100.0)])
+    disp_rect = compute_lateral_story_displacements(p_rect, [("ROOF", 3.5, 100.0, 100.0)])
+    dx_circ_m, dz_circ_m = disp_circ["ROOF"]
+    dx_rect_m, _ = disp_rect["ROOF"]
+    # Circular I = pi*d^4/64 vs rectangular d^4/12 -> circular displacement is ~1.70x softer (not equal!)
+    assert dx_circ_m > dx_rect_m * 1.40
+    assert dz_circ_m > 0.0
+
+    # Must match solve_frame_dsm circular column stiffness when subjected to matching nodal lateral force
+    p_circ.load_generation.wind_summary = WindSummary(
+        stories=[StoryWindResult(floor_level="ROOF", elevation_m=3.5, kz=0.85, qz_kpa=1.0, fx_kn=100.0, fz_kn=0.0)]
+    )
+    p_circ.load_generation.beam_loads = []
+    res_dsm = solve_frame_dsm(p_circ)
+    roof_nids = [n.node_id for n in p_circ.structural_model.nodes if abs(n.y_m - 3.5) <= 0.1]
+    avg_dsm_m = sum(abs(res_dsm.case_displacements_mm["WX+"][nid][0]) / 1000.0 for nid in roof_nids) / len(roof_nids)
+    assert dx_circ_m == pytest.approx(avg_dsm_m, rel=5e-2)
+
+
+def test_dual_sign_accidental_torsion_mirrors_asymmetric_demands() -> None:
+    """ENG-06: Both +e_acc and -e_acc are evaluated internally regardless of which side is stiffer."""
+
+    def _run_eccentric(stiff_on_z0: bool) -> tuple[float, float]:
+        w_z0 = 600.0 if stiff_on_z0 else 300.0
+        w_z6 = 300.0 if stiff_on_z0 else 600.0
+        p = ProjectState(
+            project_info=ProjectInfo(
+                project_id="TORS-MIRROR",
+                project_name="Mirror",
+                materials=ProjectMaterialProperties(fc_mpa=28.0, fy_mpa=415.0, concrete_density_kn_m3=24.0),
+            ),
+            levels=[Level(id="1F", elevation_m=0.0), Level(id="ROOF", elevation_m=3.5)],
+            grids=Grids(
+                x_grids=[GridLine(label="A", coord_m=0.0), GridLine(label="B", coord_m=6.0)],
+                y_grids=[GridLine(label="1", coord_m=0.0), GridLine(label="2", coord_m=6.0)],
+            ),
+            columns=[
+                Column(id="C1", grid="A-1", x_m=0.0, y_m=0.0, width_mm=w_z0, depth_mm=w_z0),
+                Column(id="C2", grid="B-1", x_m=6.0, y_m=0.0, width_mm=w_z0, depth_mm=w_z0),
+                Column(id="C3", grid="A-2", x_m=0.0, y_m=6.0, width_mm=w_z6, depth_mm=w_z6),
+                Column(id="C4", grid="B-2", x_m=6.0, y_m=6.0, width_mm=w_z6, depth_mm=w_z6),
+            ],
+        )
+        p.structural_model = generate_structural_model(p)
+        p.member_sizing = auto_size_members(p)
+        p.member_sizing.sections.extend([
+            SectionDefinition(section_id="C_STIFF", label="600x600", category="column", width_mm=600, depth_mm=600),
+            SectionDefinition(section_id="C_FLEX", label="300x300", category="column", width_mm=300, depth_mm=300),
+        ])
+        node_by_id = {n.node_id: n for n in p.structural_model.nodes}
+        for asgn in p.member_sizing.member_assignments:
+            m = next(mm for mm in p.structural_model.members if mm.member_id == asgn.member_id)
+            if m.member_type == "column":
+                zc = node_by_id[m.start_node].z_m
+                is_stiff = (zc < 1.0) if stiff_on_z0 else (zc > 5.0)
+                asgn.section_id = "C_STIFF" if is_stiff else "C_FLEX"
+        p.load_generation = generate_loads(p)
+        p.load_generation.beam_loads = []
+        p.load_generation.wind_summary = None
+        p.load_generation.combinations = [
+            LoadCombinationDef(combo_id=1, name="1.0 EX+", design_basis="LRFD", factors={"EX+": 1.0})
+        ]
+        res = solve_frame_dsm(p)
+        max_col_mu = max(c.mux_max_knm for c in res.column_envelopes.values())
+        max_col_vu = max(c.vu_max_kn for c in res.column_envelopes.values())
+        return max_col_mu, max_col_vu
+
+    mu_a, vu_a = _run_eccentric(True)
+    mu_b, vu_b = _run_eccentric(False)
+    assert mu_a == pytest.approx(mu_b, rel=1e-4)
+    assert vu_a == pytest.approx(vu_b, rel=1e-4)
+
+
+def test_3d_coupled_rsa_torsional_coupling_vs_symmetric() -> None:
+    """ENG-07: Coupled 3D (UX, UZ, RY) condensation produces coupled torsional modal forces on eccentric 3D frames."""
+
+    def _build_2f(eccentric: bool) -> ProjectState:
+        w_z6 = 300.0 if eccentric else 600.0
+        p = ProjectState(
+            project_info=ProjectInfo(
+                project_id="RSA-3D",
+                project_name="3D RSA",
+                materials=ProjectMaterialProperties(fc_mpa=28.0, fy_mpa=415.0, concrete_density_kn_m3=24.0),
+            ),
+            levels=[Level(id="1F", elevation_m=0.0), Level(id="2F", elevation_m=3.5), Level(id="ROOF", elevation_m=7.0)],
+            grids=Grids(
+                x_grids=[GridLine(label="A", coord_m=0.0), GridLine(label="B", coord_m=6.0)],
+                y_grids=[GridLine(label="1", coord_m=0.0), GridLine(label="2", coord_m=6.0)],
+            ),
+            columns=[
+                Column(id="C1", grid="A-1", x_m=0.0, y_m=0.0, width_mm=600.0, depth_mm=600.0),
+                Column(id="C2", grid="B-1", x_m=6.0, y_m=0.0, width_mm=600.0, depth_mm=600.0),
+                Column(id="C3", grid="A-2", x_m=0.0, y_m=6.0, width_mm=w_z6, depth_mm=w_z6),
+                Column(id="C4", grid="B-2", x_m=6.0, y_m=6.0, width_mm=w_z6, depth_mm=w_z6),
+            ],
+        )
+        p.structural_model = generate_structural_model(p)
+        p.member_sizing = auto_size_members(p)
+        p.member_sizing.sections.extend([
+            SectionDefinition(section_id="C_STIFF", label="600x600", category="column", width_mm=600, depth_mm=600),
+            SectionDefinition(section_id="C_FLEX", label="300x300", category="column", width_mm=300, depth_mm=300),
+        ])
+        node_by_id = {n.node_id: n for n in p.structural_model.nodes}
+        for asgn in p.member_sizing.member_assignments:
+            m = next(mm for mm in p.structural_model.members if mm.member_id == asgn.member_id)
+            if m.member_type == "column":
+                if eccentric:
+                    asgn.section_id = "C_STIFF" if node_by_id[m.start_node].z_m < 1.0 else "C_FLEX"
+                else:
+                    asgn.section_id = "C_STIFF"
+        p.load_generation = generate_loads(p)
+        p.load_generation.seismic.use_response_spectrum = True
+        return p
+
+    p_sym = _build_2f(False)
+    p_ecc = _build_2f(True)
+    res_sym = solve_frame_dsm(p_sym)
+    res_ecc = solve_frame_dsm(p_ecc)
+
+    assert res_sym.response_spectrum_summary is not None
+    assert res_ecc.response_spectrum_summary is not None
+    assert len(res_ecc.response_spectrum_summary.modes_x) == 2
+    # Stiffer symmetric frame has shorter fundamental period than softer eccentric frame
+    assert res_ecc.response_spectrum_summary.modes_x[0].period_sec > res_sym.response_spectrum_summary.modes_x[0].period_sec
+
+    # Inspect modal payload directly via solver's 3D coupled RSA engine
+    from backend.app.design.response_spectrum import compute_response_spectrum_summary
+
+    nodes_e = sorted(p_ecc.structural_model.nodes, key=lambda n: n.node_id)
+    n_idx_e = {n.node_id: i for i, n in enumerate(nodes_e)}
+    from backend.app.design.solver import _rotation_matrix_3x3, _transform_12x12
+
+    n_dof = len(nodes_e) * 6
+    K_e = np.zeros((n_dof, n_dof), dtype=float)
+    mat = p_ecc.member_sizing.material
+    e_m = mat.ec_kn_m2
+    g_m = e_m / (2.0 * (1.0 + mat.poisson))
+    sec_by_id = {s.section_id: s for s in p_ecc.member_sizing.sections}
+    asgn_by_mid = {a.member_id: a for a in p_ecc.member_sizing.member_assignments}
+    node_by_id = {n.node_id: n for n in nodes_e}
+    for m in p_ecc.structural_model.members:
+        asgn = asgn_by_mid[m.member_id]
+        sec = sec_by_id[asgn.section_id]
+        b_m, h_m = sec.width_mm / 1000.0, sec.depth_mm / 1000.0
+        r3, L = _rotation_matrix_3x3(node_by_id[m.start_node], node_by_id[m.end_node], asgn.beta_angle_deg)
+        T = _transform_12x12(r3)
+        k_loc = _local_stiffness_12x12(
+            e_m, g_m, b_m * h_m, 0.141 * min(b_m, h_m) ** 4, h_m * (b_m ** 3) / 12.0, b_m * (h_m ** 3) / 12.0, L
+        )
+        dofs = list(range(n_idx_e[m.start_node] * 6, n_idx_e[m.start_node] * 6 + 6)) + list(
+            range(n_idx_e[m.end_node] * 6, n_idx_e[m.end_node] * 6 + 6)
+        )
+        K_e[np.ix_(dofs, dofs)] += T.T @ k_loc @ T
+    rest = {b + o for nd in nodes_e if nd.is_support for b in (n_idx_e[nd.node_id] * 6,) for o in range(6)}
+    free = [i for i in range(n_dof) if i not in rest]
+    _, _, payload_e = compute_response_spectrum_summary(
+        K_e[np.ix_(free, free)],
+        free,
+        n_dof,
+        nodes_e,
+        n_idx_e,
+        p_ecc.load_generation.seismic_summary,
+        p_ecc.load_generation.seismic,
+        return_modal_payload=True,
+    )
+    f3_x = payload_e["X"]["modal_story_forces_3d"]
+    assert f3_x.shape == (6, 2, 3)
+    # Torsional coupling under X excitation must produce significant My and cross-axis Fz modal forces
+    assert float(np.max(np.abs(f3_x[:, :, 2]))) > 1.0
+
+
+def test_pdelta_amplifies_wind_and_gravity_sway_equilibrium() -> None:
+    """Residual ENG-01: When use_pdelta=True, wind (WX+) and sway-asymmetric gravity (DL) undergo [K + K_G] amplification."""
+    p = ProjectState(
+        project_info=ProjectInfo(
+            project_id="PD-WIND-DL",
+            project_name="PDelta Wind DL",
+            materials=ProjectMaterialProperties(fc_mpa=28.0, fy_mpa=415.0, concrete_density_kn_m3=24.0),
+        ),
+        levels=[Level(id="1F", elevation_m=0.0), Level(id="ROOF", elevation_m=5.0)],
+        grids=Grids(
+            x_grids=[GridLine(label="A", coord_m=0.0), GridLine(label="B", coord_m=6.0)],
+            y_grids=[GridLine(label="1", coord_m=0.0), GridLine(label="2", coord_m=4.0)],
+        ),
+        columns=[
+            Column(id="C1", grid="A-1", x_m=0.0, y_m=0.0, width_mm=250.0, depth_mm=250.0),
+            Column(id="C2", grid="B-1", x_m=6.0, y_m=0.0, width_mm=450.0, depth_mm=450.0),
+            Column(id="C3", grid="A-2", x_m=0.0, y_m=4.0, width_mm=250.0, depth_mm=250.0),
+            Column(id="C4", grid="B-2", x_m=6.0, y_m=4.0, width_mm=450.0, depth_mm=450.0),
+        ],
+    )
+    p.structural_model = generate_structural_model(p)
+    p.member_sizing = auto_size_members(p)
+    p.member_sizing.sections.extend([
+        SectionDefinition(section_id="C_SLIM", label="250x250", category="column", width_mm=250, depth_mm=250),
+        SectionDefinition(section_id="C_BIG", label="450x450", category="column", width_mm=450, depth_mm=450),
+    ])
+    node_by_id = {n.node_id: n for n in p.structural_model.nodes}
+    for asgn in p.member_sizing.member_assignments:
+        m = next(mm for mm in p.structural_model.members if mm.member_id == asgn.member_id)
+        if m.member_type == "column":
+            asgn.section_id = "C_SLIM" if node_by_id[m.start_node].x_m < 1.0 else "C_BIG"
+    p.load_generation = generate_loads(p)
+    # Heavy gravity DL on beams to induce noticeable K_G softening
+    for bld in p.load_generation.beam_loads:
+        if bld.load_case == "DL":
+            bld.w1_kn_m -= 80.0
+            bld.w2_kn_m -= 80.0
+    p.load_generation.wind_summary = WindSummary(
+        stories=[StoryWindResult(floor_level="ROOF", elevation_m=5.0, kz=0.85, qz_kpa=1.0, fx_kn=120.0, fz_kn=0.0)]
+    )
+    p.load_generation.combinations = [
+        LoadCombinationDef(combo_id=1, name="1.2 DL + 1.0 WX+", design_basis="LRFD", factors={"DL": 1.2, "WX+": 1.0})
+    ]
+
+    p_lin = p.model_copy(deep=True)
+    p_lin.load_generation.seismic.use_pdelta = False
+    res_lin = solve_frame_dsm(p_lin)
+
+    p_pd = p.model_copy(deep=True)
+    p_pd.load_generation.seismic.use_pdelta = True
+    res_pd = solve_frame_dsm(p_pd)
+
+    roof_nid = next(n.node_id for n in p.structural_model.nodes if abs(n.y_m - 5.0) <= 0.1)
+    ux_wx_lin = abs(res_lin.case_displacements_mm["WX+"][roof_nid][0])
+    ux_wx_pd = abs(res_pd.case_displacements_mm["WX+"][roof_nid][0])
+    ux_dl_lin = abs(res_lin.case_displacements_mm["DL"][roof_nid][0])
+    ux_dl_pd = abs(res_pd.case_displacements_mm["DL"][roof_nid][0])
+    assert ux_wx_pd > ux_wx_lin * 1.01
+    assert ux_dl_pd > ux_dl_lin * 1.01
+    # Vertical equilibrium holds identically under P-Delta
+    assert abs(res_pd.primary_vertical_reactions_kn["DL"] - res_pd.primary_vertical_applied_kn["DL"]) < 0.05

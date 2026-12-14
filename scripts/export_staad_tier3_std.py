@@ -309,14 +309,24 @@ def _inject_spectrum_cqc(std_text: str, project: ProjectState) -> str:
     return "\n".join(out) + "\n"
 
 
-def _inject_ubc_accidental_torsion(std_text: str, acc: float = 0.05, dec: float = 1.0) -> str:
+def _inject_ubc_accidental_torsion(
+    std_text: str,
+    acc: float = 0.05,
+    dec: float = 1.0,
+    acc_z: float | None = None,
+    flip_z_sign: bool = False,
+) -> str:
     """
-    Append NSCP 2015 Sec. 208.5.6 5% accidental torsion (DEC 1.0 ACC ±0.05) to static UBC LOAD 1..4
-    lines, aligning the 3D right-hand torsion sign (r x F: EX± -> +My, EZ± -> -My) with solver.py
-    while keeping load IDs and LOAD COMB IDs unchanged for exact anl_parser parity.
+    Append NSCP 2015 Sec. 208.5.6 5% accidental torsion (DEC 1.0 ACC ±...) to static UBC LOAD 1..4
+    lines, aligning the 3D right-hand torsion sign with solver.py while keeping load IDs and
+    LOAD COMB IDs unchanged for exact anl_parser parity.
     """
-    acc_pos = f"{abs(acc):.2f}"
-    acc_neg = f"-{abs(acc):.2f}"
+    def _fmt_mag(val: float) -> str:
+        s = f"{abs(val):.4f}".rstrip("0").rstrip(".")
+        return s if s else "0"
+
+    acc_x_mag = _fmt_mag(acc)
+    acc_z_mag = _fmt_mag(acc_z if acc_z is not None else acc)
     out: list[str] = []
     for line in std_text.splitlines():
         m = re.match(r"^(\s*UBC\s+LOAD\s+([XZ])\s+([+-]?[0-9.]+)\s*)$", line, re.IGNORECASE)
@@ -324,9 +334,11 @@ def _inject_ubc_accidental_torsion(std_text: str, acc: float = 0.05, dec: float 
             direction = m.group(2).upper()
             val = float(m.group(3))
             if direction == "X":
-                acc_str = acc_pos if val >= 0.0 else acc_neg
+                acc_str = acc_x_mag if val >= 0.0 else f"-{acc_x_mag}"
+            elif flip_z_sign:
+                acc_str = acc_z_mag if val >= 0.0 else f"-{acc_z_mag}"
             else:
-                acc_str = acc_neg if val >= 0.0 else acc_pos
+                acc_str = f"-{acc_z_mag}" if val >= 0.0 else acc_z_mag
             out.append(f"{line.rstrip()} DEC {dec:.1f} ACC {acc_str}")
         else:
             out.append(line)
@@ -419,7 +431,7 @@ def _render_tier3_std_text(slug: str, project: ProjectState, use_rsa: bool = Fal
     if slug in ("13_setback_tower_5f", "14_hybrid_releases_cantilever_2f"):
         std_text = _strip_non_slab_diaphragms(std_text, project)
     if slug == "13_setback_tower_5f":
-        std_text = _inject_ubc_accidental_torsion(std_text, acc=0.05)
+        std_text = _inject_ubc_accidental_torsion(std_text, acc=0.05, acc_z=0.0608, flip_z_sign=True)
     return std_text
 
 

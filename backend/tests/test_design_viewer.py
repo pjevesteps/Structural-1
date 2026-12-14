@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 import docx
-import fitz
+import pymupdf
 from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -193,7 +193,7 @@ def test_pin_snapshot_embeds_in_docx_and_pdf_reports(tmp_path, monkeypatch):
 
     # Verify PDF embeds heading, title, and raster image
     pdf_bytes = build_calculation_report_pdf(reloaded)
-    pdf_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    pdf_doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     pdf_text = "\n".join(page.get_text() for page in pdf_doc)
     assert "Visual Design Verification & Utilization Maps" in pdf_text
     assert "2F Framing Plan" in pdf_text
@@ -248,7 +248,7 @@ def test_reorder_pinned_snapshots_persists_and_controls_docx_pdf_order(tmp_path,
     docx_txt = "\n".join(par.text for par in doc.paragraphs)
     assert docx_txt.index("Figure Gamma") < docx_txt.index("Figure Alpha") < docx_txt.index("Figure Beta")
 
-    pdf_doc = fitz.open(stream=build_calculation_report_pdf(reloaded), filetype="pdf")
+    pdf_doc = pymupdf.open(stream=build_calculation_report_pdf(reloaded), filetype="pdf")
     pdf_txt = "\n".join(page.get_text() for page in pdf_doc)
     pdf_doc.close()
     assert pdf_txt.index("Figure Gamma") < pdf_txt.index("Figure Alpha") < pdf_txt.index("Figure Beta")

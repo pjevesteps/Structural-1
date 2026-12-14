@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 import docx
-import fitz
+import pymupdf
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -108,7 +108,7 @@ def test_smrf_scwb_and_joint_shear_populated_and_in_reports():
     assert "NSCP Sec. 418 SMRF Joint" in full_docx_text
 
     pdf_bytes = build_calculation_report_pdf(p)
-    pdf_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    pdf_doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     full_pdf_text = "\n".join(page.get_text() for page in pdf_doc)
     assert "NSCP Sec. 418 SMRF Joint" in full_pdf_text
 
