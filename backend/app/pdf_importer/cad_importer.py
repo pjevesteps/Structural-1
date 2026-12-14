@@ -66,12 +66,15 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _detect_unit_and_scale(doc: ezdxf.document.Drawing) -> tuple[LengthUnit, float]:
+def _detect_unit_and_scale_with_warning(
+    doc: ezdxf.document.Drawing,
+) -> tuple[LengthUnit, float, str | None]:
     insunits = int(doc.header.get("$INSUNITS", 0) or 0)
     if insunits in _INSUNITS_MAP:
-        return _INSUNITS_MAP[insunits]
+        unit, scale = _INSUNITS_MAP[insunits]
+        return (unit, scale, None)
 
-    # Unitless DXF: infer scale from coordinate extents
+    # Unitless DXF ($INSUNITS == 0): never silently guess cm; flag ambiguous scale explicitly
     xs: list[float] = []
     ys: list[float] = []
     for ent in doc.modelspace():
@@ -89,10 +92,84 @@ def _detect_unit_and_scale(doc: ezdxf.document.Drawing) -> tuple[LengthUnit, flo
     if xs and ys:
         extent = max(max(xs) - min(xs), max(ys) - min(ys))
         if extent > 1000.0:
-            return ("mm", 0.001)
+            return (
+                "mm",
+                0.001,
+                f"DXF $INSUNITS is unset (unitless); inferred 'mm' from drawing extent ({extent:.1f} units). Verify scale or override via Set Unit.",
+            )
         if extent > 120.0:
-            return ("cm", 0.01)
-    return ("m", 1.0)
+            return (
+                "m",
+                1.0,
+                f"DXF $INSUNITS is unset (unitless) with ambiguous extent ({extent:.1f} units); defaulted to 'm' instead of guessing 'cm'. Verify scale or override via Set Unit.",
+            )
+    return (
+        "m",
+        1.0,
+        "DXF $INSUNITS is unset (unitless); defaulted to 'm'. Use Set Unit to override if needed.",
+    )
+
+
+def _detect_unit_and_scale(doc: ezdxf.document.Drawing) -> tuple[LengthUnit, float]:
+    unit, scale, _ = _detect_unit_and_scale_with_warning(doc)
+    return (unit, scale)
+
+
+def _tessellate_bulge_segment(
+    p1: tuple[float, float],
+    p2: tuple[float, float],
+    bulge: float,
+    chord_tol_m: float = 0.05,
+) -> list[tuple[float, float]]:
+    """Return interior tessellation vertices along the circular arc defined by DXF bulge."""
+    if abs(bulge) <= 1e-6:
+        return []
+    dx = p2[0] - p1[0]
+    dy = p2[1] - p1[1]
+    chord = math.hypot(dx, dy)
+    if chord <= 1e-6:
+        return []
+    theta = 4.0 * math.atan(bulge)
+    half_theta = 0.5 * theta
+    sin_half = abs(math.sin(half_theta))
+    if sin_half <= 1e-9:
+        return []
+    radius = chord / (2.0 * sin_half)
+    s_off = (chord * 0.5) * ((1.0 - bulge * bulge) / (2.0 * bulge))
+    nx, ny = -dy / chord, dx / chord
+    cx = 0.5 * (p1[0] + p2[0]) + s_off * nx
+    cy = 0.5 * (p1[1] + p2[1]) + s_off * ny
+    ang1 = math.atan2(p1[1] - cy, p1[0] - cx)
+    max_dphi = 2.0 * math.sqrt(max(2.0 * chord_tol_m / max(radius, chord_tol_m), 1e-4))
+    n_steps = max(4, min(64, int(math.ceil(abs(theta) / max(0.08, max_dphi)))))
+    return [
+        (
+            cx + radius * math.cos(ang1 + (i / n_steps) * theta),
+            cy + radius * math.sin(ang1 + (i / n_steps) * theta),
+        )
+        for i in range(1, n_steps)
+    ]
+
+
+def _expand_bulge_polyline(
+    pts_xyb: list[tuple[float, float, float]],
+    closed: bool,
+) -> list[tuple[float, float]]:
+    """Expand (x, y, bulge) vertices into tessellated polyline vertices."""
+    n = len(pts_xyb)
+    if n < 2:
+        return [(p[0], p[1]) for p in pts_xyb]
+    out: list[tuple[float, float]] = []
+    seg_count = n if closed else (n - 1)
+    for i in range(seg_count):
+        x1, y1, b1 = pts_xyb[i]
+        x2, y2, _ = pts_xyb[(i + 1) % n]
+        out.append((x1, y1))
+        if abs(b1) > 1e-6:
+            out.extend(_tessellate_bulge_segment((x1, y1), (x2, y2), b1))
+    if not closed:
+        out.append((pts_xyb[-1][0], pts_xyb[-1][1]))
+    return out
 
 
 def _detect_unit_scale_to_m(doc: ezdxf.document.Drawing) -> float:
@@ -246,30 +323,59 @@ def _parse_dxf_document(
             if math.hypot(p2[0] - p1[0], p2[1] - p1[1]) > 1e-4:
                 lines_m.append({"p1": p1, "p2": p2, "layer": layer, "layer_up": layer_up, "dashed": dashed})
         elif et == "LWPOLYLINE":
-            pts = [(px * u2m, py * u2m) for px, py in ent.get_points("xy")]
-            if len(pts) >= 2:
-                is_closed = bool(ent.closed) or (
-                    len(pts) >= 4 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 0.02
+            raw_xyb = [(px * u2m, py * u2m, float(b)) for px, py, b in ent.get_points("xyb")]
+            if len(raw_xyb) >= 2:
+                raw_closed = bool(ent.closed) or (
+                    len(raw_xyb) >= 4
+                    and math.hypot(raw_xyb[0][0] - raw_xyb[-1][0], raw_xyb[0][1] - raw_xyb[-1][1]) < 0.02
                 )
-                clean_pts = pts[:-1] if (len(pts) >= 4 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 0.02) else pts
-                if len(clean_pts) == 2 and not is_closed:
-                    lines_m.append({"p1": clean_pts[0], "p2": clean_pts[1], "layer": layer, "layer_up": layer_up, "dashed": dashed})
-                elif len(clean_pts) >= 3:
-                    polys_m.append({"pts": clean_pts, "closed": is_closed, "layer": layer, "layer_up": layer_up, "hatched": False})
+                clean_xyb = (
+                    raw_xyb[:-1]
+                    if (
+                        len(raw_xyb) >= 4
+                        and math.hypot(raw_xyb[0][0] - raw_xyb[-1][0], raw_xyb[0][1] - raw_xyb[-1][1]) < 0.02
+                    )
+                    else raw_xyb
+                )
+                has_bulge = any(abs(item[2]) > 1e-6 for item in clean_xyb)
+                if has_bulge:
+                    pts = _expand_bulge_polyline(clean_xyb, closed=raw_closed)
+                else:
+                    pts = [(item[0], item[1]) for item in clean_xyb]
+                if len(pts) == 2 and not raw_closed:
+                    lines_m.append({"p1": pts[0], "p2": pts[1], "layer": layer, "layer_up": layer_up, "dashed": dashed})
+                elif len(pts) >= 3:
+                    polys_m.append({"pts": pts, "closed": raw_closed, "layer": layer, "layer_up": layer_up, "hatched": False})
         elif et == "POLYLINE":
             try:
-                pts = [(v.dxf.location.x * u2m, v.dxf.location.y * u2m) for v in ent.vertices]
+                raw_xyb = [
+                    (v.dxf.location.x * u2m, v.dxf.location.y * u2m, float(getattr(v.dxf, "bulge", 0.0) or 0.0))
+                    for v in ent.vertices
+                ]
             except Exception:
-                pts = []
-            if len(pts) >= 2:
-                is_closed = bool(getattr(ent, "is_closed", False)) or (
-                    len(pts) >= 4 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 0.02
+                raw_xyb = []
+            if len(raw_xyb) >= 2:
+                raw_closed = bool(getattr(ent, "is_closed", False)) or (
+                    len(raw_xyb) >= 4
+                    and math.hypot(raw_xyb[0][0] - raw_xyb[-1][0], raw_xyb[0][1] - raw_xyb[-1][1]) < 0.02
                 )
-                clean_pts = pts[:-1] if (len(pts) >= 4 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 0.02) else pts
-                if len(clean_pts) == 2 and not is_closed:
-                    lines_m.append({"p1": clean_pts[0], "p2": clean_pts[1], "layer": layer, "layer_up": layer_up, "dashed": dashed})
-                elif len(clean_pts) >= 3:
-                    polys_m.append({"pts": clean_pts, "closed": is_closed, "layer": layer, "layer_up": layer_up, "hatched": False})
+                clean_xyb = (
+                    raw_xyb[:-1]
+                    if (
+                        len(raw_xyb) >= 4
+                        and math.hypot(raw_xyb[0][0] - raw_xyb[-1][0], raw_xyb[0][1] - raw_xyb[-1][1]) < 0.02
+                    )
+                    else raw_xyb
+                )
+                has_bulge = any(abs(item[2]) > 1e-6 for item in clean_xyb)
+                if has_bulge:
+                    pts = _expand_bulge_polyline(clean_xyb, closed=raw_closed)
+                else:
+                    pts = [(item[0], item[1]) for item in clean_xyb]
+                if len(pts) == 2 and not raw_closed:
+                    lines_m.append({"p1": pts[0], "p2": pts[1], "layer": layer, "layer_up": layer_up, "dashed": dashed})
+                elif len(pts) >= 3:
+                    polys_m.append({"pts": pts, "closed": raw_closed, "layer": layer, "layer_up": layer_up, "hatched": False})
         elif et == "ARC":
             try:
                 pts = [(pt.x * u2m, pt.y * u2m) for pt in ent.flattening(max(0.05 / max(u2m, 1e-6), 1e-3))]
@@ -546,7 +652,7 @@ def upload_cad_plan(project_id: str, filename: str, raw_bytes: bytes) -> ImportD
     except Exception as exc:
         raise ValueError(f"Could not parse DXF file: {exc}") from exc
 
-    detected_unit, u2m = _detect_unit_and_scale(doc)
+    detected_unit, u2m, unit_warning = _detect_unit_and_scale_with_warning(doc)
     full_bounds_m, all_lines_m, all_polys_m, all_circles_m, all_texts_m, cad_layers = _parse_dxf_document(doc, u2m)
     selected_set = {ly.name for ly in cad_layers if ly.selected}
     lines_m, polys_m, circles_m, texts_m = _filter_primitives_by_layers(
@@ -904,6 +1010,7 @@ def upload_cad_plan(project_id: str, filename: str, raw_bytes: bytes) -> ImportD
         openings=opening_cands,
         cad_layers=cad_layers,
         detected_cad_unit=detected_unit,
+        import_warnings=[unit_warning] if unit_warning else [],
     )
 
     pdf_service._save_state(state)

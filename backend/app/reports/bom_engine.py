@@ -250,20 +250,37 @@ def compute_bom_summary(
     slab_count = 0
     slab_vol = 0.0
     slab_fw = 0.0
-    active_slabs: list[tuple[float, float]] = []  # (net_area_sqm, thickness_mm)
+    active_slabs: list[tuple[str, float, float]] = []  # (panel_id, net_area_sqm, thickness_mm)
+    slab_design_by_pid = {sd.panel_id: sd for sd in (ad.slab_designs or [])}
+    seen_slab_pids: set[str] = set()
     for panel in sm.slab_panels:
         if panel.slab_action == "void" or panel.net_area_sqm <= 0.0:
             continue
         sa = slab_asgn_by_pid.get(panel.panel_id)
-        t_mm = sa.thickness_mm if sa is not None else 125.0
+        sd = slab_design_by_pid.get(panel.panel_id)
+        t_mm = sd.thickness_mm if sd is not None else (sa.thickness_mm if sa is not None else 125.0)
         if t_mm <= 0.0:
             continue
+        seen_slab_pids.add(panel.panel_id)
         slab_count += 1
         slab_vol += panel.net_area_sqm * (t_mm / 1000.0)
         elev = level_elev_by_id.get(panel.floor_level, base_elev + 1.0)
         if elev > base_elev + 0.05:
             slab_fw += panel.net_area_sqm
-        active_slabs.append((panel.net_area_sqm, t_mm))
+        active_slabs.append((panel.panel_id, panel.net_area_sqm, t_mm))
+    for sd in ad.slab_designs or []:
+        if sd.panel_id in seen_slab_pids:
+            continue
+        area_sqm = max(0.0, float(sd.lx_m) * float(sd.ly_m))
+        if area_sqm <= 0.0 or sd.thickness_mm <= 0.0:
+            continue
+        seen_slab_pids.add(sd.panel_id)
+        slab_count += 1
+        slab_vol += area_sqm * (sd.thickness_mm / 1000.0)
+        elev = level_elev_by_id.get(sd.floor_level, base_elev + 1.0)
+        if elev > base_elev + 0.05:
+            slab_fw += area_sqm
+        active_slabs.append((sd.panel_id, area_sqm, sd.thickness_mm))
 
     concrete_rows = [
         ConcreteQuantityRow(
@@ -524,16 +541,28 @@ def compute_bom_summary(
             n_m = max(2, int(math.ceil(perp_span / (max(s_m_mm, 75.0) / 1000.0))) + 1)
             _add_bar(d_m, n_m * cut_len)
 
-    # 2d. RC Slabs (2-way bottom mat + top negative strips, min 0.0018*t or 10mm @ 200mm o.c.)
-    for area_sqm, t_mm in active_slabs:
-        dia_slab = 12 if t_mm >= 175.0 else 10
-        bar_area = math.pi * (dia_slab ** 2) / 4.0
-        as_min_per_m = 0.0018 * 1000.0 * t_mm
-        s_req_mm = (bar_area / max(as_min_per_m, 1e-6)) * 1000.0
-        s_mm = max(100.0, min(200.0, math.floor(s_req_mm / 25.0) * 25.0))
-        # 2 orthogonal directions * 1.5 layers (full bottom mat + 50% top support strips)
-        bars_per_m_both_ways = 2.0 * 1.5 * (1000.0 / s_mm)
-        _add_bar(dia_slab, area_sqm * bars_per_m_both_ways)
+    # 2d. RC Slabs (scheduled strips from ad.slab_designs when available; shrinkage fallback otherwise)
+    for panel_id, area_sqm, t_mm in active_slabs:
+        sd = slab_design_by_pid.get(panel_id)
+        if sd is not None:
+            for callout, weight in (
+                (sd.short_span_pos, 1.0),
+                (sd.short_span_cont_neg, 0.25),
+                (sd.short_span_disc_neg, 0.25),
+                (sd.long_span_pos, 1.0),
+                (sd.long_span_neg, 0.50),
+            ):
+                d_s, s_s_mm = parse_spacing_callout(callout, 10, 200.0)
+                _add_bar(d_s, weight * area_sqm * (1000.0 / max(s_s_mm, 75.0)))
+        else:
+            dia_slab = 12 if t_mm >= 175.0 else 10
+            bar_area = math.pi * (dia_slab ** 2) / 4.0
+            as_min_per_m = 0.0018 * 1000.0 * t_mm
+            s_req_mm = (bar_area / max(as_min_per_m, 1e-6)) * 1000.0
+            s_mm = max(100.0, min(200.0, math.floor(s_req_mm / 25.0) * 25.0))
+            # 2 orthogonal directions * 1.5 layers (full bottom mat + 50% top support strips)
+            bars_per_m_both_ways = 2.0 * 1.5 * (1000.0 / s_mm)
+            _add_bar(dia_slab, area_sqm * bars_per_m_both_ways)
 
     # 2e. Optional Pass C-2 Secondary RC Elements Rebar (only when configured)
     if ad.retaining_wall_designs:
@@ -595,21 +624,32 @@ def compute_bom_summary(
     total_tie_wire_kg = round(total_rebar_kg * (bom_params.tie_wire_pct_of_rebar / 100.0), 2)
 
     # ------------------------------------------------------------------
-    # 3. CHB Masonry Wall Area (from Module 05 wall line loads)
+    # 3. CHB Masonry Wall Area (explicit chb_walls with heights/openings + untagged wall loads)
     # ------------------------------------------------------------------
     total_chb_area = 0.0
-    if bom_params.include_chb_masonry and lg.beam_loads:
-        wall_mids = {
-            bl.member_id
-            for bl in lg.beam_loads
-            if "wall" in (bl.source or "").lower()
-        }
-        for mid in sorted(wall_mids):
-            mem = member_by_id.get(mid)
-            if mem is None or mem.length_m <= 0.0:
-                continue
-            h_story = story_h_by_lvl.get(mem.floor_level, typical_h)
-            total_chb_area += mem.length_m * h_story
+    if bom_params.include_chb_masonry:
+        explicit_chb_levels: set[str] = set()
+        for w in project.chb_walls or []:
+            length_m = math.hypot(float(w.end_m[0]) - float(w.start_m[0]), float(w.end_m[1]) - float(w.start_m[1]))
+            net_ratio = max(0.0, 1.0 - float(w.opening_deduction_ratio))
+            total_chb_area += length_m * float(w.height_m) * net_ratio
+            if w.floor_level:
+                explicit_chb_levels.add(w.floor_level)
+        if lg.beam_loads:
+            wall_mids = {
+                bl.member_id
+                for bl in lg.beam_loads
+                if "wall" in (bl.source or "").lower()
+                and not (bl.source or "").lower().startswith("chb_wall_")
+            }
+            for mid in sorted(wall_mids):
+                mem = member_by_id.get(mid)
+                if mem is None or mem.length_m <= 0.0:
+                    continue
+                if mem.floor_level in explicit_chb_levels:
+                    continue
+                h_story = story_h_by_lvl.get(mem.floor_level, typical_h)
+                total_chb_area += mem.length_m * h_story
     total_chb_area = round(total_chb_area, 2)
 
     # ------------------------------------------------------------------

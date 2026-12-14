@@ -1136,24 +1136,22 @@ def build_elevation_regions(
 
 
 
-def estimate_raster_skew_deg(png_path: Path, max_skew_deg: float = 5.0) -> float:
+def estimate_raster_skew_deg_from_array(img: np.ndarray | None, max_skew_deg: float = 5.0) -> float:
     """
     Estimate dominant page skew angle in degrees within [-max_skew_deg, +max_skew_deg]
-    for scanned/raster plans using Canny + probabilistic Hough line segments.
-    Returns 0.0 if the page is unskewed (< 0.15 deg) or has insufficient linear structure.
+    from a grayscale numpy image array using Canny + probabilistic Hough line segments.
+    Returns 0.0 if the image is unskewed (< 0.15 deg) or has insufficient linear structure.
     """
-    if not png_path.exists():
-        return 0.0
-    img = cv2.imread(str(png_path), cv2.IMREAD_GRAYSCALE)
     if img is None or img.size == 0:
         return 0.0
-    h, w = img.shape[:2]
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+    h, w = gray.shape[:2]
     # Downscale very large scans for fast skew estimation
     scale = min(1.0, 1400.0 / max(h, w, 1))
     if scale < 1.0:
-        img = cv2.resize(img, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
-    edges = cv2.Canny(img, 50, 150, apertureSize=3)
-    min_len = max(40, int(min(img.shape[:2]) * 0.08))
+        gray = cv2.resize(gray, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+    edges = cv2.Canny(gray, 50, 150, apertureSize=3)
+    min_len = max(40, int(min(gray.shape[:2]) * 0.08))
     lines = cv2.HoughLinesP(edges, 1, np.pi / 360.0, threshold=60, minLineLength=min_len, maxLineGap=12)
     if lines is None or len(lines) < 4:
         return 0.0
@@ -1166,7 +1164,7 @@ def estimate_raster_skew_deg(png_path: Path, max_skew_deg: float = 5.0) -> float
         if length < min_len:
             continue
         ang = float(np.degrees(np.arctan2(dy, dx)))
-        # Normalize near-horizontal to [-45, 45] and near-vertical to [-45, 45]
+        # Normalize near-horizontal and near-vertical segments to [-45, 45]
         if -45.0 <= ang <= 45.0:
             dev = ang
         elif ang > 45.0:
@@ -1193,6 +1191,35 @@ def estimate_raster_skew_deg(png_path: Path, max_skew_deg: float = 5.0) -> float
     if abs(median_deg) < 0.15:
         return 0.0
     return round(max(-max_skew_deg, min(max_skew_deg, median_deg)), 2)
+
+
+def estimate_raster_skew_deg(png_path: Path, max_skew_deg: float = 5.0) -> float:
+    """
+    Estimate dominant page skew angle in degrees within [-max_skew_deg, +max_skew_deg]
+    for scanned/raster plans using Canny + probabilistic Hough line segments.
+    Returns 0.0 if the page is unskewed (< 0.15 deg) or has insufficient linear structure.
+    """
+    if not png_path.exists():
+        return 0.0
+    img = cv2.imread(str(png_path), cv2.IMREAD_GRAYSCALE)
+    return estimate_raster_skew_deg_from_array(img, max_skew_deg=max_skew_deg)
+
+
+def deskew_image_array(img: np.ndarray, skew_deg: float) -> np.ndarray:
+    """Apply affine rotation deskew via cv2.warpAffine when |skew_deg| > 0.2 deg."""
+    if img is None or img.size == 0 or abs(float(skew_deg)) <= 0.2:
+        return img
+    h, w = img.shape[:2]
+    mat = cv2.getRotationMatrix2D((w * 0.5, h * 0.5), float(skew_deg), 1.0)
+    border_val: int | tuple[int, int, int] = 255 if img.ndim == 2 else (255, 255, 255)
+    return cv2.warpAffine(
+        img,
+        mat,
+        (w, h),
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=border_val,
+    )
 
 
 def inspect_and_render_pdf(
@@ -1234,6 +1261,11 @@ def inspect_and_render_pdf(
             image_filename = f"page_{page_number:03d}.png"
             png_path = pages_dir / image_filename
             pix.save(str(png_path))
+            skew_deg = estimate_raster_skew_deg(png_path) if classification in ("scanned", "hybrid") else 0.0
+            if abs(skew_deg) > 0.2:
+                raw_bgr = cv2.imread(str(png_path), cv2.IMREAD_COLOR)
+                if raw_bgr is not None and raw_bgr.size > 0:
+                    cv2.imwrite(str(png_path), deskew_image_array(raw_bgr, skew_deg))
 
             width_px = int(pix.width)
             height_px = int(pix.height)
@@ -1288,7 +1320,7 @@ def inspect_and_render_pdf(
                     sheet_title=sheet_title,
                     sheet_type=sheet_type,
                     viewport_count=viewport_count,
-                    skew_deg=estimate_raster_skew_deg(png_path) if classification in ("scanned", "hybrid") else 0.0,
+                    skew_deg=skew_deg,
                 )
             )
         if project_levels:

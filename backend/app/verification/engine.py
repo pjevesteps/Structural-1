@@ -85,7 +85,8 @@ from ..storage import get_data_dir
 
 APP_VERSION = "1.2.0"
 SUITE_VERSION = "1.2.0"
-MIN_REQUIRED_BENCHMARKS = 15
+MIN_REQUIRED_BENCHMARKS = 18
+REQUIRED_GATE_IDS = frozenset({"VV-09", "VV-10", "VV-16", "VV-17", "VV-18"})
 HISTORY_MAX_ENTRIES = 25
 
 
@@ -794,6 +795,169 @@ def _vv15_atomic_persistence_integrity() -> dict[str, Any]:
     )
 
 
+def _vv16_non_diaphragm_tributary_and_dual_eacc() -> dict[str, Any]:
+    """Verify non-diaphragm tributary-mass seismic distribution and dual-sign +/- e_acc torsional envelope."""
+    n1 = AnalyticalNode(node_id=1, x_m=0.0, y_m=0.0, z_m=0.0, floor_level="BASE", is_support=True, support_type="FIXED")
+    n2 = AnalyticalNode(node_id=2, x_m=6.0, y_m=0.0, z_m=0.0, floor_level="BASE", is_support=True, support_type="FIXED")
+    n3 = AnalyticalNode(node_id=3, x_m=0.0, y_m=0.0, z_m=6.0, floor_level="BASE", is_support=True, support_type="FIXED")
+    n4 = AnalyticalNode(node_id=4, x_m=6.0, y_m=0.0, z_m=6.0, floor_level="BASE", is_support=True, support_type="FIXED")
+    n5 = AnalyticalNode(node_id=5, x_m=0.0, y_m=3.5, z_m=0.0, floor_level="ROOF")
+    n6 = AnalyticalNode(node_id=6, x_m=6.0, y_m=3.5, z_m=0.0, floor_level="ROOF")
+    n7 = AnalyticalNode(node_id=7, x_m=0.0, y_m=3.5, z_m=6.0, floor_level="ROOF")
+    n8 = AnalyticalNode(node_id=8, x_m=6.0, y_m=3.5, z_m=6.0, floor_level="ROOF")
+    members = [
+        AnalyticalMember(member_id=1, member_type="column", start_node=1, end_node=5, floor_level="ROOF", length_m=3.5),
+        AnalyticalMember(member_id=2, member_type="column", start_node=2, end_node=6, floor_level="ROOF", length_m=3.5),
+        AnalyticalMember(member_id=3, member_type="column", start_node=3, end_node=7, floor_level="ROOF", length_m=3.5),
+        AnalyticalMember(member_id=4, member_type="column", start_node=4, end_node=8, floor_level="ROOF", length_m=3.5),
+        AnalyticalMember(member_id=5, member_type="primary_beam", start_node=5, end_node=6, floor_level="ROOF", length_m=6.0),
+        AnalyticalMember(member_id=6, member_type="primary_beam", start_node=7, end_node=8, floor_level="ROOF", length_m=6.0),
+    ]
+    p = ProjectState(
+        project_info=_pi("VV-NON-DIA", "Non-Diaphragm Dual e_acc"),
+        levels=[Level(id="BASE", elevation_m=0.0), Level(id="ROOF", elevation_m=3.5)],
+        columns=[],
+        structural_model=StructuralModelState(nodes=[n1, n2, n3, n4, n5, n6, n7, n8], members=members, slab_panels=[]),
+        member_sizing=MemberSizingState(
+            material=MaterialProperties(fc_mpa=28.0, fy_main_mpa=415.0, density_kn_m3=1e-6),
+            sections=[
+                SectionDefinition(section_id="C_STF", label="500x500", category="column", width_mm=500.0, depth_mm=500.0),
+                SectionDefinition(section_id="C_FLX", label="300x300", category="column", width_mm=300.0, depth_mm=300.0),
+                SectionDefinition(section_id="BM", label="300x500", category="primary_beam", width_mm=300.0, depth_mm=500.0),
+            ],
+            member_assignments=[
+                MemberPropertyAssignment(member_id=1, section_id="C_STF"),
+                MemberPropertyAssignment(member_id=2, section_id="C_STF"),
+                MemberPropertyAssignment(member_id=3, section_id="C_FLX"),
+                MemberPropertyAssignment(member_id=4, section_id="C_FLX"),
+                MemberPropertyAssignment(member_id=5, section_id="BM"),
+                MemberPropertyAssignment(member_id=6, section_id="BM"),
+            ],
+        ),
+        load_generation=LoadGenerationState(
+            generated_at="2026-01-01T00:00:00Z",
+            beam_loads=[
+                BeamDistributedLoad(member_id=5, load_case="DL", load_shape="UNI", w1_kn_m=-40.0, w2_kn_m=-40.0, source="vv16_gravity"),
+                BeamDistributedLoad(member_id=6, load_case="DL", load_shape="UNI", w1_kn_m=-10.0, w2_kn_m=-10.0, source="vv16_gravity"),
+            ],
+            seismic_summary=SeismicSummary(
+                v_design_x_kn=100.0,
+                v_design_z_kn=0.0,
+                stories=[
+                    StorySeismicResult(
+                        floor_level="ROOF",
+                        elevation_m=3.5,
+                        weight_kn=300.0,
+                        fx_kn=100.0,
+                        fz_kn=0.0,
+                        cumulative_shear_x_kn=100.0,
+                        cumulative_shear_z_kn=0.0,
+                    )
+                ],
+            ),
+            combinations=[LoadCombinationDef(combo_id=1, name="1.0 EX+", design_basis="LRFD", factors={"EX+": 1.0})],
+        ),
+    )
+    res = solve_frame_dsm(p)
+    ax_x = res.torsional_ax_by_floor.get("ROOF", {}).get("ax_x", 1.0)
+    couple = ax_x * 5.0
+    v_a = res.column_envelopes[1].vu_max_kn + res.column_envelopes[2].vu_max_kn
+    v_b = res.column_envelopes[3].vu_max_kn + res.column_envelopes[4].vu_max_kn
+    target_a = 80.0 + couple
+    ok = math.isclose(v_a, target_a, rel_tol=1e-2) and math.isclose(v_b, 20.0 + couple, rel_tol=1e-2)
+    return _result(
+        "VV-16",
+        "3D DSM Solver",
+        "Non-Diaphragm Tributary Seismic Share & Dual-Sign +/- e_acc",
+        "NSCP 2015 Sec. 208.5.6",
+        target_a,
+        v_a,
+        "kN",
+        1.0,
+        ok,
+        f"Heavy frame Vu={v_a:.2f} kN (expected {target_a:.2f}), Light frame Vu={v_b:.2f} kN.",
+    )
+
+
+def _vv17_rsa_3d_coupled_torsion() -> dict[str, Any]:
+    """Verify 3D coupled (UX, UZ, RY) RSA Guyan condensation & >=99% orthogonal mass participation."""
+    p = _make_portal_project(span_x=6.0, span_z=5.0, height_m=3.5, n_storeys=2, use_rsa=True)
+    p.member_sizing.sections.extend([
+        SectionDefinition(section_id="C_STF", label="600x600", category="column", width_mm=600.0, depth_mm=600.0),
+        SectionDefinition(section_id="C_FLX", label="300x300", category="column", width_mm=300.0, depth_mm=300.0),
+    ])
+    nbyid = {n.node_id: n for n in p.structural_model.nodes}
+    for asgn in p.member_sizing.member_assignments:
+        mem = next(mm for mm in p.structural_model.members if mm.member_id == asgn.member_id)
+        if mem.member_type == "column":
+            asgn.section_id = "C_STF" if nbyid[mem.start_node].z_m < 1.0 else "C_FLX"
+    p.load_generation = generate_loads(p)
+    p.load_generation.seismic.use_response_spectrum = True
+    res = solve_frame_dsm(p)
+    rsa = res.response_spectrum_summary
+    mass_x = rsa.total_mass_participation_x_pct if rsa else 0.0
+    mass_z = rsa.total_mass_participation_z_pct if rsa else 0.0
+    ok = (
+        rsa is not None
+        and rsa.active
+        and len(rsa.modes_x) == 2
+        and len(rsa.modes_z) == 2
+        and mass_x >= 99.0
+        and mass_z >= 99.0
+        and res.solver_stability_status == "STABLE"
+    )
+    return _result(
+        "VV-17",
+        "Seismic Dynamic",
+        "Coupled 3D (UX, UZ, RY) Guyan RSA Condensation",
+        "NSCP 2015 Sec. 208.5.3",
+        100.0,
+        min(mass_x, mass_z),
+        "%",
+        1.0,
+        ok,
+        f"3D coupled RSA mass participation X={mass_x:.2f}%, Z={mass_z:.2f}%.",
+    )
+
+
+def _vv18_importer_deskew_and_dxf_bulge() -> dict[str, Any]:
+    """Verify raster OpenCV deskew, explicit unitless DXF scale warning, and LWPOLYLINE arc bulge tessellation."""
+    import cv2
+    import ezdxf
+    from ..pdf_importer.cad_importer import _detect_unit_and_scale_with_warning, _parse_dxf_document
+    from ..pdf_importer.inspector import deskew_image_array, estimate_raster_skew_deg_from_array
+
+    canvas = np.full((480, 480), 255, dtype=np.uint8)
+    for y_row in range(80, 401, 40):
+        cv2.line(canvas, (60, y_row), (420, y_row), 0, 2)
+    rot_m = cv2.getRotationMatrix2D((240.0, 240.0), -2.5, 1.0)
+    tilted = cv2.warpAffine(canvas, rot_m, (480, 480), borderMode=cv2.BORDER_CONSTANT, borderValue=255)
+    est = estimate_raster_skew_deg_from_array(tilted)
+    deskewed = deskew_image_array(tilted, est)
+    residual = abs(estimate_raster_skew_deg_from_array(deskewed))
+
+    doc = ezdxf.new("R2010")
+    doc.header["$INSUNITS"] = 0
+    msp = doc.modelspace()
+    msp.add_line((0.0, 0.0), (250.0, 0.0))
+    msp.add_lwpolyline([(0.0, 0.0, 0.0, 0.0, 0.5), (100.0, 0.0, 0.0, 0.0, 0.0), (100.0, 50.0, 0.0, 0.0, 0.0)])
+    unit, _, warn = _detect_unit_and_scale_with_warning(doc)
+    _, _, polys_m, _, _, _ = _parse_dxf_document(doc, 1.0)
+    ok = abs(est - 2.5) <= 0.4 and residual <= 0.25 and unit == "m" and bool(warn) and bool(polys_m) and len(polys_m[0]["pts"]) >= 5
+    return _result(
+        "VV-18",
+        "CAD / PDF Importer",
+        "Raster Affine Deskew & DXF Unitless / Arc Bulge Guard",
+        "Importer V&V Gate",
+        0.0,
+        residual,
+        "deg",
+        0.25,
+        ok,
+        f"Detected skew={est:.2f} deg -> residual={residual:.2f} deg; DXF unit={unit}, tessellated pts={len(polys_m[0]['pts']) if polys_m else 0}.",
+    )
+
+
 _BENCHMARK_RUNNERS: list[tuple[str, str, str, str, Callable[[], dict[str, Any]]]] = [
     ("VV-01", "3D DSM Solver", "Fixed-Fixed Beam UDL (M-, M+, V)", "Hibbeler / Euler-Bernoulli", _vv01_fixed_fixed_beam),
     ("VV-02", "3D DSM Solver", "Cantilever Beam UDL (M_root, V_root)", "Hibbeler / Statics", _vv02_cantilever_beam),
@@ -810,6 +974,9 @@ _BENCHMARK_RUNNERS: list[tuple[str, str, str, str, Callable[[], dict[str, Any]]]
     ("VV-13", "Foundation", "Spread Footing Bearing & Two-Way Punching Shear", "NSCP 2015 Sec. 413 / 422.6", _vv13_spread_footing_bearing_and_punching),
     ("VV-14", "Geotechnical", "Retaining Wall Rankine Ka & Mononobe-Okabe Kae", "Rankine / NSCP Sec. 304", _vv14_retaining_wall_rankine_mo),
     ("VV-15", "Production Reliability", "Atomic Write-Temp-Replace Persistence Integrity", "Atomic Storage Guard", _vv15_atomic_persistence_integrity),
+    ("VV-16", "3D DSM Solver", "Non-Diaphragm Tributary Seismic Share & Dual-Sign +/- e_acc", "NSCP 2015 Sec. 208.5.6", _vv16_non_diaphragm_tributary_and_dual_eacc),
+    ("VV-17", "Seismic Dynamic", "Coupled 3D (UX, UZ, RY) Guyan RSA Condensation", "NSCP 2015 Sec. 208.5.3", _vv17_rsa_3d_coupled_torsion),
+    ("VV-18", "CAD / PDF Importer", "Raster Affine Deskew & DXF Unitless / Arc Bulge Guard", "Importer V&V Gate", _vv18_importer_deskew_and_dxf_bulge),
 ]
 
 
@@ -842,10 +1009,12 @@ def evaluate_release_gate(
     total_count: int,
     passed_count: int,
     failed_count: int,
+    benchmarks: list[dict[str, Any]] | None = None,
 ) -> tuple[str, str]:
     """
     Strict Verification-Based Release Gate:
-    Prevents incomplete or failed verification from being represented as a verified release.
+    Prevents incomplete, failed, or missing mandatory-gate (RSA, non-diaphragm, importer)
+    verification runs from being represented as a verified release.
     """
     if failed_count > 0:
         return (
@@ -857,6 +1026,19 @@ def evaluate_release_gate(
             "UNVERIFIED_BUILD",
             f"Release gate BLOCKED: Incomplete verification ({passed_count}/{MIN_REQUIRED_BENCHMARKS} required benchmarks).",
         )
+    if benchmarks is not None:
+        status_by_id = {
+            str(b.get("benchmark_id", "")): str(b.get("status", ""))
+            for b in benchmarks
+        }
+        missing_or_failed = sorted(
+            gid for gid in REQUIRED_GATE_IDS if status_by_id.get(gid) != "PASS"
+        )
+        if missing_or_failed:
+            return (
+                "UNVERIFIED_BUILD",
+                f"Release gate BLOCKED: Mandatory gate benchmark(s) missing or failed: {', '.join(missing_or_failed)}.",
+            )
     return (
         "VERIFIED_RELEASE",
         f"All {passed_count}/{total_count} independent analytical benchmarks passed within engineering tolerances.",
@@ -895,7 +1077,7 @@ def run_verification_suite(persist: bool = True) -> dict[str, Any]:
     numeric_errs = [r["error_pct"] for r in results if r["tolerance_pct"] <= 15.0 and r["status"] == "PASS"]
     max_numeric_err = round(max(numeric_errs), 3) if numeric_errs else 0.0
 
-    gate, gate_reason = evaluate_release_gate(total, passed, failed)
+    gate, gate_reason = evaluate_release_gate(total, passed, failed, benchmarks=results)
     env_meta = get_runtime_environment()
     run_record: dict[str, Any] = {
         "run_id": f"VV-{uuid.uuid4().hex[:8].upper()}",

@@ -580,19 +580,32 @@ def test_benchmark_18_verification_center_engine_release_gate_and_pdf(tmp_path, 
     from fastapi.testclient import TestClient
     from backend.app import storage
     from backend.app.main import app
-    from backend.app.verification.engine import evaluate_release_gate
+    from backend.app.verification.engine import MIN_REQUIRED_BENCHMARKS, evaluate_release_gate
 
     monkeypatch.setattr(storage, "get_data_dir", lambda: tmp_path)
     from backend.app.verification import engine as vv_engine
     monkeypatch.setattr(vv_engine, "get_data_dir", lambda: tmp_path)
 
-    # Strict release gate must block incomplete or failed runs
-    gate_fail, _ = evaluate_release_gate(total_count=15, passed_count=14, failed_count=1)
+    assert MIN_REQUIRED_BENCHMARKS == 18
+
+    # Strict release gate must block incomplete, failed, or mandatory-gate-missing runs
+    gate_fail, _ = evaluate_release_gate(
+        total_count=MIN_REQUIRED_BENCHMARKS, passed_count=MIN_REQUIRED_BENCHMARKS - 1, failed_count=1
+    )
     assert gate_fail == "UNVERIFIED_BUILD"
-    gate_inc, _ = evaluate_release_gate(total_count=10, passed_count=10, failed_count=0)
+    gate_inc, _ = evaluate_release_gate(total_count=15, passed_count=15, failed_count=0)
     assert gate_inc == "UNVERIFIED_BUILD"
-    gate_ok, _ = evaluate_release_gate(total_count=15, passed_count=15, failed_count=0)
+    gate_ok, _ = evaluate_release_gate(
+        total_count=MIN_REQUIRED_BENCHMARKS, passed_count=MIN_REQUIRED_BENCHMARKS, failed_count=0
+    )
     assert gate_ok == "VERIFIED_RELEASE"
+    gate_missing_req, _ = evaluate_release_gate(
+        total_count=MIN_REQUIRED_BENCHMARKS,
+        passed_count=MIN_REQUIRED_BENCHMARKS,
+        failed_count=0,
+        benchmarks=[{"benchmark_id": f"VV-{i:02d}", "status": "PASS"} for i in range(1, 18)],  # missing VV-18
+    )
+    assert gate_missing_req == "UNVERIFIED_BUILD"
 
     client = TestClient(app)
     r_init = client.get("/api/verification/status")
@@ -603,7 +616,7 @@ def test_benchmark_18_verification_center_engine_release_gate_and_pdf(tmp_path, 
     assert r_run.status_code == 200
     body = r_run.json()
     assert body["release_gate"] == "VERIFIED_RELEASE", body
-    assert body["latest_run"]["passed_count"] == 15
+    assert body["latest_run"]["passed_count"] == MIN_REQUIRED_BENCHMARKS
     assert body["latest_run"]["failed_count"] == 0
     assert len(body["history"]) == 1
 

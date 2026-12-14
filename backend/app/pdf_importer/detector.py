@@ -11,7 +11,33 @@ import cv2
 import numpy as np
 import pymupdf
 
-from .inspector import px_to_plan_m
+from .inspector import (
+    deskew_image_array,
+    estimate_raster_skew_deg_from_array,
+    px_to_plan_m,
+)
+
+
+def _load_deskewed_page_image(
+    png_path: Path,
+    skew_deg: float,
+    grayscale: bool = True,
+) -> np.ndarray | None:
+    """
+    Load rendered page image and apply cv2.warpAffine deskew if |skew_deg| > 0.2 deg
+    and the image on disk still carries matching residual tilt (preventing double rotation).
+    """
+    if not png_path.exists():
+        return None
+    flag = cv2.IMREAD_GRAYSCALE if grayscale else cv2.IMREAD_COLOR
+    img = cv2.imread(str(png_path), flag)
+    if img is None or img.size == 0:
+        return img
+    if abs(float(skew_deg)) > 0.2:
+        residual = estimate_raster_skew_deg_from_array(img)
+        if abs(residual) > 0.2:
+            img = deskew_image_array(img, float(skew_deg))
+    return img
 from .schemas import (
     BeamCandidate,
     ColumnCandidate,
@@ -2986,7 +3012,7 @@ def detect_raster_elements(
 ) -> DetectionOutput:
     """OpenCV raster fallback detector with border margin exclusion, dashed-grid merging, and shaded/hatched column scanning."""
     opts = options if options is not None else ExtractionOptions()
-    full_img = cv2.imread(str(png_path), cv2.IMREAD_GRAYSCALE)
+    full_img = _load_deskewed_page_image(png_path, float(getattr(page_info, "skew_deg", 0.0) or 0.0), grayscale=True)
     if full_img is None:
         raise FileNotFoundError(f"Rendered page image not found: {png_path}")
 
@@ -3691,7 +3717,11 @@ def _recognize_datum_strips_zero_dep(
     page_gray: np.ndarray | None = None
     doc: pymupdf.Document | None = None
     page: pymupdf.Page | None = None
-    if pdf_path.is_file():
+    page_skew = float(getattr(page_info, "skew_deg", 0.0) or 0.0)
+    use_deskewed_raster = abs(page_skew) > 0.2 and png_path.exists()
+    if use_deskewed_raster:
+        page_gray = _load_deskewed_page_image(png_path, page_skew, grayscale=True)
+    elif pdf_path.is_file():
         doc = pymupdf.open(str(pdf_path))
         if 1 <= page_info.page_number <= len(doc):
             page = doc[page_info.page_number - 1]
@@ -3877,8 +3907,29 @@ def _run_optional_ocr_on_crop(
     else:
         crop_specs.append((bx0, by0, bx1, by1, None))
 
+    page_skew = float(getattr(page_info, "skew_deg", 0.0) or 0.0)
+    use_deskewed_raster = abs(page_skew) > 0.2 and png_path.exists()
+    deskewed_color = (
+        _load_deskewed_page_image(png_path, page_skew, grayscale=False)
+        if use_deskewed_raster
+        else None
+    )
+
     def _render_box(sx0: float, sy0: float, sx1: float, sy1: float) -> tuple[np.ndarray | None, float, float]:
-        if pdf_path.is_file():
+        if deskewed_color is not None and deskewed_color.size > 0:
+            fh, fw = deskewed_color.shape[:2]
+            rx0, ry0 = max(0, int(round(sx0))), max(0, int(round(sy0)))
+            rx1, ry1 = min(fw, int(round(sx1))), min(fh, int(round(sy1)))
+            if rx1 > rx0 and ry1 > ry0:
+                up = cv2.resize(
+                    deskewed_color[ry0:ry1, rx0:rx1],
+                    None,
+                    fx=2.0,
+                    fy=2.0,
+                    interpolation=cv2.INTER_CUBIC,
+                )
+                return up, 2.0, 2.0
+        if not use_deskewed_raster and pdf_path.is_file():
             doc = pymupdf.open(str(pdf_path))
             try:
                 if 1 <= page_info.page_number <= len(doc):
@@ -3898,7 +3949,7 @@ def _run_optional_ocr_on_crop(
             finally:
                 doc.close()
         if png_path.exists():
-            raw = cv2.imread(str(png_path), cv2.IMREAD_COLOR)
+            raw = _load_deskewed_page_image(png_path, page_skew, grayscale=False)
             if raw is not None and raw.size > 0:
                 fh, fw = raw.shape[:2]
                 rx0, ry0 = max(0, int(round(sx0))), max(0, int(round(sy0)))
@@ -4644,7 +4695,7 @@ def extract_levels_from_elevation_or_section(
         if cl["span"] >= min_datum_span
     ]
     if not datum_clusters and png_path.exists():
-        img = cv2.imread(str(png_path), cv2.IMREAD_GRAYSCALE)
+        img = _load_deskewed_page_image(png_path, float(getattr(page_info, "skew_deg", 0.0) or 0.0), grayscale=True)
         if img is not None:
             if region is not None:
                 fh, fw = img.shape[:2]

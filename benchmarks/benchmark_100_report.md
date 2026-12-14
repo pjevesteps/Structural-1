@@ -1,7 +1,7 @@
 # ASEO v1.2.0 — 100-Model Structural V&V Benchmark Report
 
 - **ASEO Version:** `1.2.0`
-- **Git Commit:** `da7ccab` (`dirty`)
+- **Git Commit:** `09f4761` (`clean`)
 - **Generated (UTC):** `2026-12-14T16:43:47.564955+00:00`
 - **OS / Platform:** `Windows-11-10.0.26300-SP0`
 - **Total Runtime:** `134.20 s`

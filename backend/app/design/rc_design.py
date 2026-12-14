@@ -503,6 +503,18 @@ def _design_beam_flexure_zone(
     return round(as_req, 1), spec, round(dcr, 3), len(spec.layers) >= 2, fits
 
 
+def _is_smrf_required(project: ProjectState) -> bool:
+    """NSCP 2015 Seismic Zone 4 requires Special Moment Frame (SMRF) detailing; Zone 2 uses IMRF."""
+    seis = getattr(getattr(project, "load_generation", None), "seismic", None)
+    zone = int(getattr(seis, "zone", 4) or 4)
+    return zone >= 4
+
+
+def _is_seismic_combo_name(combo_name: str | None) -> bool:
+    up = (combo_name or "").upper()
+    return any(tok in up for tok in ("EX", "EZ"))
+
+
 def design_beams(
     project: ProjectState,
     results: AnalysisResults,
@@ -517,6 +529,7 @@ def design_beams(
     fy = mat.fy_main_mpa
     fyt = mat.fy_tie_mpa
     b1 = _beta1(fc)
+    is_smrf = _is_smrf_required(project)
 
     sec_by_id = {s.section_id: s for s in sizing.sections}
     asgn_by_mid = {a.member_id: a for a in sizing.member_assignments}
@@ -574,6 +587,12 @@ def design_beams(
         # Shear design (step stirrup diameter up along ladder before failing concrete web if Vs <= Vs_max)
         min_long_db = min(spec_ts.min_dia_mm, spec_bm.min_dia_mm, spec_te.min_dia_mm)
         max_long_db = max(spec_ts.max_dia_mm, spec_bm.max_dia_mm, spec_te.max_dia_mm)
+        is_pinned_secondary = bool(
+            asgn is not None and asgn.release_start_moment and asgn.release_end_moment
+        )
+        apply_smrf_zero_vc = bool(
+            is_smrf and not is_pinned_secondary and _is_seismic_combo_name(env.governing_combo)
+        )
         ds = ds_min
         s_sup = 100
         s_mid = 150
@@ -584,16 +603,25 @@ def design_beams(
         for ds_try in _active_bar_ladder(ds_min, STIRRUP_BAR_LADDER):
             av_try = 2.0 * bar_area_mm2(ds_try)
             d_mm = max(50.0, h_mm - params.clear_cover_beam_mm - ds_try - 0.5 * max_long_db)
-            vc_kn = 0.17 * math.sqrt(fc) * b_mm * d_mm / 1000.0
+            vc_kn = (
+                0.0
+                if apply_smrf_zero_vc
+                else (0.17 * math.sqrt(fc) * b_mm * d_mm / 1000.0)
+            )
             phi_vc = 0.75 * vc_kn
             vs_max_kn = 0.66 * math.sqrt(fc) * b_mm * d_mm / 1000.0
             phi_vn_max = 0.75 * (vc_kn + vs_max_kn)
             vs_req_kn = max(0.0, (env.vu_max_kn / 0.75) - vc_kn)
 
-            s_smrf = min(d_mm / 4.0, 6.0 * min_long_db, 150.0)
-            s_str = (av_try * fyt * d_mm) / (vs_req_kn * 1000.0) if vs_req_kn > 1e-4 else s_smrf
-            s_sup_try = max(50, int(math.floor(min(s_smrf, s_str) / 25.0) * 25))
-            s_mid_try = max(75, int(math.floor(min(d_mm / 2.0, 200.0) / 25.0) * 25))
+            s_code_max = (
+                min(d_mm / 4.0, 6.0 * min_long_db, 150.0)
+                if is_smrf
+                else min(d_mm / 4.0, 8.0 * min_long_db, 24.0 * ds_try, 300.0)
+            )
+            s_mid_max = min(d_mm / 2.0, 200.0) if is_smrf else min(d_mm / 2.0, 300.0)
+            s_str = (av_try * fyt * d_mm) / (vs_req_kn * 1000.0) if vs_req_kn > 1e-4 else s_code_max
+            s_sup_try = max(50, int(math.floor(min(s_code_max, s_str) / 25.0) * 25))
+            s_mid_try = max(75, int(math.floor(s_mid_max / 25.0) * 25))
 
             phi_vs_prov = 0.75 * (av_try * fyt * d_mm / s_sup_try) / 1000.0
             phi_vn_prov = min(phi_vn_max, phi_vc + phi_vs_prov)
@@ -607,6 +635,8 @@ def design_beams(
             shear_dcr = shear_dcr_try
             if shear_dcr <= 1.0 or vs_req_kn > vs_max_kn:
                 break
+        if apply_smrf_zero_vc:
+            notes.append("NSCP Sec. 418.6.5.2 SMRF seismic shear: Vc = 0 applied")
         if ds > ds_min:
             notes.append(f"Auto-stepped beam stirrup diameter {ds_min}mm -> {ds}mm for shear capacity")
         if vs_req_kn > vs_max_kn:
@@ -1002,7 +1032,7 @@ def design_columns(
     results: AnalysisResults,
     params: DesignParameters,
 ) -> list[ColumnDesignResult]:
-    """Design all column members for biaxial P-M interaction, NSCP 425.2.3 spacing, and SMRF shear confinement."""
+    """Design all column members for biaxial P-M interaction, NSCP 425.2.3 spacing, and SMRF/IMRF shear confinement."""
     model = project.structural_model
     sizing = project.member_sizing
     mat = sizing.material
@@ -1010,6 +1040,7 @@ def design_columns(
     fy = mat.fy_main_mpa
     fyt = mat.fy_tie_mpa
     b1 = _beta1(fc)
+    is_smrf = _is_smrf_required(project)
 
     sec_by_id = {s.section_id: s for s in sizing.sections}
     asgn_by_mid = {a.member_id: a for a in sizing.member_assignments}
@@ -1098,12 +1129,15 @@ def design_columns(
         if chosen_dcr > 1.0:
             notes.append("Biaxial P-M demand exceeds capacity at max reinforcement; increase column section")
 
-        # Shear & SMRF tie confinement (NSCP 418.7.5.3 uses 6*db_min; NSCP 422.5.6.1 / 422.5.7.1)
+        # Shear & SMRF/IMRF tie confinement (NSCP 418.7.5.3 / 418.7.6.2.1 vs IMRF 418.4.3.3)
         nu_n = env.pu_min_kn * 1000.0
         axial_mod = (
             (1.0 + nu_n / (14.0 * ag))
             if nu_n >= 0.0
             else max(0.0, 1.0 + nu_n / (3.5 * ag))
+        )
+        apply_smrf_zero_vc = bool(
+            is_smrf and _is_seismic_combo_name(env.governing_combo) and nu_n < (0.05 * ag * fc)
         )
         ds = ds_min
         s_conf = 100
@@ -1114,11 +1148,29 @@ def design_columns(
         for ds_try in _active_bar_ladder(ds_min, STIRRUP_BAR_LADDER):
             av_try = 2.0 * bar_area_mm2(ds_try)
             d_mm = max(50.0, min(b_mm, h_mm) - params.clear_cover_column_mm - ds_try - 0.5 * chosen_spec.max_dia_mm)
-            vc_kn = 0.17 * axial_mod * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
-            s_conf_try = max(
-                50, int(math.floor(min(min(b_mm, h_mm) / 4.0, 6.0 * chosen_spec.min_dia_mm, 100.0) / 25.0) * 25)
+            vc_kn = (
+                0.0
+                if apply_smrf_zero_vc
+                else (0.17 * axial_mod * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0)
             )
-            s_mid_try = max(75, int(math.floor(min(6.0 * chosen_spec.min_dia_mm, 150.0) / 25.0) * 25))
+            if is_smrf:
+                s_conf_lim = min(min(b_mm, h_mm) / 4.0, 6.0 * chosen_spec.min_dia_mm, 100.0)
+                s_mid_lim = min(6.0 * chosen_spec.min_dia_mm, 150.0)
+            else:
+                s_conf_lim = min(
+                    min(b_mm, h_mm) / 2.0,
+                    8.0 * chosen_spec.min_dia_mm,
+                    24.0 * ds_try,
+                    300.0,
+                )
+                s_mid_lim = min(
+                    16.0 * chosen_spec.min_dia_mm,
+                    48.0 * ds_try,
+                    min(b_mm, h_mm),
+                    300.0,
+                )
+            s_conf_try = max(50, int(math.floor(s_conf_lim / 25.0) * 25))
+            s_mid_try = max(75, int(math.floor(s_mid_lim / 25.0) * 25))
             vs_prov_kn = (av_try * fyt * d_mm / s_conf_try) / 1000.0
             vs_max_kn = 0.66 * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
             phi_vn = 0.75 * (vc_kn + min(vs_prov_kn, vs_max_kn))
@@ -1130,6 +1182,8 @@ def design_columns(
             shear_dcr = shear_dcr_try
             if shear_dcr <= 1.0 or vs_req_kn > vs_max_kn:
                 break
+        if apply_smrf_zero_vc:
+            notes.append("NSCP Sec. 418.7.6.2.1 SMRF low-axial seismic shear: Vc = 0 applied")
 
         if ds > ds_min:
             notes.append(f"Auto-stepped column tie diameter {ds_min}mm -> {ds}mm for shear capacity")
@@ -1434,7 +1488,19 @@ def override_member_design(
         spacing_ok = fits_ts and fits_bm and fits_te
         max_long_db = max(sp_ts.max_dia_mm, sp_bm.max_dia_mm, sp_te.max_dia_mm)
         d_shear = max(50.0, h_mm - dp.clear_cover_beam_mm - ds - 0.5 * max_long_db)
-        vc_kn = 0.17 * math.sqrt(fc) * b_mm * d_shear / 1000.0
+        asgn_bm = next(
+            (a for a in project.member_sizing.member_assignments if a.member_id == target.member_id),
+            None,
+        )
+        is_pinned_sec = bool(
+            asgn_bm is not None and asgn_bm.release_start_moment and asgn_bm.release_end_moment
+        )
+        zero_vc_bm = bool(
+            _is_smrf_required(project)
+            and not is_pinned_sec
+            and _is_seismic_combo_name(target.governing_combo)
+        )
+        vc_kn = 0.0 if zero_vc_bm else (0.17 * math.sqrt(fc) * b_mm * d_shear / 1000.0)
         vs_max_kn = 0.66 * math.sqrt(fc) * b_mm * d_shear / 1000.0
         phi_vn_max = 0.75 * (vc_kn + vs_max_kn)
         phi_vs_prov = 0.75 * (av * fyt * d_shear / max(s_sup, 25.0)) / 1000.0
@@ -1505,7 +1571,16 @@ def override_member_design(
             axial_mod = max(0.0, 1.0 + nu_n / (3.5 * ag))
         else:
             axial_mod = 1.0 + nu_n / (14.0 * ag)
-        vc_kn = 0.17 * axial_mod * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
+        zero_vc_col = bool(
+            _is_smrf_required(project)
+            and _is_seismic_combo_name(target.governing_combo)
+            and nu_n < (0.05 * ag * fc)
+        )
+        vc_kn = (
+            0.0
+            if zero_vc_col
+            else (0.17 * axial_mod * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0)
+        )
         av = 2.0 * _bar_area_mm2(ds)
         vs_prov_kn = (av * fyt * d_mm / max(s_conf, 25.0)) / 1000.0
         vs_max_kn = 0.66 * math.sqrt(fc) * min(b_mm, h_mm) * d_mm / 1000.0
@@ -1882,7 +1957,11 @@ def _build_state_from_results(
         footing_clashes = detect_footing_clashes(project, footings)
         coverage_ratio = compute_footing_coverage_ratio(project, footings, combined_footings)
 
-    smrf_joints = evaluate_smrf_joints(project, beams, columns, params)
+    smrf_joints = (
+        evaluate_smrf_joints(project, beams, columns, params)
+        if _is_smrf_required(project)
+        else []
+    )
     slabs = design_slabs(project, params)
     prev_ad = project.analysis_design
     pinned_views = list(prev_ad.pinned_design_views)

@@ -141,9 +141,10 @@ def test_eng01_pdelta_with_released_column_succeeds() -> None:
 def test_eng02_override_column_min_d_tension_vc_and_footing_beta() -> None:
     p = _make_full_design_project()
     col = p.analysis_design.column_designs[0]
-    # Force rectangular column with tension Pu_min < 0 and known Vu
+    # Force rectangular column with tension Pu_min < 0 and known Vu (gravity combo exercises Sec. 422.5 axial Vc)
     col.width_mm = 300.0
     col.depth_mm = 600.0
+    col.governing_combo = "1.2 DL + 1.6 LL + 0.5 LR"
     col.pu_min_kn = -200.0
     col.vu_max_kn = 150.0
     ad_tens = override_member_design(
