@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { apiJson, apiUrl } from "./api.js";
 import Member3DDetailViewer from "./Member3DDetailViewer";
+import { createPinchTracker } from "./utils/touchGestures.js";
 import { handleInteractiveKeyDown, useDialogA11y } from "./utils/useDialogA11y.js";
 
 function statusColor(dcr, status) {
@@ -474,6 +475,7 @@ export default function PostDesignViewer({
   const svg2dRef = useRef(null);
   const modal3dRef = useRef(null);
   const orbitRef = useRef({ dragging: false, moved: false, pan: false, lastX: 0, lastY: 0 });
+  const pinch3dRef = useRef(createPinchTracker());
   const hitListRef = useRef([]);
 
   const [collapsed, setCollapsed] = useState(false);
@@ -1108,6 +1110,12 @@ export default function PostDesignViewer({
 
   function on3dDown(e) {
     e.currentTarget.setPointerCapture?.(e.pointerId);
+    const res = pinch3dRef.current.onDown(e);
+    if (res.startedPinch) {
+      orbitRef.current.dragging = false;
+      orbitRef.current.moved = true;
+      return;
+    }
     orbitRef.current = {
       dragging: true,
       moved: false,
@@ -1117,6 +1125,13 @@ export default function PostDesignViewer({
     };
   }
   function on3dMove(e) {
+    const res = pinch3dRef.current.onMove(e);
+    if (res.pinching) {
+      orbitRef.current.moved = true;
+      setZoom3d((z) => Math.max(0.35, Math.min(4.5, Number((z * res.scaleDelta).toFixed(3)))));
+      setPan3d((p) => ({ x: p.x + res.panDx, y: p.y + res.panDy }));
+      return;
+    }
     if (!orbitRef.current.dragging) return;
     const dx = e.clientX - orbitRef.current.lastX;
     const dy = e.clientY - orbitRef.current.lastY;
@@ -1131,23 +1146,35 @@ export default function PostDesignViewer({
     }
   }
   function on3dUp(e) {
-    const wasDrag = orbitRef.current.moved;
+    const pRes = pinch3dRef.current.onUp(e);
+    if (pRes.count > 0 && pRes.remaining) {
+      orbitRef.current = {
+        dragging: true,
+        moved: true,
+        pan: false,
+        lastX: pRes.remaining.x,
+        lastY: pRes.remaining.y,
+      };
+      return;
+    }
+    const wasDrag = orbitRef.current.moved || pRes.wasPinch;
     orbitRef.current.dragging = false;
-    if (wasDrag) return;
+    if (wasDrag || e.type === "pointercancel") return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
     const hitBuckets = hitListRef.current || { primary: [], rw: [], slabs: [] };
+    const hitTol = e.pointerType === "touch" ? 20 : 12;
     let best = null;
-    let bestD = 12;
+    let bestD = hitTol;
     for (const h of hitBuckets.primary || []) {
       const d =
         h.kind === "point"
           ? Math.hypot(px - h.x, py - h.y)
           : ptSegDist(px, py, h.x1, h.y1, h.x2, h.y2);
-      if (d < Math.min(bestD, h.r || 12)) {
+      if (d < Math.min(bestD, Math.max(h.r || 12, hitTol))) {
         bestD = d;
         best = { type: h.type, id: h.id };
       }
@@ -1831,6 +1858,28 @@ export default function PostDesignViewer({
                         {preset}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      className="pdv-cam-pill"
+                      data-testid="pdv-zoom-out"
+                      aria-label="Zoom out 3D Studio"
+                      onClick={() =>
+                        setZoom3d((z) => Math.max(0.35, Number((z / 1.2).toFixed(3))))
+                      }
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      className="pdv-cam-pill"
+                      data-testid="pdv-zoom-in"
+                      aria-label="Zoom in 3D Studio"
+                      onClick={() =>
+                        setZoom3d((z) => Math.min(4.5, Number((z * 1.2).toFixed(3))))
+                      }
+                    >
+                      +
+                    </button>
                   </div>
                   <canvas
                     ref={canvasRef}
@@ -1841,7 +1890,7 @@ export default function PostDesignViewer({
                     onPointerDown={on3dDown}
                     onPointerMove={on3dMove}
                     onPointerUp={on3dUp}
-                    onPointerLeave={() => { orbitRef.current.dragging = false; }}
+                    onPointerCancel={on3dUp}
                     onContextMenu={(e) => e.preventDefault()}
                   />
                   <div className="pdv-legend">

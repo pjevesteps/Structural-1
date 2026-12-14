@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { apiJson, apiUrl } from "./api.js";
 import { sanitizeSvg } from "./utils/sanitizeSvg.js";
+import { createPinchTracker } from "./utils/touchGestures.js";
 import { handleTabListKeyDown } from "./utils/useDialogA11y.js";
 
 const DEFAULT_OPTIONS = {
@@ -59,6 +60,7 @@ function renumberSheets(sheetList, prefix) {
 export default function CadDrawings({ project, onClose, onUpdated }) {
   const pid = encodeURIComponent(project.project_id);
   const panRef = useRef({ dragging: false, startX: 0, startY: 0, origX: 0, origY: 0 });
+  const pinchRef = useRef(createPinchTracker());
   const viewportRef = useRef(null);
   const svgHostRef = useRef(null);
   const stateEpochRef = useRef(0);
@@ -381,23 +383,52 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
 
   function onViewportPointerDown(e) {
     e.currentTarget.setPointerCapture?.(e.pointerId);
-    panRef.current = {
-      dragging: true,
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: pan.x,
-      origY: pan.y,
-    };
+    const res = pinchRef.current.onDown(e);
+    if (res.startedPinch) {
+      panRef.current.dragging = false;
+      return;
+    }
+    if (res.count === 1) {
+      panRef.current = {
+        dragging: true,
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: pan.x,
+        origY: pan.y,
+      };
+    }
   }
   function onViewportPointerMove(e) {
+    const res = pinchRef.current.onMove(e);
+    if (res.pinching) {
+      setZoom((z) =>
+        Math.max(0.5, Math.min(4.0, Number((z * res.scaleDelta).toFixed(2))))
+      );
+      setPan((p) => ({
+        x: p.x + res.panDx,
+        y: p.y + res.panDy,
+      }));
+      return;
+    }
     if (!panRef.current.dragging) return;
     setPan({
       x: panRef.current.origX + (e.clientX - panRef.current.startX),
       y: panRef.current.origY + (e.clientY - panRef.current.startY),
     });
   }
-  function onViewportPointerUp() {
-    panRef.current.dragging = false;
+  function onViewportPointerUp(e) {
+    const res = pinchRef.current.onUp(e);
+    if (res.count === 0) {
+      panRef.current.dragging = false;
+    } else if (res.remaining) {
+      panRef.current = {
+        dragging: true,
+        startX: res.remaining.x,
+        startY: res.remaining.y,
+        origX: pan.x,
+        origY: pan.y,
+      };
+    }
   }
 
   useEffect(() => {
@@ -817,7 +848,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
                 onPointerDown={onViewportPointerDown}
                 onPointerMove={onViewportPointerMove}
                 onPointerUp={onViewportPointerUp}
-                onPointerLeave={onViewportPointerUp}
+                onPointerCancel={onViewportPointerUp}
               >
                 <div
                   ref={svgHostRef}

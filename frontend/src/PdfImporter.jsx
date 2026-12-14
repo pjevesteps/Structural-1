@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl } from "./api.js";
+import { createPinchTracker } from "./utils/touchGestures.js";
 import { handleInteractiveKeyDown, useDialogA11y } from "./utils/useDialogA11y.js";
 import { pdfImportApiJson } from "./api/pdfImportApi.js";
 
@@ -105,6 +106,8 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
   const viewportRef = useRef(null);
   const svgRef = useRef(null);
   const panStateRef = useRef({ active: false, startX: 0, startY: 0, origX: 0, origY: 0, moved: false });
+  const pinchRef = useRef(createPinchTracker());
+  const zoomPanRef = useRef({ zoom: 1, pan: { x: 0, y: 0 } });
 
   const [imports, setImports] = useState([]);
   const [doc, setDoc] = useState(null);
@@ -135,6 +138,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
   // Zoom & Pan state
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  zoomPanRef.current = { zoom, pan };
   const [spacePressed, setSpacePressed] = useState(false);
   const [shiftPressed, setShiftPressed] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
@@ -769,11 +773,19 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
     };
   }, [hoverPt, activePage, activeCalibration, doc?.master_grid, activeRegion]);
 
-  function handleViewportMouseDown(e) {
+  function handleViewportPointerDown(e) {
+    const res = pinchRef.current.onDown(e);
+    if (res.pinching) {
+      panStateRef.current.active = false;
+      panStateRef.current.moved = true;
+      setIsPanning(false);
+      return;
+    }
     const canPan =
-      e.button === 1 || (e.button === 0 && (mode === "inspect" || spacePressed));
+      e.button === 1 ||
+      (e.button === 0 && (mode === "inspect" || spacePressed)) ||
+      (e.pointerType === "touch" && mode === "inspect");
     if (!canPan) return;
-    e.preventDefault();
     panStateRef.current = {
       active: true,
       startX: e.clientX,
@@ -785,19 +797,56 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
     setIsPanning(true);
   }
 
-  function handleViewportMouseMove(e) {
+  function handleViewportPointerMove(e) {
+    const res = pinchRef.current.onMove(e);
+    if (res.pinching) {
+      panStateRef.current.active = false;
+      panStateRef.current.moved = true;
+      setIsPanning(false);
+      const vp = viewportRef.current;
+      const { zoom: curZoom, pan: curPan } = zoomPanRef.current;
+      const nextZoom = Math.min(8, Math.max(0.5, Number((curZoom * res.scaleDelta).toFixed(4))));
+      const ratio = curZoom > 0 ? nextZoom / curZoom : 1;
+      let nextPan = curPan;
+      if (vp) {
+        const vpRect = vp.getBoundingClientRect();
+        const focusX = res.midX - vpRect.left;
+        const focusY = res.midY - vpRect.top;
+        nextPan = {
+          x: focusX - (focusX - curPan.x) * ratio + res.panDx,
+          y: focusY - (focusY - curPan.y) * ratio + res.panDy,
+        };
+      }
+      zoomPanRef.current = { zoom: nextZoom, pan: nextPan };
+      setZoom(nextZoom);
+      setPan(nextPan);
+      return;
+    }
+
     if (panStateRef.current.active) {
       const dx = e.clientX - panStateRef.current.startX;
       const dy = e.clientY - panStateRef.current.startY;
       if (Math.hypot(dx, dy) > 4) panStateRef.current.moved = true;
-      setPan({ x: panStateRef.current.origX + dx, y: panStateRef.current.origY + dy });
+      const nextPan = { x: panStateRef.current.origX + dx, y: panStateRef.current.origY + dy };
+      zoomPanRef.current = { zoom: zoomPanRef.current.zoom, pan: nextPan };
+      setPan(nextPan);
       return;
     }
     const pt = getSvgPoint(e);
     if (pt) setHoverPt(pt);
   }
 
-  function handleViewportMouseUp() {
+  function handleViewportPointerUp(e) {
+    const res = pinchRef.current.onUp(e);
+    if (res.wasPinch && res.count === 0) {
+      panStateRef.current.active = false;
+      panStateRef.current.moved = true;
+      setIsPanning(false);
+      window.setTimeout(() => {
+        panStateRef.current.moved = false;
+      }, 60);
+      return;
+    }
     if (panStateRef.current.active) {
       panStateRef.current.active = false;
       setIsPanning(false);
@@ -3938,10 +3987,11 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
               <div
                 ref={viewportRef}
                 className={`pdf-viewport mode-${mode} ${spacePressed || isPanning ? "panning" : ""}`}
-                onMouseDown={handleViewportMouseDown}
-                onMouseMove={handleViewportMouseMove}
-                onMouseUp={handleViewportMouseUp}
-                onMouseLeave={handleViewportMouseUp}
+                onPointerDown={handleViewportPointerDown}
+                onPointerMove={handleViewportPointerMove}
+                onPointerUp={handleViewportPointerUp}
+                onPointerCancel={handleViewportPointerUp}
+                onPointerLeave={handleViewportPointerUp}
               >
                 <div
                   className="pdf-pan-layer"

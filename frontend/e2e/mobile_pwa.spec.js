@@ -145,4 +145,77 @@ test.describe("Mobile UI & Offline PWA Sprint 1", () => {
 
     assertClean();
   });
+
+  test("Module 03 supports touch 2-finger pinch-to-zoom and 3D zoom controls on mobile", async ({
+    page,
+  }) => {
+    const assertClean = attachPageErrorGuard(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    await page.goto("/");
+    await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+
+    const projectCards = page.locator("section.projects article");
+    if ((await projectCards.count()) === 0) {
+      await page.getByTestId("user-menu-button").click();
+      await page.getByRole("menuitem", { name: "Load demonstration project" }).click();
+      await expect(projectCards.first()).toBeVisible();
+    }
+
+    await projectCards.first().getByRole("button", { name: "3D Geometry" }).click();
+    await expect(page.getByText(/Geometry Rules:/i)).toBeVisible();
+
+    // 1. 3D zoom +/- buttons
+    const zoomIn3d = page.getByTestId("geom-3d-zoom-in");
+    const zoomOut3d = page.getByTestId("geom-3d-zoom-out");
+    await expect(zoomIn3d).toBeVisible();
+    await zoomIn3d.click();
+    await zoomOut3d.click();
+
+    // 2. 2D Floor Framing SVG 2-finger pinch-out updates viewBox width (< 640)
+    const svg2d = page.locator("svg.geom-svg-2d");
+    await svg2d.scrollIntoViewIfNeeded();
+    await expect(svg2d).toBeVisible();
+
+    const vbBefore = await svg2d.getAttribute("viewBox");
+    expect(vbBefore).not.toBeNull();
+    const widthBefore = parseFloat(vbBefore.split(/\s+/)[2]);
+    expect(widthBefore).toBeCloseTo(640, 1);
+
+    await svg2d.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width * 0.5;
+      const cy = r.top + r.height * 0.5;
+      const fire = (type, id, x, y) => {
+        el.dispatchEvent(
+          new PointerEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            pointerId: id,
+            pointerType: "touch",
+            isPrimary: id === 101,
+            clientX: x,
+            clientY: y,
+            button: 0,
+            buttons: type === "pointerup" ? 0 : 1,
+          })
+        );
+      };
+      fire("pointerdown", 101, cx - 25, cy);
+      fire("pointerdown", 102, cx + 25, cy);
+      fire("pointermove", 101, cx - 75, cy);
+      fire("pointermove", 102, cx + 75, cy);
+      fire("pointerup", 101, cx - 75, cy);
+      fire("pointerup", 102, cx + 75, cy);
+    });
+
+    await expect(async () => {
+      const vbAfter = await svg2d.getAttribute("viewBox");
+      const widthAfter = parseFloat((vbAfter || "").split(/\s+/)[2]);
+      expect(widthAfter).toBeLessThan(widthBefore - 50);
+    }).toPass({ timeout: 3000 });
+
+    await assertNoHorizontalOverflow(page, "Module 03 after pinch 390px");
+    assertClean();
+  });
 });

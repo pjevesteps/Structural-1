@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { apiJson, apiUrl } from "./api.js";
 import PostDesignViewer from "./PostDesignViewer";
+import { createPinchTracker } from "./utils/touchGestures.js";
 import {
   formatSavedTimestamp,
   loadProjectSnapshot,
@@ -144,6 +145,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
   const overrideModalRef = useRef(null);
   const calcTraceModalRef = useRef(null);
   const orbitRef = useRef({ dragging: false, moved: false, lastX: 0, lastY: 0 });
+  const pinch3dRef = useRef(createPinchTracker());
   const projectedRef = useRef([]);
 
   const [fullProject, setFullProject] = useState(null);
@@ -597,9 +599,21 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
 
   function onCanvasPointerDown(e) {
     e.currentTarget.setPointerCapture?.(e.pointerId);
+    const res = pinch3dRef.current.onDown(e);
+    if (res.startedPinch) {
+      orbitRef.current.dragging = false;
+      orbitRef.current.moved = true;
+      return;
+    }
     orbitRef.current = { dragging: true, moved: false, lastX: e.clientX, lastY: e.clientY };
   }
   function onCanvasPointerMove(e) {
+    const res = pinch3dRef.current.onMove(e);
+    if (res.pinching) {
+      orbitRef.current.moved = true;
+      setZoom3d((z) => Math.max(0.4, Math.min(3.5, Number((z * res.scaleDelta).toFixed(3)))));
+      return;
+    }
     if (!orbitRef.current.dragging) return;
     const dx = e.clientX - orbitRef.current.lastX;
     const dy = e.clientY - orbitRef.current.lastY;
@@ -610,16 +624,26 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
     setPitch((p) => Math.max(-1.35, Math.min(1.35, p + dy * 0.01)));
   }
   function onCanvasPointerUp(e) {
-    const wasDrag = orbitRef.current.moved;
+    const pRes = pinch3dRef.current.onUp(e);
+    if (pRes.count > 0 && pRes.remaining) {
+      orbitRef.current = {
+        dragging: true,
+        moved: true,
+        lastX: pRes.remaining.x,
+        lastY: pRes.remaining.y,
+      };
+      return;
+    }
+    const wasDrag = orbitRef.current.moved || pRes.wasPinch;
     orbitRef.current.dragging = false;
-    if (wasDrag) return;
+    if (wasDrag || e.type === "pointercancel") return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
     let best = null;
-    let bestDist = 12;
+    let bestDist = e.pointerType === "touch" ? 20 : 12;
     for (const seg of projectedRef.current) {
       const d = pointToSegmentDist(px, py, seg.pa.sx, seg.pa.sy, seg.pb.sx, seg.pb.sy);
       if (d < bestDist) {
@@ -1680,9 +1704,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                 onPointerDown={onCanvasPointerDown}
                 onPointerMove={onCanvasPointerMove}
                 onPointerUp={onCanvasPointerUp}
-                onPointerLeave={() => {
-                  orbitRef.current.dragging = false;
-                }}
+                onPointerCancel={onCanvasPointerUp}
               />
 
               <div className="geom-legend">

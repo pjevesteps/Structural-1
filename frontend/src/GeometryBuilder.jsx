@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { apiJson } from "./api.js";
+import { createPinchTracker } from "./utils/touchGestures.js";
 import { handleInteractiveKeyDown, useDialogA11y, useEscapeKey } from "./utils/useDialogA11y.js";
 
 const MEMBER_COLORS = {
@@ -51,6 +52,8 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
   const canvasRef = useRef(null);
   const svg2dRef = useRef(null);
   const orbitRef = useRef({ dragging: false, lastX: 0, lastY: 0 });
+  const pinch3dRef = useRef(createPinchTracker());
+  const pinch2dRef = useRef(createPinchTracker());
 
   const [fullProject, setFullProject] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -184,8 +187,14 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
     return () => canvas.removeEventListener("wheel", onCanvasWheel);
   }, [viewLayout, fullProject?.structural_model?.nodes?.length]);
 
-  function handleSvg2DMouseDown(e) {
-    if (e.button !== 0 && e.button !== 1) return;
+  function handleSvg2DPointerDown(e) {
+    const res = pinch2dRef.current.onDown(e);
+    if (res.pinching) {
+      pan2dRef.current.dragging = false;
+      pan2dRef.current.moved = true;
+      return;
+    }
+    if (e.pointerType !== "touch" && e.button !== 0 && e.button !== 1) return;
     if (e.button === 1) e.preventDefault();
     pan2dRef.current = {
       dragging: true,
@@ -197,8 +206,80 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
     };
   }
 
-  function handleSvg2DMouseUp() {
+  function handleSvg2DPointerMove(e) {
+    const pinchRes = pinch2dRef.current.onMove(e);
+    if (pinchRes.pinching) {
+      pan2dRef.current.dragging = false;
+      pan2dRef.current.moved = true;
+      const svg = svg2dRef.current;
+      const { zoom2d: curZoom, pan2d: curPan } = zoom2dStateRef.current;
+      const nextZoom = Math.max(
+        1.0,
+        Math.min(8.0, Number((curZoom * pinchRes.scaleDelta).toFixed(3)))
+      );
+      let nextPan = curPan;
+      if (nextZoom <= 1.001) {
+        nextPan = { x: 0, y: 0 };
+      } else if (svg) {
+        const rect = svg.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const fx = (pinchRes.midX - rect.left) / rect.width;
+          const fy = (pinchRes.midY - rect.top) / rect.height;
+          const curW = 640 / curZoom;
+          const curH = 440 / curZoom;
+          const curX = (640 - curW) * 0.5 + curPan.x;
+          const curY = (440 - curH) * 0.5 + curPan.y;
+          const focusX = curX + fx * curW;
+          const focusY = curY + fy * curH;
+          const newW = 640 / nextZoom;
+          const newH = 440 / nextZoom;
+          const panShiftX = -(pinchRes.panDx * newW) / rect.width;
+          const panShiftY = -(pinchRes.panDy * newH) / rect.height;
+          const newVbX = focusX - fx * newW;
+          const newVbY = focusY - fy * newH;
+          nextPan = {
+            x: newVbX - (640 - newW) * 0.5 + panShiftX,
+            y: newVbY - (440 - newH) * 0.5 + panShiftY,
+          };
+        }
+      }
+      zoom2dStateRef.current = { zoom2d: nextZoom, pan2d: nextPan };
+      setZoom2d(nextZoom);
+      setPan2d(nextPan);
+      return;
+    }
+
+    if (pan2dRef.current.dragging) {
+      const dx = e.clientX - pan2dRef.current.startX;
+      const dy = e.clientY - pan2dRef.current.startY;
+      if (Math.hypot(dx, dy) > 4) {
+        pan2dRef.current.moved = true;
+      }
+      const svg = svg2dRef.current;
+      if (svg && pan2dRef.current.moved) {
+        const rect = svg.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const scaleX = vbW2d / rect.width;
+          const scaleY = vbH2d / rect.height;
+          const nextPan = {
+            x: pan2dRef.current.origPanX - dx * scaleX,
+            y: pan2dRef.current.origPanY - dy * scaleY,
+          };
+          zoom2dStateRef.current = { zoom2d: zoom2dStateRef.current.zoom2d, pan2d: nextPan };
+          setPan2d(nextPan);
+        }
+      }
+      return;
+    }
+    handleSvg2DMouseMove(e);
+  }
+
+  function handleSvg2DPointerUp(e) {
+    const res = pinch2dRef.current.onUp(e);
     pan2dRef.current.dragging = false;
+    if (res.wasPinch) {
+      pan2dRef.current.moved = true;
+    }
   }
 
 
@@ -1675,7 +1756,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
               <div className="geom-panel-head">
                 <div>
                   <strong>3D Wireframe (STAAD Y-Up)</strong>
-                  <small>Drag to orbit · Scroll to zoom</small>
+                  <small>Drag to orbit · Pinch or scroll to zoom</small>
                 </div>
                 <div className="pdf-inline-form">
                   <select
@@ -1691,6 +1772,28 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                       </option>
                     ))}
                   </select>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    data-testid="geom-3d-zoom-out"
+                    aria-label="Zoom out 3D"
+                    onClick={() =>
+                      setZoom3d((z) => Math.max(0.4, Number((z / 1.2).toFixed(3))))
+                    }
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    data-testid="geom-3d-zoom-in"
+                    aria-label="Zoom in 3D"
+                    onClick={() =>
+                      setZoom3d((z) => Math.min(4.0, Number((z * 1.2).toFixed(3))))
+                    }
+                  >
+                    +
+                  </button>
                   <button
                     type="button"
                     className="mini-btn"
@@ -1710,10 +1813,23 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                 role="img"
                 aria-label="3D structural frame wireframe viewer"
                 tabIndex={0}
-                onMouseDown={(e) => {
-                  orbitRef.current = { dragging: true, lastX: e.clientX, lastY: e.clientY };
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                  const res = pinch3dRef.current.onDown(e);
+                  if (res.startedPinch) {
+                    orbitRef.current.dragging = false;
+                  } else if (res.count === 1) {
+                    orbitRef.current = { dragging: true, lastX: e.clientX, lastY: e.clientY };
+                  }
                 }}
-                onMouseMove={(e) => {
+                onPointerMove={(e) => {
+                  const res = pinch3dRef.current.onMove(e);
+                  if (res.pinching) {
+                    setZoom3d((z) =>
+                      Math.max(0.4, Math.min(4.0, Number((z * res.scaleDelta).toFixed(3))))
+                    );
+                    return;
+                  }
                   if (!orbitRef.current.dragging) return;
                   const dx = e.clientX - orbitRef.current.lastX;
                   const dy = e.clientY - orbitRef.current.lastY;
@@ -1722,10 +1838,20 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                   setYaw((y) => y + dx * 0.01);
                   setPitch((p) => Math.max(-1.45, Math.min(1.45, p + dy * 0.01)));
                 }}
-                onMouseUp={() => {
-                  orbitRef.current.dragging = false;
+                onPointerUp={(e) => {
+                  const res = pinch3dRef.current.onUp(e);
+                  if (res.count === 0) {
+                    orbitRef.current.dragging = false;
+                  } else if (res.remaining) {
+                    orbitRef.current = {
+                      dragging: true,
+                      lastX: res.remaining.x,
+                      lastY: res.remaining.y,
+                    };
+                  }
                 }}
-                onMouseLeave={() => {
+                onPointerCancel={(e) => {
+                  pinch3dRef.current.onUp(e);
                   orbitRef.current.dragging = false;
                 }}
               />
@@ -2104,8 +2230,9 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                   height: viewLayout === "2d" ? 620 : undefined,
                   userSelect: "none",
                 }}
-                onMouseDown={handleSvg2DMouseDown}
-                onMouseUp={handleSvg2DMouseUp}
+                onPointerDown={handleSvg2DPointerDown}
+                onPointerUp={handleSvg2DPointerUp}
+                onPointerCancel={handleSvg2DPointerUp}
                 onClick={(e) => {
                   if (pan2dRef.current.moved) {
                     pan2dRef.current.moved = false;
@@ -2113,30 +2240,9 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                   }
                   handleSvg2DClick(e);
                 }}
-                onMouseMove={(e) => {
-                  if (pan2dRef.current.dragging) {
-                    const dx = e.clientX - pan2dRef.current.startX;
-                    const dy = e.clientY - pan2dRef.current.startY;
-                    if (Math.hypot(dx, dy) > 4) {
-                      pan2dRef.current.moved = true;
-                    }
-                    const svg = svg2dRef.current;
-                    if (svg && pan2dRef.current.moved) {
-                      const rect = svg.getBoundingClientRect();
-                      if (rect.width > 0 && rect.height > 0) {
-                        const scaleX = vbW2d / rect.width;
-                        const scaleY = vbH2d / rect.height;
-                        setPan2d({
-                          x: pan2dRef.current.origPanX - dx * scaleX,
-                          y: pan2dRef.current.origPanY - dy * scaleY,
-                        });
-                      }
-                    }
-                    return;
-                  }
-                  handleSvg2DMouseMove(e);
-                }}
-                onMouseLeave={() => {
+                onPointerMove={handleSvg2DPointerMove}
+                onPointerLeave={() => {
+                  if (!pinch2dRef.current) return;
                   pan2dRef.current.dragging = false;
                   setBeamSnapPreview(null);
                 }}

@@ -315,7 +315,7 @@ footer{color:#94a3b8;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .pdf-review-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0 2px}
 .pdf-review-section-head h4{margin:0}
 .pdf-mode-subbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid #223147}
-.pdf-viewport{position:relative;overflow:hidden;height:68vh;min-height:440px;background:#070c14;border:1px solid #26364d;border-radius:10px;user-select:none}
+.pdf-viewport{position:relative;overflow:hidden;height:68vh;min-height:440px;background:#070c14;border:1px solid #26364d;border-radius:10px;user-select:none;touch-action:none}
 .pdf-viewport.mode-inspect{cursor:grab}
 .pdf-viewport.panning{cursor:grabbing !important}
 .pdf-viewport.mode-calibrate,.pdf-viewport.mode-draw_region,.pdf-viewport.mode-set_origin,.pdf-viewport.mode-trace_grid_x,.pdf-viewport.mode-trace_grid_y,.pdf-viewport.mode-stamp_master_grid,.pdf-viewport.mode-place_column,.pdf-viewport.mode-trace_opening{cursor:crosshair}
@@ -334,7 +334,7 @@ footer{color:#94a3b8;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .geom-panel{background:#111d2e;border:1px solid #26364d;border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
 .geom-canvas-3d{width:100%;height:440px;display:block;cursor:grab;background:#070c14;touch-action:none}
 .geom-canvas-3d:active{cursor:grabbing}
-.geom-svg-2d{width:100%;height:440px;display:block;background:#070c14}
+.geom-svg-2d{width:100%;height:440px;display:block;background:#070c14;touch-action:none}
 .geom-clickable{cursor:pointer}
 .geom-floor-tabs{display:flex;gap:5px;flex-wrap:wrap}
 .geom-subbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid #223147;background:#0e1828}
@@ -574,7 +574,7 @@ footer{color:#94a3b8;font-size:10.5px;margin-top:22px;padding-top:12px;border-to
 .pdv-3d-pane{border-right:1px solid #1e293b}
 .pdv-3d-canvas{width:100%;height:100%;min-height:480px;display:block;cursor:grab;touch-action:none}
 .pdv-3d-canvas:active{cursor:grabbing}
-.pdv-cam-pills{position:absolute;top:10px;right:10px;z-index:2;display:flex;gap:4px}
+.pdv-cam-pills{position:absolute;top:10px;right:10px;z-index:2;display:flex;gap:4px;flex-wrap:wrap;max-width:calc(100% - 20px)}
 .pdv-cam-pill{background:rgba(15,23,42,.85);color:#cbd5e1;border:1px solid #334155;border-radius:4px;font-size:10px;padding:3px 7px;cursor:pointer;font-weight:600}
 .pdv-cam-pill:hover{border-color:#38bdf8;color:#38bdf8}
 .pdv-legend{position:absolute;bottom:10px;left:10px;z-index:2;display:flex;gap:10px;padding:4px 9px;background:rgba(15,23,42,.85);border:1px solid #1e293b;border-radius:6px;font-size:10.5px;color:#cbd5e1}
