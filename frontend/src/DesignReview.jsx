@@ -2,6 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { apiJson, apiUrl } from "./api.js";
 import PostDesignViewer from "./PostDesignViewer";
 import {
+  formatSavedTimestamp,
+  loadProjectSnapshot,
+  saveProjectSnapshot,
+} from "./utils/offlineCache.js";
+import {
   handleInteractiveKeyDown,
   handleTabListKeyDown,
   useDialogA11y,
@@ -145,6 +150,8 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [busyStage, setBusyStage] = useState("");
+  const [canCancelBusy, setCanCancelBusy] = useState(false);
+  const activeRequestRef = useRef(null);
   const [overrideModalOpen, setOverrideModalOpen] = useState(false);
   const [overrideReason, setOverrideReason] = useState("");
   const [overrideError, setOverrideError] = useState("");
@@ -244,6 +251,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
     try {
       const p = await apiJson(`/api/projects/${pid}`);
       setFullProject(p);
+      saveProjectSnapshot(project.project_id, p);
       if (p.analysis_design?.params) {
         const synced = { ...p.analysis_design.params };
         const pedDrop = p.structural_model?.options?.footing_depth_m || 0;
@@ -260,7 +268,21 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
         }
       }
     } catch (err) {
-      setError(err.message);
+      const offline =
+        (typeof navigator !== "undefined" && navigator.onLine === false) ||
+        /offline|unreachable|timed out/i.test(err?.message || "");
+      const cached = offline ? loadProjectSnapshot(project.project_id) : null;
+      if (cached?.data) {
+        const p = cached.data;
+        setFullProject(p);
+        if (p.analysis_design?.params) {
+          setParams({ ...p.analysis_design.params });
+        }
+        const stamp = cached.savedAt ? ` (saved ${formatSavedTimestamp(cached.savedAt)})` : "";
+        setNotice(`Offline snapshot loaded${stamp}. Viewing schedules read-only.`);
+      } else {
+        setError(err.message);
+      }
     } finally {
       setBusy(false);
     }
@@ -268,6 +290,9 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
 
   useEffect(() => {
     loadProjectState();
+    return () => {
+      activeRequestRef.current?.abort();
+    };
   }, [project.project_id]);
 
   const model = fullProject?.structural_model;
@@ -617,7 +642,21 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [activeTab, model?.nodes?.length]);
 
+  function handleCancelBusy() {
+    if (activeRequestRef.current) {
+      activeRequestRef.current.abort();
+      activeRequestRef.current = null;
+    }
+    setCanCancelBusy(false);
+    setBusy(false);
+    setBusyStage("");
+  }
+
   async function handleRunDesign() {
+    activeRequestRef.current?.abort();
+    const ctrl = new AbortController();
+    activeRequestRef.current = ctrl;
+    setCanCancelBusy(true);
     setBusy(true);
     setBusyStage("Assembling 3D Stiffness Matrix → Solving NSCP 2015 Combos → Designing Beams, Columns, Footings & SMRF Joints...");
     setError("");
@@ -627,13 +666,23 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ params }),
+        signal: ctrl.signal,
+        timeoutMs: 120000,
       });
-      setFullProject((prev) => (prev ? { ...prev, analysis_design: updated } : prev));
+      setFullProject((prev) => {
+        const next = prev ? { ...prev, analysis_design: updated } : prev;
+        if (next) saveProjectSnapshot(project.project_id, next);
+        return next;
+      });
       setNotice("3D DSM elastic analysis, NSCP 2015 drift checks, and RC member design completed.");
       if (onUpdated) await onUpdated();
     } catch (err) {
       setError(err.message);
     } finally {
+      if (activeRequestRef.current === ctrl) {
+        activeRequestRef.current = null;
+      }
+      setCanCancelBusy(false);
       setBusy(false);
       setBusyStage("");
     }
@@ -665,6 +714,10 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
   }
 
   async function handleAutoResolve() {
+    activeRequestRef.current?.abort();
+    const ctrl = new AbortController();
+    activeRequestRef.current = ctrl;
+    setCanCancelBusy(true);
     setBusy(true);
     setBusyStage("Auto-Resolving failing beams, columns, footings, and drifts...");
     setError("");
@@ -679,6 +732,8 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
           enforce_scwb: enforceScwb,
           upsize_retaining_walls: upsizeRetainingWalls,
         }),
+        signal: ctrl.signal,
+        timeoutMs: 120000,
       });
       setAutoLog(res);
       setAutoChangesExpanded(true);
@@ -693,6 +748,10 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
     } catch (err) {
       setError(err.message);
     } finally {
+      if (activeRequestRef.current === ctrl) {
+        activeRequestRef.current = null;
+      }
+      setCanCancelBusy(false);
       setBusy(false);
       setBusyStage("");
     }
@@ -1000,8 +1059,30 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
       )}
       {error && <div className="pdf-alert error">{error}</div>}
       {busy && busyStage && (
-        <div className="notice" style={{ borderLeft: "3px solid #38bdf8" }}>
-          <strong>Working...</strong> {busyStage}
+        <div
+          className="notice"
+          style={{
+            borderLeft: "3px solid #38bdf8",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            flexWrap: "wrap",
+          }}
+        >
+          <span>
+            <strong>Working...</strong> {busyStage}
+          </span>
+          {canCancelBusy && (
+            <button
+              type="button"
+              className="secondary mini"
+              data-testid="cancel-busy-btn"
+              onClick={handleCancelBusy}
+            >
+              Cancel
+            </button>
+          )}
         </div>
       )}
       {notice && <div className="notice">{notice}</div>}

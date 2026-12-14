@@ -11,7 +11,8 @@ let _fetchWrapped = false;
 
 /**
  * Wrap window.fetch once so every /api/* call automatically includes HttpOnly cookies
- * (credentials: "include") and triggers a clean session-expired event on HTTP 401.
+ * (credentials: "include"), broadcasts online/offline connectivity transitions,
+ * and triggers a clean session-expired event on HTTP 401.
  */
 export function installApiFetchDefaults() {
   if (_fetchWrapped || typeof window === "undefined" || typeof window.fetch !== "function") {
@@ -31,7 +32,19 @@ export function installApiFetchDefaults() {
       ? { credentials: "include", ...(init || {}) }
       : init;
 
-    const res = await nativeFetch(input, nextInit);
+    let res;
+    try {
+      res = await nativeFetch(input, nextInit);
+    } catch (err) {
+      if (isApiCall && err?.name !== "AbortError") {
+        window.dispatchEvent(new CustomEvent("sao:network-offline"));
+      }
+      throw err;
+    }
+
+    if (isApiCall) {
+      window.dispatchEvent(new CustomEvent("sao:network-online"));
+    }
 
     if (
       isApiCall &&
@@ -60,8 +73,62 @@ export function formatApiError(body, fallback = "Request failed") {
   return body.message || fallback;
 }
 
+function createTimedSignal(externalSignal, timeoutMs) {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  const timerId =
+    typeof timeoutMs === "number" && timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  return {
+    signal: controller.signal,
+    didTimeout: () => timedOut,
+    wasCanceled: () => Boolean(externalSignal?.aborted) && !timedOut,
+    cleanup: () => {
+      if (timerId !== null) clearTimeout(timerId);
+      if (externalSignal) externalSignal.removeEventListener("abort", onExternalAbort);
+    },
+  };
+}
+
+function normalizeFetchFailure(err, guard) {
+  if (err?.name === "AbortError") {
+    if (guard.didTimeout()) {
+      return new Error("Request timed out — check your connection and retry.");
+    }
+    return new Error("Request canceled.");
+  }
+  if (err?.name === "TypeError") {
+    return new Error("Offline or server unreachable — showing last synced data where available.");
+  }
+  return err;
+}
+
 export async function apiJson(path, options = {}) {
-  const res = await fetch(apiUrl(path), options);
+  const { timeoutMs = 90000, signal: externalSignal, ...fetchOptions } = options || {};
+  const guard = createTimedSignal(externalSignal, timeoutMs);
+  let res;
+  try {
+    res = await fetch(apiUrl(path), { ...fetchOptions, signal: guard.signal });
+  } catch (err) {
+    throw normalizeFetchFailure(err, guard);
+  } finally {
+    guard.cleanup();
+  }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(formatApiError(body, `Request failed (${res.status})`));
@@ -70,7 +137,16 @@ export async function apiJson(path, options = {}) {
 }
 
 export async function apiDownload(path, fallbackFilename = "download", options = {}) {
-  const res = await fetch(apiUrl(path), options);
+  const { timeoutMs = 120000, signal: externalSignal, ...fetchOptions } = options || {};
+  const guard = createTimedSignal(externalSignal, timeoutMs);
+  let res;
+  try {
+    res = await fetch(apiUrl(path), { ...fetchOptions, signal: guard.signal });
+  } catch (err) {
+    throw normalizeFetchFailure(err, guard);
+  } finally {
+    guard.cleanup();
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(formatApiError(body, `Download failed (${res.status})`));

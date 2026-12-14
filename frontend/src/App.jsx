@@ -1,5 +1,14 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl } from "./api.js";
+import {
+  clearOfflineCache,
+  formatSavedTimestamp,
+  loadProjectListSnapshot,
+  loadProjectSnapshot,
+  saveProjectListSnapshot,
+  saveProjectSnapshot,
+} from "./utils/offlineCache.js";
+import { useInstallPrompt } from "./utils/pwa.js";
 import { MODULE_IDS, STATUS_LABELS, deriveModuleStatuses } from "./utils/moduleStatus.js";
 import { useEscapeKey } from "./utils/useDialogA11y.js";
 
@@ -93,6 +102,27 @@ export default function App() {
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState("info");
   const [busy, setBusy] = useState(false);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== "undefined" ? navigator.onLine !== false : true
+  );
+  const [offlineSavedAt, setOfflineSavedAt] = useState("");
+  const [reconnectedNotice, setReconnectedNotice] = useState(false);
+  const wasOfflineRef = useRef(
+    typeof navigator !== "undefined" ? navigator.onLine === false : false
+  );
+  const reconnectedTimerRef = useRef(null);
+  const { canInstall, promptInstall } = useInstallPrompt();
+
+  function triggerReconnectedNotice() {
+    setReconnectedNotice(true);
+    if (reconnectedTimerRef.current) {
+      clearTimeout(reconnectedTimerRef.current);
+    }
+    reconnectedTimerRef.current = window.setTimeout(() => {
+      setReconnectedNotice(false);
+      reconnectedTimerRef.current = null;
+    }, 4000);
+  }
 
   function showNotice(text) {
     setMessageType("info");
@@ -231,33 +261,65 @@ export default function App() {
     try {
       const hRes = await fetch(apiUrl("/api/health"));
       const h = hRes.ok ? await hRes.json() : { status: "error" };
-      setHealth(h.status === "ok" ? "Connected" : "Unavailable");
+      const connected = hRes.ok && h.status === "ok";
+      setHealth(connected ? "Connected" : "Unavailable");
+      setIsOnline(true);
       const listRes = await fetch(apiUrl("/api/projects"));
-      const list = listRes.ok ? await listRes.json() : [];
-      const safeList = Array.isArray(list) ? list : [];
-      setProjects(safeList);
-
-      // Reconcile persisted activeProjectId so missing/deleted/corrupted IDs never cause 404s
-      const validProjects = safeList.filter((p) => !p.corrupted);
-      setActiveProjectId((prevId) => {
-        const stillValid = prevId && validProjects.some((p) => p.project_id === prevId);
-        const nextId = stillValid ? prevId : (validProjects[0]?.project_id || "");
-        try {
-          if (nextId) window.localStorage.setItem(ACTIVE_PROJECT_STORAGE_KEY, nextId);
-          else window.localStorage.removeItem(ACTIVE_PROJECT_STORAGE_KEY);
-        } catch {
-          // ignore
+      if (listRes.ok) {
+        const list = await listRes.json();
+        const safeList = Array.isArray(list) ? list : [];
+        setProjects(safeList);
+        saveProjectListSnapshot(safeList);
+        setOfflineSavedAt("");
+        if (connected && wasOfflineRef.current) {
+          wasOfflineRef.current = false;
+          triggerReconnectedNotice();
         }
-        return nextId;
-      });
-      return safeList;
+
+        // Reconcile persisted activeProjectId so missing/deleted/corrupted IDs never cause 404s
+        const validProjects = safeList.filter((p) => !p.corrupted);
+        setActiveProjectId((prevId) => {
+          const stillValid = prevId && validProjects.some((p) => p.project_id === prevId);
+          const nextId = stillValid ? prevId : (validProjects[0]?.project_id || "");
+          try {
+            if (nextId) window.localStorage.setItem(ACTIVE_PROJECT_STORAGE_KEY, nextId);
+            else window.localStorage.removeItem(ACTIVE_PROJECT_STORAGE_KEY);
+          } catch {
+            // ignore
+          }
+          return nextId;
+        });
+        return safeList;
+      }
+      return [];
     } catch {
+      wasOfflineRef.current = true;
+      setReconnectedNotice(false);
       setHealth("Backend unavailable");
+      const snap = loadProjectListSnapshot();
+      if (snap && Array.isArray(snap.projects)) {
+        setProjects((prev) => (prev.length > 0 ? prev : snap.projects));
+        setOfflineSavedAt(snap.savedAt || "");
+        const validCached = snap.projects.filter((p) => !p.corrupted);
+        setActiveProjectId((prevId) => {
+          const stillValid = prevId && validCached.some((p) => p.project_id === prevId);
+          return stillValid ? prevId : (validCached[0]?.project_id || "");
+        });
+        return snap.projects;
+      }
       return [];
     }
   }
 
   function clearWorkspaceState() {
+    clearOfflineCache();
+    setOfflineSavedAt("");
+    wasOfflineRef.current = false;
+    setReconnectedNotice(false);
+    if (reconnectedTimerRef.current) {
+      clearTimeout(reconnectedTimerRef.current);
+      reconnectedTimerRef.current = null;
+    }
     setProjects([]);
     setShowModule01(false);
     setShowProfileModal(false);
@@ -308,6 +370,32 @@ export default function App() {
     bootstrapSession();
     return () => {
       cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    function onOnline() {
+      setIsOnline(true);
+    }
+    function onOffline() {
+      wasOfflineRef.current = true;
+      setReconnectedNotice(false);
+      setIsOnline(false);
+      setHealth("Backend unavailable");
+    }
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("sao:network-online", onOnline);
+    window.addEventListener("sao:network-offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("sao:network-online", onOnline);
+      window.removeEventListener("sao:network-offline", onOffline);
+      if (reconnectedTimerRef.current) {
+        clearTimeout(reconnectedTimerRef.current);
+        reconnectedTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -374,10 +462,23 @@ export default function App() {
     fetch(apiUrl(`/api/projects/${pid}`))
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (!cancelled) setActiveFull(d && d.project_info ? d : null);
+        if (cancelled) return;
+        if (d && d.project_info) {
+          setActiveFull(d);
+          saveProjectSnapshot(activeProjectId, d);
+        } else {
+          setActiveFull(null);
+        }
       })
       .catch(() => {
-        if (!cancelled) setActiveFull(null);
+        if (cancelled) return;
+        const cached = loadProjectSnapshot(activeProjectId);
+        if (cached?.data) {
+          setActiveFull(cached.data);
+          if (cached.savedAt) setOfflineSavedAt(cached.savedAt);
+        } else {
+          setActiveFull(null);
+        }
       });
     fetch(apiUrl(`/api/projects/${pid}/pdf-imports`))
       .then((r) => (r.ok ? r.json() : []))
@@ -817,6 +918,16 @@ export default function App() {
               + New Project
             </button>
           )}
+          {canInstall && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => promptInstall()}
+              data-testid="install-app-header-btn"
+            >
+              Install App
+            </button>
+          )}
           <div className="user-menu" ref={userMenuRef}>
             <button
               type="button"
@@ -860,6 +971,19 @@ export default function App() {
                     Load demonstration project
                   </button>
                 )}
+                {canInstall && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="user-menu-item"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      promptInstall();
+                    }}
+                  >
+                    Install App
+                  </button>
+                )}
                 {authEnabled && authenticated && (
                   <button
                     type="button"
@@ -879,6 +1003,31 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {(!isOnline || health === "Backend unavailable") && (
+        <div className="offline-banner" role="status" data-testid="offline-banner">
+          <div>
+            <strong>Offline mode</strong> — viewing locally cached project snapshots
+            {offlineSavedAt ? ` (last synced ${formatSavedTimestamp(offlineSavedAt)})` : ""}. Running
+            analysis, saving changes, and downloading exports require an active server connection.
+          </div>
+          <button
+            type="button"
+            className="secondary mini"
+            data-testid="offline-retry-btn"
+            disabled={busy}
+            onClick={() => refresh()}
+          >
+            Retry Connection
+          </button>
+        </div>
+      )}
+
+      {isOnline && health !== "Backend unavailable" && reconnectedNotice && (
+        <div className="notice" role="status" data-testid="reconnected-banner">
+          Connection restored — workspace synced.
+        </div>
+      )}
 
       <main>
       <ModuleErrorBoundary resetKey={`${activeProjectId}:${showModule01 ? "m01" : importProject ? "m02" : geometryProject ? "m03" : sizingProject ? "m04" : loadsProject ? "m05" : designProject ? "m06" : cadProject ? "m07" : reportProject ? "m08" : "dash"}`} onRecover={() => { setShowModule01(false); setImportProject(null); setGeometryProject(null); setSizingProject(null); setLoadsProject(null); setDesignProject(null); setCadProject(null); setReportProject(null); }}>

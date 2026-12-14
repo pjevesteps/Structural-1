@@ -18,6 +18,7 @@
   color-scheme:dark;
 }
 *{box-sizing:border-box}
+html,body{overflow-x:clip}
 body{
   margin:0;
   background-color:var(--bg-canvas);
@@ -32,7 +33,25 @@ body{
 ::-webkit-scrollbar-thumb{background:#1e293b;border-radius:4px}
 ::-webkit-scrollbar-thumb:hover{background:#334155}
 code,.mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
-.shell{max-width:1420px;margin:auto;padding:0 20px 32px}
+.shell{
+  max-width:1420px;margin:auto;
+  padding:0 max(20px,env(safe-area-inset-right)) max(32px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));
+}
+.offline-banner{
+  background:#2b2010;
+  border:1px solid rgba(245,158,11,.55);
+  color:#fde68a;
+  border-radius:8px;
+  padding:10px 12px;
+  margin-bottom:14px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  flex-wrap:wrap;
+  font-size:12px;
+  line-height:1.45;
+}
 .cmd-header,header{
   min-height:58px;
   display:flex;
@@ -873,6 +892,67 @@ button.danger:hover:not(:disabled){background:#b91c1c;border-color:#dc2626}
 :where(button,a,input,select,textarea,[tabindex="0"],[role="tab"],[role="button"]):focus-visible{
   outline:2px solid var(--accent-cyan);
   outline-offset:2px;
+}
+
+@media (max-width:768px){
+  .cmd-header{gap:10px;padding:10px 0}
+  .cmd-actions{width:100%;margin-left:0;justify-content:flex-start}
+  .user-menu-panel{max-width:calc(100vw - 24px)}
+
+  button,.secondary,.pipe-pill,.filter-btn,.pdf-chip,.user-menu-item,.geom-floor-tabs.loads-tabs button{min-height:44px}
+  .mini-btn{min-width:40px;min-height:40px}
+
+  input[type="text"],input[type="number"],input[type="password"],select,textarea{font-size:16px}
+
+  .target-select-col{min-width:0;width:100%}
+  .target-select{width:100%;max-width:100%}
+  .dash-section-head{flex-wrap:wrap;align-items:flex-start}
+  .geom-header,.pdf-topbar{align-items:flex-start}
+  .geom-header-actions,.pdf-topbar-actions{width:100%}
+
+  .geom-options-bar{gap:10px}
+  .geom-options-bar .pdf-inline-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%;align-items:stretch}
+  .geom-options-bar .pdf-hint{grid-column:1 / -1}
+  .geom-options-bar .pdf-field-chip{flex-direction:column;align-items:stretch;gap:4px}
+  .geom-options-bar .pdf-field-chip input,.geom-options-bar .pdf-select{width:100%;min-width:0}
+  .geom-options-bar .pdf-modes{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+
+  .design-param-bar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end}
+  .design-param-field{min-width:0}
+  .design-param-field input,.design-param-field select{width:100%;min-width:0}
+  .geom-floor-tabs.loads-tabs{display:flex;flex-wrap:nowrap;overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
+  .geom-floor-tabs.loads-tabs button{flex:0 0 auto;white-space:nowrap}
+  .sizing-table-wrap,.table-wrap,.auto-resolve-changes-wrap{max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+
+  .pdv-studio-head{flex-wrap:wrap}
+  .pdv-workspace{min-height:0}
+  .pdv-3d-pane{border-right:none;border-bottom:1px solid #1e293b}
+  .pdv-legend{flex-wrap:wrap;max-width:calc(100% - 20px)}
+}
+
+@media (max-width:600px){
+  .shell{
+    padding-left:max(12px,env(safe-area-inset-left));
+    padding-right:max(12px,env(safe-area-inset-right));
+  }
+  .target-actions{width:100%}
+  .resume-btn{width:100%}
+  .cmd-new-proj input,.new-proj-form input,.rev-create-form input{min-width:0;width:100%}
+  .projects nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+  .geom-canvas-3d,.geom-svg-2d{height:300px}
+  .pdv-pane,.pdv-3d-canvas,.pdv-2d-svg{min-height:300px}
+  .pdv-pin-btn{margin-left:0}
+  .pdf-viewport{height:52vh;min-height:300px}
+  .cad-viewport{height:340px}
+  .report-paper{padding:16px 14px}
+  .report-grand-split span{text-align:left}
+  .modal-backdrop{padding:8px}
+  .modal,.m3d-modal{width:100%;padding:12px}
+  .calc-trace-grid{grid-template-columns:1fr}
+}
+
+@media (max-width:420px){
+  .geom-options-bar .pdf-modes{grid-template-columns:repeat(auto-fit,minmax(100px,1fr))}
 }
 
 @media (prefers-reduced-motion: reduce){

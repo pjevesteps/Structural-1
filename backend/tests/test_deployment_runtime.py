@@ -8,7 +8,7 @@ if str(ROOT) not in sys.path:
 from fastapi.testclient import TestClient
 
 from backend.app import storage
-from backend.app.main import app
+from backend.app.main import _static_file_response, app
 
 
 def test_health_and_dynamic_data_dir_override(tmp_path, monkeypatch):
@@ -63,13 +63,32 @@ def test_api_nonexistent_returns_404_json_not_index_html(tmp_path, monkeypatch):
     Verify /api/nonexistent always returns 404 JSON even when frontend/dist is built and mounted.
     """
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "vol2"))
-    client = TestClient(app)
+    with TestClient(app) as client:
+        r_missing = client.get("/api/nonexistent")
+        assert r_missing.status_code == 404
+        assert "application/json" in (r_missing.headers.get("content-type") or "")
+        assert "detail" in r_missing.json()
 
-    r_missing = client.get("/api/nonexistent")
-    assert r_missing.status_code == 404
-    assert "application/json" in (r_missing.headers.get("content-type") or "")
-    assert "detail" in r_missing.json()
+        r_missing_nested = client.get("/api/does/not/exist")
+        assert r_missing_nested.status_code == 404
+        assert "application/json" in (r_missing_nested.headers.get("content-type") or "")
 
-    r_missing_nested = client.get("/api/does/not/exist")
-    assert r_missing_nested.status_code == 404
-    assert "application/json" in (r_missing_nested.headers.get("content-type") or "")
+
+def test_pwa_static_file_response_headers(tmp_path):
+    """Verify manifest.webmanifest and sw.js receive spec-compliant MIME type and cache headers."""
+    manifest_file = tmp_path / "manifest.webmanifest"
+    manifest_file.write_text('{"short_name": "StructFlow"}', encoding="utf-8")
+    sw_file = tmp_path / "sw.js"
+    sw_file.write_text("self.addEventListener('fetch', () => {});", encoding="utf-8")
+    icon_file = tmp_path / "icon-192.png"
+    icon_file.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    resp_manifest = _static_file_response(manifest_file)
+    assert resp_manifest.media_type == "application/manifest+json"
+
+    resp_sw = _static_file_response(sw_file)
+    assert resp_sw.media_type == "application/javascript"
+    assert resp_sw.headers.get("cache-control") == "no-cache"
+
+    resp_icon = _static_file_response(icon_file)
+    assert Path(resp_icon.path) == icon_file

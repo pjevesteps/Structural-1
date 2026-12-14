@@ -455,6 +455,18 @@ def compare_project_revision(
         raise HTTPException(status_code=404, detail=str(exc))
 
 
+def _static_file_response(candidate: Path) -> FileResponse:
+    if candidate.name == "manifest.webmanifest":
+        return FileResponse(candidate, media_type="application/manifest+json")
+    if candidate.name == "sw.js":
+        return FileResponse(
+            candidate,
+            media_type="application/javascript",
+            headers={"Cache-Control": "no-cache"},
+        )
+    return FileResponse(candidate)
+
+
 # Single-container static frontend serving (mounted AFTER all /api routers)
 FRONTEND_DIST = (Path(__file__).resolve().parents[2] / "frontend" / "dist").resolve()
 if FRONTEND_DIST.is_dir():
@@ -470,7 +482,7 @@ if FRONTEND_DIST.is_dir():
             try:
                 candidate = (FRONTEND_DIST / full_path).resolve()
                 if candidate.is_relative_to(FRONTEND_DIST) and candidate.is_file():
-                    return FileResponse(candidate)
+                    return _static_file_response(candidate)
             except (OSError, ValueError):
                 pass
         index_html = FRONTEND_DIST / "index.html"
