@@ -1,8 +1,8 @@
-# ASEO System Architecture
+# StructFlow System Architecture
 
 ## Separation of Concerns: Deterministic Mechanics vs. AI Workflow Assistance
 
-A core design principle of the **AI Structural Engineering Office (ASEO)** is a strict boundary between **workflow interpretation** and **structural engineering calculations**:
+A core design principle of **StructFlow** *(formerly AI Structural Engineering Office / ASEO)* is a strict boundary between **workflow interpretation** and **structural engineering calculations**:
 
 1. **Plan Ingestion & Heuristic Interpretation Layer** *(Module 02 Plan Import & Workflow Guidance)*
    - Ingests three engineering formats—multi-page architectural **PDFs** (vector + scanned raster), **AutoCAD DXF/DWG** (ASCII and Binary DXF), and **STAAD.Pro `.std`** models—into a locked, revisioned staging store (`ImportDocumentState` + append-only `audit.jsonl`).
@@ -44,4 +44,4 @@ flowchart LR
 | `backend/app/cad/` | Module 07 multi-sheet AutoCAD DXF drawing generator |
 | `backend/app/reports/` | Module 08 OBO PDF/DOCX calculation reports, 3D visuals, charts & PNS 49 BOM |
 | `frontend/src/` | React + Vite workstation UI, 2D/3D viewers, Verification Center modal |
-| `benchmarks/` | Permanent reference benchmark building archive (ASEO + STAAD.Pro + hand calculations) |
+| `benchmarks/` | Permanent reference benchmark building archive (StructFlow + STAAD.Pro + hand calculations) |

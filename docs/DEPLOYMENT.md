@@ -1,8 +1,8 @@
-# ASEO Production Deployment, Security & Operations Guide
+# StructFlow Production Deployment, Security & Operations Guide
 
-> For Railway cloud and tablet deployment setup, see [DEPLOYMENT.md](../DEPLOYMENT.md).
+> For Railway cloud and tablet deployment setup, see [DEPLOYMENT.md](../DEPLOYMENT.md) (live Private Beta URL: `https://structural-1-production.up.railway.app`).
 
-This guide covers deploying **ASEO** securely for an engineering office or controlled team environment (HTTPS, RBAC, secrets management, persistent storage backups, audit integrity monitoring, and release verification).
+This guide covers deploying **StructFlow** securely for an engineering office or controlled team environment (HTTPS, RBAC, secrets management, persistent storage backups, audit integrity monitoring, and release verification).
 
 ---
 
@@ -24,14 +24,14 @@ Set these in your host/container secrets manager (never commit `.env` files with
 
 ## 2. HTTPS Reverse Proxy (Recommended)
 
-Terminate TLS at Nginx, Caddy, or Railway/Cloudflare ingress and forward `X-Forwarded-Proto: https` so ASEO automatically sets the `Secure` attribute on session cookies (`sao_session`):
+Terminate TLS at Nginx, Caddy, or Railway/Cloudflare ingress and forward `X-Forwarded-Proto: https` so StructFlow automatically sets the `Secure` attribute on session cookies (`sao_session`):
 
 ```nginx
 server {
     listen 443 ssl http2;
     server_name aseo.yourfirm.ph;
 
-    client_max_body_size 55M; # matches ASEO 50 MB PDF/CAD upload cap
+    client_max_body_size 55M; # matches StructFlow 50 MB PDF/CAD upload cap
 
     location / {
         proxy_pass http://127.0.0.1:8000;
@@ -47,7 +47,7 @@ server {
 
 ## 3. Data Persistence, Backups & Disaster Recovery
 
-ASEO persists projects atomically (`temp file → flush → fsync → os.replace`) with 3 rolling per-project backups under `<DATA_DIR>/backups/<project_id>/` and automatic recovery if a primary JSON is corrupted.
+StructFlow persists projects atomically (`temp file → flush → fsync → os.replace`) with 3 rolling per-project backups under `<DATA_DIR>/backups/<project_id>/` and automatic recovery if a primary JSON is corrupted.
 
 ### Automated Backup & Restore Drill Script
 Run the built-in operational drill script (archives `<DATA_DIR>`, verifies the tamper-evident `audit_log.jsonl` SHA-256 hash chain, validates every restored `ProjectState` JSON in an isolated temp folder, and checks the `VERIFIED_RELEASE` gate):
@@ -59,7 +59,7 @@ python scripts/backup_and_verify.py --out-dir /var/backups/aseo
 ### Recommended Daily Off-Host Backup Drill
 1. Snapshot `<STRUCTURAL_AI_DATA_DIR>` nightly (encrypted `tar.gz` or volume snapshot to S3/GCS/B2).
 2. Retain at least 30 daily + 12 monthly archives.
-3. Quarterly restore test: extract into a staging volume, boot ASEO, and verify:
+3. Quarterly restore test: extract into a staging volume, boot StructFlow, and verify:
    - `GET /api/health` returns `200 OK`
    - `GET /api/verification/audit-integrity` returns `{"valid": true}` (confirms the tamper-evident `audit_log.jsonl` SHA-256 hash chain is intact)
    - `POST /api/verification/run` returns `"release_gate": "VERIFIED_RELEASE"` (`15/15`)

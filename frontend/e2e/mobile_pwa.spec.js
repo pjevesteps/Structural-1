@@ -218,4 +218,65 @@ test.describe("Mobile UI & Offline PWA Sprint 1", () => {
     await assertNoHorizontalOverflow(page, "Module 03 after pinch 390px");
     assertClean();
   });
+
+  test("Offline cache is user-namespaced and purges foreign/expired session snapshots", async ({
+    page,
+  }) => {
+    const assertClean = attachPageErrorGuard(page);
+
+    await page.goto("/");
+    await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+
+    const projectCards = page.locator("section.projects article");
+    if ((await projectCards.count()) === 0) {
+      await page.getByTestId("user-menu-button").click();
+      await page.getByRole("menuitem", { name: "Load demonstration project" }).click();
+      await expect(projectCards.first()).toBeVisible();
+    }
+
+    // Verify namespaced anonymous key is stored cleanly and seed foreign/legacy keys
+    await page.evaluate(() => {
+      window.localStorage.setItem(
+        "structflow_offline:other_user:project:SECRET-01",
+        JSON.stringify({ data: { secret: true }, savedAt: new Date().toISOString() })
+      );
+      window.localStorage.setItem(
+        "structflow_offline_cache_v1:project:OLD-01",
+        JSON.stringify({ data: { legacy: true }, savedAt: new Date().toISOString() })
+      );
+    });
+
+    await page.reload();
+    await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+
+    const afterReloadKeys = await page.evaluate(() => Object.keys(window.localStorage));
+    expect(afterReloadKeys.some((k) => k.startsWith("structflow_offline:anonymous:"))).toBe(true);
+    expect(afterReloadKeys).not.toContain("structflow_offline:other_user:project:SECRET-01");
+    expect(afterReloadKeys).not.toContain("structflow_offline_cache_v1:project:OLD-01");
+
+    // Simulate an expired/unauthenticated session when AUTH_ENABLED is true
+    await page.route("**/api/auth/me", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          auth_enabled: true,
+          authenticated: false,
+          username: null,
+          role: "viewer",
+        }),
+      })
+    );
+
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Sign In" })).toBeVisible();
+
+    const expiredKeys = await page.evaluate(() =>
+      Object.keys(window.localStorage).filter(
+        (k) => k.startsWith("structflow_offline:") || k.startsWith("structflow_offline_cache_v1:")
+      )
+    );
+    expect(expiredKeys).toEqual([]);
+    assertClean();
+  });
 });

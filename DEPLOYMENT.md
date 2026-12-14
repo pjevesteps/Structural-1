@@ -2,7 +2,7 @@
 
 > For production RBAC, security headers, and backup/audit operations, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-This repository packages **Structural AI Office** as a single-container full-stack service (FastAPI backend + compiled React/Vite frontend) designed for 24/7 cloud and tablet access on [Railway](https://railway.app/).
+This repository packages **StructFlow** as a single-container full-stack service (FastAPI backend + compiled React/Vite frontend) designed for 24/7 cloud and tablet access on [Railway](https://railway.app/) (live Private Beta instance: `https://structural-1-production.up.railway.app`).
 
 ## 1. Deploy on Railway
 
@@ -15,7 +15,7 @@ This repository packages **Structural AI Office** as a single-container full-sta
    - Set **Mount Path** to `/app/data`.
 4. Set **Environment Variables** in Railway → **Variables**:
    - `DATA_DIR=/app/data`
-   - *(Optional)* `CORS_ORIGINS=https://<your-app>.up.railway.app` (or `*` if accessed from external clients without credentials).
+   - *(Optional)* `CORS_ORIGINS=https://structural-1-production.up.railway.app` (explicit origin without trailing slashes; never `*` with credentials in production).
    - **Phase 1 Beta Authentication & Per-User Isolation (Optional)**:
      - `AUTH_ENABLED=true` (omit or set `false` for open local development)
      - `AUTH_SECRET=<random-64-char-hex-secret>` (keeps signed `sao_session` cookies valid across container restarts)

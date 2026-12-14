@@ -1,6 +1,6 @@
-# ASEO Verification & Testing Guide
+# StructFlow Verification & Testing Guide
 
-ASEO enforces multi-layer automated testing across independent analytical benchmarks, full backend integration suites, frontend builds, and end-to-end browser workflows.
+StructFlow enforces multi-layer automated testing across independent analytical benchmarks, full backend integration suites, frontend builds, and end-to-end browser workflows.
 
 ## 1. Independent Engineering V&V Benchmark Suite (Pytest — 21 Tests)
 
@@ -12,7 +12,7 @@ pytest backend/tests/test_engineering_benchmarks.py -v
 
 ## 2. Live Runtime Engineering Verification Center (15 Benchmarks + Release Gate)
 
-Verify the exact same runtime engine surfaced in ASEO's **V&V Center** UI and **Software V&V Certificate PDF**:
+Verify the exact same runtime engine surfaced in StructFlow's **V&V Center** UI and **Software V&V Certificate PDF**:
 
 ```bash
 python -c "from backend.app.verification.engine import run_verification_suite; r = run_verification_suite(persist=False); print(r['release_gate'], f\"{r['passed_count']}/{r['total_count']}\", 'commit:', r['git_commit'])"

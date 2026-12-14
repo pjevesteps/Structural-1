@@ -1,12 +1,71 @@
-const CACHE_PREFIX = "structflow_offline_cache_v1:";
-const PROJECT_KEY_PREFIX = `${CACHE_PREFIX}project:`;
-const LIST_KEY = `${CACHE_PREFIX}project_list`;
+const BASE_PREFIX = "structflow_offline:";
+const LEGACY_PREFIX = "structflow_offline_cache_v1:";
 const MAX_STRING_BYTES = 50_000;
 export const MAX_PROJECT_JSON_BYTES = 1_500_000;
 export const MAX_CACHED_PROJECTS = 3;
 
+let activeScope = "anonymous";
+
+function normalizeUser(username) {
+  const clean = String(username || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, "");
+  return clean || "";
+}
+
+function scopePrefix() {
+  return activeScope ? `${BASE_PREFIX}${activeScope}:` : "";
+}
+
+function listKey() {
+  const prefix = scopePrefix();
+  return prefix ? `${prefix}project_list` : "";
+}
+
+function projectKeyPrefix() {
+  const prefix = scopePrefix();
+  return prefix ? `${prefix}project:` : "";
+}
+
 function projectKey(projectId) {
-  return `${PROJECT_KEY_PREFIX}${String(projectId || "").trim()}`;
+  const prefix = projectKeyPrefix();
+  const cleanId = String(projectId || "").trim();
+  return prefix && cleanId ? `${prefix}${cleanId}` : "";
+}
+
+export function getOfflineCacheScope() {
+  return activeScope;
+}
+
+/**
+ * Scope offline snapshots to the authenticated user (or "anonymous" when auth is disabled)
+ * and immediately purge legacy or foreign-user snapshots from localStorage.
+ */
+export function setOfflineCacheUser(username, authEnabled) {
+  const clean = normalizeUser(username);
+  activeScope = authEnabled ? (clean || null) : "anonymous";
+  if (typeof window === "undefined") return;
+  const keepPrefix = scopePrefix();
+  try {
+    const keysToDelete = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (!k) continue;
+      if (k.startsWith(LEGACY_PREFIX)) {
+        keysToDelete.push(k);
+        continue;
+      }
+      if (k.startsWith(BASE_PREFIX) && (!keepPrefix || !k.startsWith(keepPrefix))) {
+        keysToDelete.push(k);
+      }
+    }
+    for (const k of keysToDelete) {
+      window.localStorage.removeItem(k);
+    }
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
 }
 
 function stripHeavyMedia(value) {
@@ -28,10 +87,12 @@ function stripHeavyMedia(value) {
 }
 
 function enforceProjectLruCap(currentKey) {
+  const keyPrefix = projectKeyPrefix();
+  if (!keyPrefix) return;
   const entries = [];
   for (let i = 0; i < window.localStorage.length; i += 1) {
     const k = window.localStorage.key(i);
-    if (!k || !k.startsWith(PROJECT_KEY_PREFIX) || k === currentKey) continue;
+    if (!k || !k.startsWith(keyPrefix) || k === currentKey) continue;
     let savedMs = 0;
     try {
       const parsed = JSON.parse(window.localStorage.getItem(k) || "{}");
@@ -52,22 +113,25 @@ function enforceProjectLruCap(currentKey) {
 }
 
 export function saveProjectListSnapshot(projects) {
-  if (typeof window === "undefined" || !Array.isArray(projects)) return;
+  const key = listKey();
+  if (typeof window === "undefined" || !key || !Array.isArray(projects)) return false;
   try {
     const payload = {
       projects,
       savedAt: new Date().toISOString(),
     };
-    window.localStorage.setItem(LIST_KEY, JSON.stringify(payload));
+    window.localStorage.setItem(key, JSON.stringify(payload));
+    return true;
   } catch {
-    // Ignore storage quota / privacy-mode errors
+    return false;
   }
 }
 
 export function loadProjectListSnapshot() {
-  if (typeof window === "undefined") return null;
+  const key = listKey();
+  if (typeof window === "undefined" || !key) return null;
   try {
-    const raw = window.localStorage.getItem(LIST_KEY);
+    const raw = window.localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed?.projects)) return null;
@@ -81,7 +145,8 @@ export function loadProjectListSnapshot() {
 }
 
 export function saveProjectSnapshot(projectId, fullProject) {
-  if (typeof window === "undefined" || !projectId || !fullProject) return false;
+  const key = projectKey(projectId);
+  if (typeof window === "undefined" || !key || !fullProject) return false;
   try {
     const light = stripHeavyMedia(fullProject);
     const serialized = JSON.stringify({
@@ -91,20 +156,19 @@ export function saveProjectSnapshot(projectId, fullProject) {
     if (serialized.length > MAX_PROJECT_JSON_BYTES) {
       return false;
     }
-    const key = projectKey(projectId);
     enforceProjectLruCap(key);
     window.localStorage.setItem(key, serialized);
     return true;
   } catch {
-    // Ignore storage quota / privacy-mode errors
     return false;
   }
 }
 
 export function loadProjectSnapshot(projectId) {
-  if (typeof window === "undefined" || !projectId) return null;
+  const key = projectKey(projectId);
+  if (typeof window === "undefined" || !key) return null;
   try {
-    const raw = window.localStorage.getItem(projectKey(projectId));
+    const raw = window.localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed?.data) return null;
@@ -123,7 +187,9 @@ export function clearOfflineCache() {
     const keys = [];
     for (let i = 0; i < window.localStorage.length; i += 1) {
       const k = window.localStorage.key(i);
-      if (k && k.startsWith(CACHE_PREFIX)) keys.push(k);
+      if (k && (k.startsWith(BASE_PREFIX) || k.startsWith(LEGACY_PREFIX))) {
+        keys.push(k);
+      }
     }
     for (const k of keys) {
       window.localStorage.removeItem(k);

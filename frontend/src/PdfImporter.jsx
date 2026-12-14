@@ -2265,6 +2265,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
     if (!doc || !activePage) return;
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       const res = await apiJson(
         `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/transfer-levels`,

@@ -1,4 +1,4 @@
-# ASEO REST API Reference
+# StructFlow REST API Reference
 
 Base URL (local development): `http://127.0.0.1:8000` (proxied from Vite at `http://127.0.0.1:5173/api`).
 

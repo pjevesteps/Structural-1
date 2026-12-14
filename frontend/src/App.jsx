@@ -7,6 +7,7 @@ import {
   loadProjectSnapshot,
   saveProjectListSnapshot,
   saveProjectSnapshot,
+  setOfflineCacheUser,
 } from "./utils/offlineCache.js";
 import { useInstallPrompt } from "./utils/pwa.js";
 import { MODULE_IDS, STATUS_LABELS, deriveModuleStatuses } from "./utils/moduleStatus.js";
@@ -351,6 +352,7 @@ export default function App() {
         if (cancelled) return;
         const enabled = Boolean(data.auth_enabled);
         const authed = Boolean(data.authenticated);
+        setOfflineCacheUser(authed ? data.username : null, enabled);
         setAuthEnabled(enabled);
         setAuthenticated(authed);
         setAuthUsername(data.username || "");
@@ -361,6 +363,7 @@ export default function App() {
         }
       } catch {
         if (cancelled) return;
+        setOfflineCacheUser(null, false);
         setAuthEnabled(false);
         setAuthenticated(false);
         setAuthChecked(true);
@@ -402,6 +405,7 @@ export default function App() {
   useEffect(() => {
     function onUnauthorized() {
       if (!authEnabled) return;
+      setOfflineCacheUser(null, true);
       clearWorkspaceState();
       setAuthenticated(false);
       setAuthUsername("");
@@ -513,20 +517,25 @@ export default function App() {
         setLoginError(body.detail || "Invalid username or password.");
         return;
       }
+      let resolvedUsername = body.username || loginUser.trim().toLowerCase();
       setAuthenticated(true);
-      setAuthUsername(body.username || loginUser.trim().toLowerCase());
+      setAuthUsername(resolvedUsername);
       try {
         const meRes = await fetch(apiUrl("/api/auth/me"), { credentials: "include" });
         const me = await meRes.json().catch(() => null);
         if (meRes.ok && me) {
           setAuthRole(me.role || "viewer");
-          if (me.username) setAuthUsername(me.username);
+          if (me.username) {
+            resolvedUsername = me.username;
+            setAuthUsername(me.username);
+          }
         } else {
           setAuthRole("viewer");
         }
       } catch {
         setAuthRole("viewer");
       }
+      setOfflineCacheUser(resolvedUsername, true);
       setLoginPass("");
       setLoginError("");
       await refresh();
@@ -544,6 +553,7 @@ export default function App() {
     } catch {
       // ignore
     } finally {
+      setOfflineCacheUser(null, authEnabled);
       clearWorkspaceState();
       setAuthenticated(false);
       setAuthUsername("");

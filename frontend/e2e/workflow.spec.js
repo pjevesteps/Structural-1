@@ -83,7 +83,7 @@ test.describe.serial("Structural AI Office — Full Browser E2E (Modules 01 to 0
       await levelCards.nth(i).getByRole("button", { name: "Approve", exact: true }).click();
     }
     await page.getByRole("button", { name: /Transfer Approved Levels to Project \(4\)/ }).click();
-    await expect(page.locator(".notice", { hasText: /level/i })).toBeVisible();
+    await expect(page.locator(".notice", { hasText: /Transferred .* level/i })).toBeVisible();
 
     // 5. Switch to Page 2 (Floor Plan), calibrate scale via 2 clicks on SVG canvas & confirm
     await sheetPills.nth(1).click();

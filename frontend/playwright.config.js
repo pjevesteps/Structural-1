@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -6,10 +7,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
 const backendDir = path.resolve(repoRoot, "backend");
 const tmpDataDir = path.resolve(__dirname, "e2e", ".tmp-data");
+const posixVenvPython = path.resolve(repoRoot, ".venv", "bin", "python");
 const defaultPython =
   process.platform === "win32"
     ? path.resolve(repoRoot, ".venv", "Scripts", "python.exe")
-    : "python3";
+    : fs.existsSync(posixVenvPython)
+      ? posixVenvPython
+      : "python3";
 const venvPython = process.env.PYTHON_BIN || defaultPython;
 
 export default defineConfig({

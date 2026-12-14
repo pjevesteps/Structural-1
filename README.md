@@ -1,17 +1,19 @@
-# AI Structural Engineering Office (ASEO)
+# StructFlow (AI Structural Engineering Office)
 
-[![ASEO CI & V&V Release Gate](https://github.com/pjevesteps/Structural-1/actions/workflows/ci.yml/badge.svg)](https://github.com/pjevesteps/Structural-1/actions/workflows/ci.yml)
+[![StructFlow CI & V&V Release Gate](https://github.com/pjevesteps/Structural-1/actions/workflows/ci.yml/badge.svg)](https://github.com/pjevesteps/Structural-1/actions/workflows/ci.yml)
 
-**ASEO** is an integrated structural modeling, analysis, reinforced concrete design, permit drawing, and OBO calculation report workstation targeting **NSCP 2015 (Vol. 1, 7th Ed.)**, **ACI 318-14**, **NBCP (PD 1096) Sec. 302-5**, and **PNS 49:2020**.
+**StructFlow** *(formerly ASEO)* is an integrated structural modeling, analysis, reinforced concrete design, permit drawing, and OBO calculation report workstation targeting **NSCP 2015 (Vol. 1, 7th Ed.)**, **ACI 318-14**, **NBCP (PD 1096) Sec. 302-5**, and **PNS 49:2020**.
 
-> **Engineering Responsibility & Status Notice**
-> ASEO is a developing structural engineering platform undergoing formal verification. Passing the built-in Verification Center (`VERIFIED_RELEASE`) confirms mathematical agreement against closed-form analytical unit/component benchmarks — **not** independent project certification. Independent review, verification, signature, and dry seal by a licensed Civil/Structural Engineer of Record remain mandatory prior to Office of the Building Official (OBO) permit submittal or construction.
+- **Live Private Beta Deployment:** https://structural-1-production.up.railway.app *(invite-only authenticated beta workspace & installable mobile/tablet PWA)*
+
+> **Private Beta & Engineering Responsibility Notice**
+> StructFlow is an engineering workstation in controlled **Private Beta**. Passing the built-in Verification Center (`VERIFIED_RELEASE`) and 100-model 3-tier benchmark suite confirms mathematical agreement against analytical and reference-solver benchmarks — **not** independent project certification. Independent review, verification, signature, and dry seal by a licensed Civil/Structural Engineer of Record remain mandatory prior to Office of the Building Official (OBO) permit submittal or construction.
 
 ---
 
 ## Deterministic Mechanics vs. AI Workflow Assistance
 
-ASEO enforces a strict boundary between **workflow assistance** and **engineering calculation**:
+StructFlow enforces a strict boundary between **workflow assistance** and **engineering calculation**:
 
 - **AI & Heuristic Assistance** *(Plan Import & Automation)* — Assists with interpreting architectural PDFs/CAD drawings, detecting candidate grids, columns, openings, and floor elevations. All extracted items require explicit engineer calibration and approval.
 - **Deterministic Structural Solver** *(100% Numerical, Zero LLM)* — 6-DOF 3D Direct Stiffness Method (DSM) frame solver (`numpy`/`scipy`), NSCP 2015 static & Dynamic RSA CQC seismic engines, NSCP Eq. 208-18 $A_x$ torsional amplification, and consistent element geometric stiffness `[K_G]` $P-\Delta$ with Cholesky buckling guard.
@@ -35,25 +37,25 @@ flowchart LR
 
 ## Live Application Screenshots
 
-*Captured directly from ASEO running on an isolated 3-storey RC commercial-residential demonstration building (`ASEO-DEMO-3F`).*
+*Captured directly from StructFlow running on an isolated 3-storey RC commercial-residential demonstration building (`ASEO-DEMO-3F`).*
 
 ### 1. 3D Structural Geometry & 2D Floor Framing (Module 03)
-![ASEO 3D Structural Model and 2D Floor Framing](docs/screenshots/01_3d_structural_model.png)
+![StructFlow 3D Structural Model and 2D Floor Framing](docs/screenshots/01_3d_structural_model.png)
 
 ### 2. 3D DSM Analysis, DCR Heatmap & RC Design Review (Module 06)
-![ASEO Post-Design CAD-BIM Studio and RC Design Review](docs/screenshots/02_analysis_and_design.png)
+![StructFlow Post-Design CAD-BIM Studio and RC Design Review](docs/screenshots/02_analysis_and_design.png)
 
 ### 3. Multi-Sheet AutoCAD Structural Permit Drawings Composer (Module 07)
-![ASEO Multi-Sheet AutoCAD Structural Drawings Composer](docs/screenshots/03_rc_detailing_and_drawings.png)
+![StructFlow Multi-Sheet AutoCAD Structural Drawings Composer](docs/screenshots/03_rc_detailing_and_drawings.png)
 
 ### 4. Engineering Verification & Validation (V&V) Center & Release Gate
-![ASEO Engineering Verification Center and Release Gate](docs/screenshots/04_verification_center.png)
+![StructFlow Engineering Verification Center and Release Gate](docs/screenshots/04_verification_center.png)
 
 ---
 
 ## Verification Status: Implemented vs. Tested vs. Externally Validated
 
-To communicate engineering maturity transparently, ASEO separates what is **implemented**, what is **verified against closed-form analytical solutions**, and what still requires **external solver (STAAD.Pro) reference validation**:
+To communicate engineering maturity transparently, StructFlow separates what is **implemented**, what is **verified against closed-form analytical solutions**, and what still requires **external solver (STAAD.Pro) reference validation**:
 
 | Engineering Capability | Implemented | Automated Analytical Verification | External Solver (STAAD.Pro V8i SS6) Validation |
 |---|:---:|---|---|
@@ -69,7 +71,7 @@ To communicate engineering maturity transparently, ASEO separates what is **impl
 
 ## Explicit Scope & Limitations
 
-ASEO does **not** currently perform nonlinear time-history analysis, meshed shell finite-element slab design (flat/transfer slabs), shear-wall shell modeling, or nonlinear soil-structure interaction springs. See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) and [docs/ENGINEERING_BASIS.md](docs/ENGINEERING_BASIS.md) for the complete list of assumptions and mandatory manual checks.
+StructFlow does **not** currently perform nonlinear time-history analysis, meshed shell finite-element slab design (flat/transfer slabs), shear-wall shell modeling, or nonlinear soil-structure interaction springs. See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) and [docs/ENGINEERING_BASIS.md](docs/ENGINEERING_BASIS.md) for the complete list of assumptions and mandatory manual checks.
 
 ---
 
@@ -107,5 +109,5 @@ On Windows you can also launch both servers together with `.\start_dev.ps1`.
 - [docs/TESTING.md](docs/TESTING.md) — Running the 15 runtime V&V benchmarks, 21 V&V pytest tests, 133-test backend suite, and Playwright E2E
 - [docs/API.md](docs/API.md) — Complete REST API endpoint reference
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — Production deployment, RBAC, HTTPS, backup/restore & audit monitoring guide
-- [benchmarks/README.md](benchmarks/README.md) — Permanent reference benchmark building archive (ASEO + STAAD.Pro + hand calculations)
+- [benchmarks/README.md](benchmarks/README.md) — Permanent reference benchmark building archive (StructFlow + STAAD.Pro + hand calculations)
 - [CHANGELOG.md](CHANGELOG.md) — Chronological record of releases and changes

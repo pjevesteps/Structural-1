@@ -1,8 +1,8 @@
-# ASEO Formal Engineering Validation Traceability Matrix
+# StructFlow Formal Engineering Validation Traceability Matrix
 
-**Software Version:** ASEO v1.2.0 | **Governing Standards:** NSCP 2015 (Vol. 1, 7th Ed.), ACI 318-14, NBCP (PD 1096), PNS 49:2020
+**Software Version:** StructFlow v1.2.0 | **Governing Standards:** NSCP 2015 (Vol. 1, 7th Ed.), ACI 318-14, NBCP (PD 1096), PNS 49:2020
 
-This matrix maps every verified engineering feature in ASEO to its governing code clause, independent analytical or external reference, expected vs. computed benchmark value, numerical error, acceptance tolerance, automated test ID, and current validation status.
+This matrix maps every verified engineering feature in StructFlow to its governing code clause, independent analytical or external reference, expected vs. computed benchmark value, numerical error, acceptance tolerance, automated test ID, and current validation status.
 
 > **Governance Note:** Passing automated analytical benchmarks confirms mathematical correctness of individual solver and code-check routines. Whole-building external solver validation against real STAAD.Pro `.std`/`.anl` models is tracked separately in the right-hand column and in [benchmarks/README.md](../benchmarks/README.md).
 

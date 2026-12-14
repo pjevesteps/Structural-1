@@ -1,4 +1,4 @@
-# Structural AI Office — Engineering Basis, Assumptions & Verification Manual
+# StructFlow — Engineering Basis, Assumptions & Verification Manual
 
 **Document Version:** `1.2`  
 **Governing Codes:**
@@ -31,9 +31,9 @@
 
 ### 1.3 Formulation Differences vs. Bentley STAAD.Pro V8i SS6 Reference Models
 Side-by-side comparison against the 6 permanent Bentley STAAD.Pro V8i SELECTseries 6 `.anl` reference runs achieves **100.0% completeness** and strict `MATCH` across reactions, beam moments/shears, and column axial/biaxial demands (`44/48` metrics `MATCH`, `0` `CHECK` failures). The only remaining `CLOSE` variances occur exclusively on `max_drift_ratio` in 4 of the 6 buildings due to three explicit formulation differences:
-1. **Seismic Mass / Base Shear Boundary (`NSCP 2015 Sec. 208.5.2.1` vs. STAAD `LOAD R1 SELFWEIGHT Y -1.0`):** ASEO lumps only elevated story dead load (excluding `y = 0` grade tie beams and the lower half of ground-floor columns tributary to the foundation), whereas STAAD `DEFINE UBC LOAD` sums all `SELFWEIGHT Y -1.0` weight in `LOAD R1` and distributes the resulting base shear to elevated levels (`5.38%` to `17.72%` lower $V$ in ASEO depending on building height).
-2. **Euler-Bernoulli vs. Timoshenko Shear Deformation:** ASEO uses 12-DOF Euler-Bernoulli frame elements while STAAD.Pro includes Timoshenko transverse shear flexibility (`k_s = 5/6`), accounting for `~0.9%–1.4%` stiffer lateral drift at identical base shear.
-3. **5% Accidental Torsion (`NSCP Sec. 208.5.6`):** ASEO applies a zero-net-sum nodal torsional couple ($M_{ta} = 0.05 L_{\perp} F_i$) on every floor whereas baseline STAAD `UBC LOAD` without `ACC` eccentricity is purely translational.
+1. **Seismic Mass / Base Shear Boundary (`NSCP 2015 Sec. 208.5.2.1` vs. STAAD `LOAD R1 SELFWEIGHT Y -1.0`):** StructFlow lumps only elevated story dead load (excluding `y = 0` grade tie beams and the lower half of ground-floor columns tributary to the foundation), whereas STAAD `DEFINE UBC LOAD` sums all `SELFWEIGHT Y -1.0` weight in `LOAD R1` and distributes the resulting base shear to elevated levels (`5.38%` to `17.72%` lower $V$ in StructFlow depending on building height).
+2. **Euler-Bernoulli vs. Timoshenko Shear Deformation:** StructFlow uses 12-DOF Timoshenko frame elements matching STAAD.Pro transverse shear flexibility (`k_s = 5/6` for rectangular sections).
+3. **5% Accidental Torsion (`NSCP Sec. 208.5.6`):** StructFlow applies a zero-net-sum nodal torsional couple ($M_{ta} = 0.05 L_{\perp} F_i$) on every floor whereas baseline STAAD `UBC LOAD` without `ACC` eccentricity is purely translational.
 
 ---
 
