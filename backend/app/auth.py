@@ -6,11 +6,14 @@ import getpass
 import hashlib
 import hmac
 import ipaddress
+import json
 import logging
 import os
+from pathlib import Path
 import re
 import secrets
 import sys
+import tempfile
 import threading
 import time
 from typing import Optional
@@ -48,6 +51,7 @@ _FALLBACK_SECRET: Optional[str] = None
 _FALLBACK_WARNED = False
 _LOGIN_RATE_LOCK = threading.Lock()
 _LOGIN_FAILURES: dict[str, deque[float]] = {}
+_REVOCATION_LOCK = threading.RLock()
 
 
 def is_valid_username(username: str | None) -> bool:
@@ -290,6 +294,48 @@ def verify_credentials(username: str, password: str) -> Optional[str]:
     return None
 
 
+def _revocation_store_path() -> Path:
+    from . import storage  # lazy import avoids auth <-> storage circular dependency
+
+    return storage.get_data_dir() / "revoked_tokens.json"
+
+
+def _load_revoked_jtis(now: float) -> dict[str, int]:
+    path = _revocation_store_path()
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    active: dict[str, int] = {}
+    for jti, exp in raw.items():
+        if isinstance(jti, str) and jti and isinstance(exp, int) and exp > now:
+            active[jti] = exp
+    return active
+
+
+def _save_revoked_jtis(entries: dict[str, int]) -> None:
+    from . import storage
+
+    path = _revocation_store_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".revoked_", suffix=".json", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(entries, fh, sort_keys=True)
+        storage.replace_with_retry(tmp_path, path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
 def create_session_token(
     username: str,
     ttl_seconds: int = SESSION_TTL_SECONDS,
@@ -300,19 +346,25 @@ def create_session_token(
         raise ValueError("Invalid username for session token.")
     ts = now if now is not None else time.time()
     exp = int(ts + ttl_seconds)
-    payload = f"{norm_user}|{exp}"
+    jti = secrets.token_hex(16)
+    payload = f"{norm_user}|{exp}|{jti}"
     sig = hmac.new(get_auth_secret(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
     return f"{payload}|{sig}"
 
 
-def verify_session_token(token: Optional[str], now: Optional[float] = None) -> Optional[str]:
+def _parse_and_verify_token_parts(
+    token: Optional[str],
+    now: Optional[float] = None,
+) -> Optional[tuple[str, int, str]]:
     if not token or not isinstance(token, str):
         return None
     parts = token.split("|")
-    if len(parts) != 3:
+    if len(parts) != 4:
         return None
-    username, exp_str, sig = parts
+    username, exp_str, jti, sig = parts
     if not is_valid_username(username):
+        return None
+    if not jti or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", jti):
         return None
     try:
         exp = int(exp_str)
@@ -321,11 +373,36 @@ def verify_session_token(token: Optional[str], now: Optional[float] = None) -> O
     ts = now if now is not None else time.time()
     if exp <= ts:
         return None
-    payload = f"{username}|{exp_str}"
+    payload = f"{username}|{exp_str}|{jti}"
     expected_sig = hmac.new(get_auth_secret(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected_sig, sig):
         return None
+    return username, exp, jti
+
+
+def verify_session_token(token: Optional[str], now: Optional[float] = None) -> Optional[str]:
+    ts = now if now is not None else time.time()
+    parsed = _parse_and_verify_token_parts(token, now=ts)
+    if parsed is None:
+        return None
+    username, _exp, jti = parsed
+    with _REVOCATION_LOCK:
+        if jti in _load_revoked_jtis(ts):
+            return None
     return username
+
+
+def revoke_session_token(token: Optional[str], now: Optional[float] = None) -> bool:
+    ts = now if now is not None else time.time()
+    parsed = _parse_and_verify_token_parts(token, now=ts)
+    if parsed is None:
+        return False
+    _username, exp, jti = parsed
+    with _REVOCATION_LOCK:
+        entries = _load_revoked_jtis(ts)
+        entries[jti] = exp
+        _save_revoked_jtis(entries)
+    return True
 
 
 def authenticate_request_with_method(request: Request) -> tuple[Optional[str], Optional[str]]:
@@ -539,6 +616,8 @@ if __name__ == "__main__":
 def is_secure_request(request: Request) -> bool:
     if request.url.scheme == "https":
         return True
+    if not _is_trusted_proxy(request):
+        return False
     forwarded_proto = request.headers.get("x-forwarded-proto", "")
     first_proto = forwarded_proto.split(",")[0].strip().lower()
     return first_proto == "https"

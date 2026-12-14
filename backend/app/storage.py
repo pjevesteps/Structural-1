@@ -16,9 +16,12 @@ from .models import (
     ProjectState,
     clear_design_approval,
     compute_engineering_input_fingerprint,
+    validate_project_id_value,
 )
 
 logger = logging.getLogger(__name__)
+# In-process locks scoped to the single-worker uvicorn runtime enforced in Dockerfile
+# (multi-worker deployments would require external cross-process locking).
 _AUDIT_LOG_LOCK = threading.RLock()
 _STORAGE_WRITE_LOCK = threading.RLock()
 
@@ -90,26 +93,8 @@ def get_exports_dir() -> Path:
 
 
 def validate_project_id(project_id: str) -> str:
-    """
-    Strictly validate project_id as a single safe path segment:
-    rejects empty strings, '..', '/', '\\', whitespace, or any character outside [A-Za-z0-9_-].
-    """
-    if not isinstance(project_id, str) or not project_id:
-        raise ValueError("Project ID must be a non-empty string.")
-    if ".." in project_id or "/" in project_id or "\\" in project_id or any(ch.isspace() for ch in project_id):
-        raise ValueError("Project ID contains invalid path characters or whitespace.")
-    if len(project_id) > 80:
-        raise ValueError("Project ID must be 80 characters or fewer.")
-    safe = "".join(ch for ch in project_id if ch.isalnum() or ch in "-_")
-    if not safe or safe != project_id:
-        raise ValueError("Project ID may contain only letters, numbers, hyphens and underscores.")
-    if safe.upper() in {
-        "CON", "PRN", "AUX", "NUL",
-        *(f"COM{i}" for i in range(1, 10)),
-        *(f"LPT{i}" for i in range(1, 10)),
-    }:
-        raise ValueError("Project ID uses a reserved OS device name.")
-    return safe
+    """Delegate strictly to the shared schema-layer project_id validator."""
+    return validate_project_id_value(project_id)
 
 
 def project_path(project_id: str) -> Path:
@@ -566,7 +551,19 @@ def delete_project(project_id: str) -> dict:
             raise FileNotFoundError(safe)
 
         if proj_file.exists():
-            proj_file.unlink()
+            for attempt in range(6):
+                try:
+                    proj_file.unlink()
+                    break
+                except FileNotFoundError:
+                    break
+                except (PermissionError, OSError) as exc:
+                    win_err = getattr(exc, "winerror", None)
+                    is_transient_lock = isinstance(exc, PermissionError) or win_err in (5, 32)
+                    if not is_transient_lock or attempt == 5:
+                        raise
+                    gc.collect()
+                    time.sleep(0.05 * (attempt + 1))
 
         for d in scoped_dirs:
             if d.exists():

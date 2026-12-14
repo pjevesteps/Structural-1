@@ -22,6 +22,7 @@ from .auth import (
     is_auth_enabled,
     record_login_failure,
     require_roles,
+    revoke_session_token,
     set_session_cookie,
     validate_csrf_origin,
     validate_production_auth_config,
@@ -158,6 +159,8 @@ app.include_router(verification_router)
 def _sanitize_for_json(obj):
     if isinstance(obj, float) and not math.isfinite(obj):
         return str(obj)
+    if isinstance(obj, BaseException):
+        return str(obj)
     if isinstance(obj, dict):
         return {k: _sanitize_for_json(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
@@ -227,10 +230,12 @@ def auth_login(payload: LoginRequest, request: Request):
 
 @app.post("/api/auth/logout")
 def auth_logout(request: Request):
-    if is_auth_enabled() and request.cookies.get(SESSION_COOKIE_NAME):
+    cookie_token = request.cookies.get(SESSION_COOKIE_NAME)
+    if is_auth_enabled() and cookie_token:
         csrf_ok, csrf_reason = validate_csrf_origin(request)
         if not csrf_ok:
             return JSONResponse(status_code=403, content={"detail": csrf_reason})
+        revoke_session_token(cookie_token)
     resp = JSONResponse(content={"status": "ok"})
     clear_session_cookie(resp, request)
     return resp

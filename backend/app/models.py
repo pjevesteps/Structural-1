@@ -12,6 +12,30 @@ class ProjectMaterialProperties(BaseModel):
     concrete_density_kn_m3: float = Field(gt=0)
 
 
+def validate_project_id_value(project_id: str) -> str:
+    """
+    Strictly validate project_id as a single safe path segment:
+    rejects empty strings, '..', '/', '\\', whitespace, characters outside [A-Za-z0-9_-],
+    and Windows reserved OS device names.
+    """
+    if not isinstance(project_id, str) or not project_id:
+        raise ValueError("Project ID must be a non-empty string.")
+    if ".." in project_id or "/" in project_id or "\\" in project_id or any(ch.isspace() for ch in project_id):
+        raise ValueError("Project ID contains invalid path characters or whitespace.")
+    if len(project_id) > 80:
+        raise ValueError("Project ID must be 80 characters or fewer.")
+    safe = "".join(ch for ch in project_id if ch.isalnum() or ch in "-_")
+    if not safe or safe != project_id:
+        raise ValueError("Project ID may contain only letters, numbers, hyphens and underscores.")
+    if safe.upper() in {
+        "CON", "PRN", "AUX", "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }:
+        raise ValueError("Project ID uses a reserved OS device name.")
+    return safe
+
+
 class ProjectInfo(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     project_id: str = Field(min_length=1, max_length=80)
@@ -19,6 +43,11 @@ class ProjectInfo(BaseModel):
     location: str = ""
     design_code: str = "To be confirmed by engineer"
     materials: ProjectMaterialProperties
+
+    @field_validator("project_id")
+    @classmethod
+    def _validate_project_id(cls, value: str) -> str:
+        return validate_project_id_value(value)
 
 
 class Level(BaseModel):

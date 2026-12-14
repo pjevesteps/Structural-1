@@ -1,3 +1,5 @@
 # Optional development / verification dependencies (never required in production runtime)
+pytest>=8.2.0,<10
+httpx>=0.27.0,<1
 PyNiteFEA>=1.0.0
 prettytable>=3.9.0

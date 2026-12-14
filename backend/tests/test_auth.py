@@ -7,16 +7,21 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 import pytest
+from starlette.requests import Request
 
 from backend.app.auth import (
     SESSION_COOKIE_NAME,
     create_session_token,
     hash_password,
     is_hashed_passwords_required,
+    is_secure_request,
     reset_login_rate_limiter,
+    verify_session_token,
 )
 from backend.app.main import app
+from backend.app.models import ProjectInfo, ProjectMaterialProperties
 
 
 @pytest.fixture(autouse=True)
@@ -547,3 +552,79 @@ def test_nan_or_inf_project_payload_rejected_422(tmp_path, monkeypatch):
         raw_json = '{"project_info":{"project_id":"NAN-1","project_name":"NaN Test","location":"Manila","design_code":"NSCP 2015","materials":{"fc_mpa":NaN,"fy_mpa":415.0}},"levels":[],"grids":{"x_grids":[],"y_grids":[]},"columns":[]}'
         resp = client.post("/api/projects", content=raw_json, headers={"Content-Type": "application/json"})
         assert resp.status_code == 422
+
+
+def test_project_info_rejects_invalid_project_id(tmp_path, monkeypatch):
+    """BE-07: ProjectInfo validator rejects invalid path chars, whitespace, and reserved OS names cleanly with 422."""
+    mats = ProjectMaterialProperties(fc_mpa=28.0, fy_mpa=415.0, concrete_density_kn_m3=24.0)
+    for bad_id in ("../evil", "bad id", "a/b", "CON", "nul", "COM1", "lpt9", "bad.id"):
+        with pytest.raises(ValidationError):
+            ProjectInfo(project_id=bad_id, project_name="Invalid ID", materials=mats)
+
+    ok = ProjectInfo(project_id="VALID_PROJ-01", project_name="Valid ID", materials=mats)
+    assert ok.project_id == "VALID_PROJ-01"
+
+    # Also verify FastAPI 422 handler serializes ValueError in exc.errors() via _sanitize_for_json cleanly
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "pid_val"))
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+    with TestClient(app) as client:
+        resp = client.post("/api/projects", json=_sample_project("CON", "Reserved Name"))
+        assert resp.status_code == 422
+        assert "detail" in resp.json()
+
+
+def test_logout_revokes_session_token_across_restart(tmp_path, monkeypatch):
+    """BE-03: Logging out persists token jti revocation in DATA_DIR and blocks replay even across client restarts."""
+    vol = tmp_path / "logout_revoke"
+    monkeypatch.setenv("DATA_DIR", str(vol))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_SECRET", "logout-revocation-secret-key-0123456789")
+    monkeypatch.setenv("BETA_USERS", "alice:alicepass")
+    monkeypatch.setenv("AUTH_ROLES", "alice:engineer")
+
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
+        login = client.post("/api/auth/login", json={"username": "alice", "password": "alicepass"})
+        assert login.status_code == 200
+        captured_token = client.cookies.get(SESSION_COOKIE_NAME)
+        assert captured_token and len(captured_token.split("|")) == 4
+
+        assert client.get("/api/auth/me").json()["authenticated"] is True
+        assert client.get("/api/projects").status_code == 200
+
+        logout = client.post("/api/auth/logout")
+        assert logout.status_code == 200
+
+    # Token is rejected by verify_session_token and persisted in revoked_tokens.json
+    assert verify_session_token(captured_token) is None
+    assert (vol / "revoked_tokens.json").is_file()
+
+    # Replaying captured session cookie on a new TestClient fails closed
+    with TestClient(app) as replay_client:
+        replay_client.cookies.set(SESSION_COOKIE_NAME, captured_token)
+        me = replay_client.get("/api/auth/me")
+        assert me.status_code == 200
+        assert me.json()["authenticated"] is False
+        assert replay_client.get("/api/projects").status_code == 401
+
+
+def test_is_secure_request_requires_trusted_proxy_for_xfp(monkeypatch):
+    """BE-11: is_secure_request ignores X-Forwarded-Proto from untrusted peers."""
+    def _make_req(scheme: str, client_host: str, xfp: str | None) -> Request:
+        headers = [(b"host", b"example.com")]
+        if xfp is not None:
+            headers.append((b"x-forwarded-proto", xfp.encode("latin-1")))
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "scheme": scheme,
+            "server": ("example.com", 443 if scheme == "https" else 80),
+            "path": "/api/health",
+            "headers": headers,
+            "client": (client_host, 12345),
+        }
+        return Request(scope)
+
+    monkeypatch.setenv("TRUSTED_PROXY_IPS", "100.64.0.0/10")
+    assert is_secure_request(_make_req("http", "203.0.113.5", "https")) is False
+    assert is_secure_request(_make_req("http", "100.64.0.10", "https")) is True
+    assert is_secure_request(_make_req("https", "203.0.113.5", None)) is True
