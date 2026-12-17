@@ -661,6 +661,7 @@ export default function Member3DDetailViewer({
           setPitch((v) => Math.max(-1.45, Math.min(1.45, v + dy * 0.012)));
         }}
         onPointerUp={() => { dragRef.current.active = false; }}
+        onPointerCancel={() => { dragRef.current.active = false; }}
         onPointerLeave={() => { dragRef.current.active = false; }}
       />
 

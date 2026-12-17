@@ -1393,7 +1393,7 @@ export default function PostDesignViewer({
       const target = dstNodes[i];
       for (const prop of svgProps) {
         const val = cs[prop];
-        if (val && val !== "none" && val !== "normal" && val !== "auto") {
+        if (val && (val !== "none" || prop === "fill") && val !== "normal" && val !== "auto") {
           target.style[prop] = val;
         }
       }

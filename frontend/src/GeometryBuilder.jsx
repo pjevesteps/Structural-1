@@ -278,6 +278,16 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
     const res = pinch2dRef.current.onUp(e);
     if (res.count === 0) {
       pan2dRef.current.dragging = false;
+    } else if (res.remaining) {
+      const { zoom2d: curZoom, pan2d: curPan } = zoom2dStateRef.current;
+      pan2dRef.current = {
+        dragging: curZoom > 1.001,
+        moved: true,
+        startX: res.remaining.x,
+        startY: res.remaining.y,
+        origPanX: curPan.x,
+        origPanY: curPan.y,
+      };
     }
     if (res.wasPinch) {
       pan2dRef.current.moved = true;

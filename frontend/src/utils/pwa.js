@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 let waitingWorker = null;
+let applyingUpdate = false;
 const swUpdateListeners = new Set();
 
 function notifySwUpdate(worker) {
@@ -51,8 +52,30 @@ export function useSwUpdate() {
   useEffect(() => {
     swUpdateListeners.add(setUpdateAvailable);
     setUpdateAvailable(Boolean(waitingWorker));
+
+    let hadController =
+      typeof window !== "undefined" && "serviceWorker" in navigator
+        ? Boolean(navigator.serviceWorker.controller)
+        : false;
+
+    function onPassiveControllerChange() {
+      if (!hadController) {
+        hadController = true;
+        return;
+      }
+      if (applyingUpdate) return;
+      waitingWorker = null;
+      setUpdateAvailable(true);
+    }
+
+    if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("controllerchange", onPassiveControllerChange);
+    }
     return () => {
       swUpdateListeners.delete(setUpdateAvailable);
+      if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener("controllerchange", onPassiveControllerChange);
+      }
     };
   }, []);
 
@@ -67,6 +90,7 @@ export function useSwUpdate() {
       reloaded = true;
       window.location.reload();
     };
+    applyingUpdate = true;
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange, { once: true });
     waitingWorker.postMessage({ type: "SKIP_WAITING" });
   }, []);

@@ -33,6 +33,21 @@ async function openProjectModule(page, buttonName) {
 }
 
 test.describe.serial("StructFlow — Full Browser E2E (Modules 01 to 06)", () => {
+  let originalProfile = null;
+
+  test.beforeAll(async ({ request }) => {
+    const res = await request.get("/api/profile");
+    expect(res.ok()).toBeTruthy();
+    originalProfile = await res.json();
+  });
+
+  test.afterAll(async ({ request }) => {
+    if (originalProfile !== null) {
+      const res = await request.put("/api/profile", { data: originalProfile });
+      expect(res.ok()).toBeTruthy();
+    }
+  });
+
   test("Test 0 — Dashboard Modals (V&V Center, Engineer Profile) & Module 01 Project Edit/Delete", async ({
     page,
   }) => {

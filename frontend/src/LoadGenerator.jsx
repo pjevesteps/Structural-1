@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { apiJson, apiUrl } from "./api.js";
+import { apiJson, apiUrl, formatApiError } from "./api.js";
 import { handleTabListKeyDown, useEscapeKey } from "./utils/useDialogA11y.js";
 
 const OCCUPANCY_PRESET_MAP = {
@@ -417,7 +417,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
       const res = await fetch(apiUrl(`/api/projects/${pid}/staad/download`));
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.detail || `Download failed (${res.status})`);
+        throw new Error(formatApiError(body, `Download failed (${res.status})`));
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
