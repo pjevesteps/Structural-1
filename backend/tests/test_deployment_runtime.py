@@ -92,3 +92,23 @@ def test_pwa_static_file_response_headers(tmp_path):
 
     resp_icon = _static_file_response(icon_file)
     assert Path(resp_icon.path) == icon_file
+
+
+def test_docker_entrypoint_and_dockerfile_drop_privileges_with_lf():
+    """BE-NEW-02: Container fixes /app/data ownership at boot then drops to appuser via LF-only entrypoint."""
+    entrypoint_path = ROOT / "docker-entrypoint.sh"
+    assert entrypoint_path.is_file()
+    raw = entrypoint_path.read_bytes()
+    assert b"\r" not in raw, "docker-entrypoint.sh must use LF-only line endings"
+
+    script = raw.decode("utf-8")
+    assert "id -u" in script
+    assert "DATA_DIR" in script
+    assert 'exec gosu appuser "$@"' in script
+
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "gosu" in dockerfile
+    assert "/app/docker-entrypoint.sh" in dockerfile
+    assert 'ENTRYPOINT ["/app/docker-entrypoint.sh"]' in dockerfile
+    assert "\nUSER appuser" not in dockerfile
+

@@ -13,6 +13,7 @@ This repository packages **StructFlow** as a single-container full-stack service
 3. Attach a **Persistent Volume**:
    - In your Railway service settings → **Volumes** → **Add Volume**.
    - Set **Mount Path** to `/app/data`.
+   - **Runtime Ownership & Non-Root Privilege Drop**: At container startup, [`docker-entrypoint.sh`](docker-entrypoint.sh) ensures `${DATA_DIR:-/app/data}` exists and applies `chown -R appuser:appuser` when writable before dropping privileges via `exec gosu appuser "$@"`. As a result, `uvicorn` never stays running as `root` even when Railway mounts `/app/data` as `root` or `RAILWAY_RUN_UID=0` is set (and if the container is already booted as non-root `appuser`, it executes `uvicorn` directly).
 4. Set **Environment Variables** in Railway → **Variables**:
    - `DATA_DIR=/app/data`
    - *(Optional)* `CORS_ORIGINS=https://structural-1-production.up.railway.app` (explicit origin without trailing slashes; never `*` with credentials in production).

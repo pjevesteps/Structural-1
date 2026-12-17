@@ -15,7 +15,9 @@ ENV DATA_DIR=/app/data \
     PYTHONDONTWRITEBYTECODE=1
 
 # Minimal native runtime libraries required by opencv-python-headless / PyMuPDF / Tesseract OCR on Linux
+# gosu enables docker-entrypoint.sh to fix mounted volume ownership before dropping to appuser
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    gosu \
     libglib2.0-0 \
     libgomp1 \
     tesseract-ocr \
@@ -31,7 +33,10 @@ RUN useradd --create-home --shell /usr/sbin/nologin appuser && \
     mkdir -p /app/data/projects /app/data/imports /app/data/exports /app/data/revisions && \
     chown -R appuser:appuser /app/data
 
-USER appuser
+COPY docker-entrypoint.sh /app/docker-entrypoint.sh
+RUN sed -i 's/\r$//' /app/docker-entrypoint.sh && chmod +x /app/docker-entrypoint.sh
+
+ENTRYPOINT ["/app/docker-entrypoint.sh"]
 
 EXPOSE 8000
 
