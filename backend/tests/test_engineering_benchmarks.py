@@ -593,10 +593,22 @@ def test_benchmark_18_verification_center_engine_release_gate_and_pdf(tmp_path, 
         total_count=MIN_REQUIRED_BENCHMARKS, passed_count=MIN_REQUIRED_BENCHMARKS - 1, failed_count=1
     )
     assert gate_fail == "UNVERIFIED_BUILD"
-    gate_inc, _ = evaluate_release_gate(total_count=15, passed_count=15, failed_count=0)
+    gate_inc, _ = evaluate_release_gate(
+        total_count=15,
+        passed_count=15,
+        failed_count=0,
+        benchmarks=[{"benchmark_id": f"VV-{i:02d}", "status": "PASS"} for i in range(1, 16)],
+    )
     assert gate_inc == "UNVERIFIED_BUILD"
-    gate_ok, _ = evaluate_release_gate(
+    gate_none, _ = evaluate_release_gate(
         total_count=MIN_REQUIRED_BENCHMARKS, passed_count=MIN_REQUIRED_BENCHMARKS, failed_count=0
+    )
+    assert gate_none == "UNVERIFIED_BUILD"
+    gate_ok, _ = evaluate_release_gate(
+        total_count=MIN_REQUIRED_BENCHMARKS,
+        passed_count=MIN_REQUIRED_BENCHMARKS,
+        failed_count=0,
+        benchmarks=[{"benchmark_id": f"VV-{i:02d}", "status": "PASS"} for i in range(1, MIN_REQUIRED_BENCHMARKS + 1)],
     )
     assert gate_ok == "VERIFIED_RELEASE"
     gate_missing_req, _ = evaluate_release_gate(

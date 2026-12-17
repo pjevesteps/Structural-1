@@ -636,17 +636,28 @@ def compute_bom_summary(
             if w.floor_level:
                 explicit_chb_levels.add(w.floor_level)
         if lg.beam_loads:
-            wall_mids = {
+            explicit_chb_member_ids = {
                 bl.member_id
                 for bl in lg.beam_loads
-                if "wall" in (bl.source or "").lower()
-                and not (bl.source or "").lower().startswith("chb_wall_")
+                if (bl.source or "").lower().startswith("chb_wall_")
             }
+            wall_mids: set[str] = set()
+            for bl in lg.beam_loads:
+                src = (bl.source or "").lower()
+                if "wall" not in src or src.startswith("chb_wall_"):
+                    continue
+                if bl.member_id in explicit_chb_member_ids:
+                    continue
+                mem = member_by_id.get(bl.member_id)
+                if mem is None or mem.length_m <= 0.0:
+                    continue
+                # Suppress only legacy auto-generated CHB loads on floors covered by explicit chb_walls.
+                if src in ("ext_chb_wall", "int_chb_wall") and mem.floor_level in explicit_chb_levels:
+                    continue
+                wall_mids.add(bl.member_id)
             for mid in sorted(wall_mids):
                 mem = member_by_id.get(mid)
                 if mem is None or mem.length_m <= 0.0:
-                    continue
-                if mem.floor_level in explicit_chb_levels:
                     continue
                 h_story = story_h_by_lvl.get(mem.floor_level, typical_h)
                 total_chb_area += mem.length_m * h_story

@@ -1026,19 +1026,23 @@ def evaluate_release_gate(
             "UNVERIFIED_BUILD",
             f"Release gate BLOCKED: Incomplete verification ({passed_count}/{MIN_REQUIRED_BENCHMARKS} required benchmarks).",
         )
-    if benchmarks is not None:
-        status_by_id = {
-            str(b.get("benchmark_id", "")): str(b.get("status", ""))
-            for b in benchmarks
-        }
-        missing_or_failed = sorted(
-            gid for gid in REQUIRED_GATE_IDS if status_by_id.get(gid) != "PASS"
+    if benchmarks is None:
+        return (
+            "UNVERIFIED_BUILD",
+            "Release gate BLOCKED: Detailed benchmark results are required to verify mandatory gate checks.",
         )
-        if missing_or_failed:
-            return (
-                "UNVERIFIED_BUILD",
-                f"Release gate BLOCKED: Mandatory gate benchmark(s) missing or failed: {', '.join(missing_or_failed)}.",
-            )
+    status_by_id = {
+        str(b.get("benchmark_id", "")): str(b.get("status", ""))
+        for b in benchmarks
+    }
+    missing_or_failed = sorted(
+        gid for gid in REQUIRED_GATE_IDS if status_by_id.get(gid) != "PASS"
+    )
+    if missing_or_failed:
+        return (
+            "UNVERIFIED_BUILD",
+            f"Release gate BLOCKED: Mandatory gate benchmark(s) missing or failed: {', '.join(missing_or_failed)}.",
+        )
     return (
         "VERIFIED_RELEASE",
         f"All {passed_count}/{total_count} independent analytical benchmarks passed within engineering tolerances.",

@@ -388,7 +388,7 @@ def _make_grid_project(
 
 
 def _finalize_package(spec: Tier3PackageSpec, p: ProjectState, use_rsa: bool = False) -> Path:
-    ad, _ = run_analysis_and_design(p)
+    ad, res = run_analysis_and_design(p)
     p.analysis_design = ad
 
     # Attach secondary elements for Model #15 so its full JSON captures combined footing + retaining wall
@@ -418,20 +418,70 @@ def _finalize_package(spec: Tier3PackageSpec, p: ProjectState, use_rsa: bool = F
     staad_dir.mkdir(parents=True, exist_ok=True)
     (folder / "aseo_model.json").write_text(p.model_dump_json(indent=2), encoding="utf-8")
 
-    std_text = _render_tier3_std_text(spec.slug, p, use_rsa=use_rsa)
+    std_text = _render_tier3_std_text(spec.slug, p, use_rsa=use_rsa, analysis_results=res)
     (staad_dir / f"{spec.slug}.std").write_text(std_text, encoding="utf-8")
     return folder
 
 
-def _render_tier3_std_text(slug: str, project: ProjectState, use_rsa: bool = False) -> str:
-    """Render STAAD .std text for a Tier 3 package with model-specific overrides applied."""
+def _derive_ubc_accidental_torsion(
+    project: ProjectState,
+    analysis_results=None,
+) -> tuple[float, float, bool] | None:
+    """Derive NSCP 2015 Eq. 208-18 accidental torsion eccentricity (Ax * 0.05) and Z twist sign."""
+    if analysis_results is None:
+        _, analysis_results = run_analysis_and_design(project)
+    ax_map = getattr(analysis_results, "torsional_ax_by_floor", None) or {}
+    if not ax_map:
+        return None
+    max_ax_x = max((float(v.get("ax_x", 1.0)) for v in ax_map.values()), default=1.0)
+    max_ax_z = max((float(v.get("ax_z", 1.0)) for v in ax_map.values()), default=1.0)
+    if max_ax_x <= 1.001 and max_ax_z <= 1.001:
+        return None
+    acc_x = round(0.05 * max_ax_x, 4)
+    acc_z = round(0.05 * max_ax_z, 4)
+
+    gov_z_lvl = max(ax_map.items(), key=lambda kv: float(kv[1].get("ax_z", 1.0)))[0]
+    ez_disp = (getattr(analysis_results, "case_displacements_mm", None) or {}).get("EZ+", {})
+    lvl_nodes = [
+        n
+        for n in project.structural_model.nodes
+        if n.floor_level == gov_z_lvl and n.node_id in ez_disp
+    ]
+    flip_z_sign = False
+    if lvl_nodes:
+        xs = [n.x_m for n in lvl_nodes]
+        x_min, x_max = min(xs), max(xs)
+        if x_max - x_min > 0.2:
+            left = [ez_disp[n.node_id][2] for n in lvl_nodes if abs(n.x_m - x_min) <= 0.1]
+            right = [ez_disp[n.node_id][2] for n in lvl_nodes if abs(n.x_m - x_max) <= 0.1]
+            if left and right:
+                flip_z_sign = (sum(right) / len(right)) < (sum(left) / len(left))
+    return acc_x, acc_z, flip_z_sign
+
+
+def _render_tier3_std_text(
+    slug: str,
+    project: ProjectState,
+    use_rsa: bool = False,
+    analysis_results=None,
+) -> str:
+    """Render STAAD .std text for a Tier 3 package with general solver-derived overrides."""
     std_text = build_staad_text(project)
-    if use_rsa or getattr(project.load_generation.seismic, "use_response_spectrum", False):
+    is_rsa = bool(use_rsa or getattr(project.load_generation.seismic, "use_response_spectrum", False))
+    if is_rsa:
         std_text = _inject_spectrum_cqc(std_text, project)
     if slug in ("13_setback_tower_5f", "14_hybrid_releases_cantilever_2f"):
         std_text = _strip_non_slab_diaphragms(std_text, project)
-    if slug == "13_setback_tower_5f":
-        std_text = _inject_ubc_accidental_torsion(std_text, acc=0.05, acc_z=0.0608, flip_z_sign=True)
+    if not is_rsa:
+        derived = _derive_ubc_accidental_torsion(project, analysis_results=analysis_results)
+        if derived is not None:
+            acc_x, acc_z, flip_z_sign = derived
+            std_text = _inject_ubc_accidental_torsion(
+                std_text,
+                acc=acc_x,
+                acc_z=acc_z,
+                flip_z_sign=flip_z_sign,
+            )
     return std_text
 
 

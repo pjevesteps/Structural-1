@@ -2,6 +2,7 @@ import csv
 from datetime import datetime, timezone
 import io
 import math
+import re
 
 from ..models import (
     AnalysisDesignState,
@@ -510,9 +511,12 @@ def _is_smrf_required(project: ProjectState) -> bool:
     return zone >= 4
 
 
+_SEISMIC_COMBO_RE = re.compile(r"(?<![A-Z])E[XZ](?:[+-])?(?![A-Z])")
+
+
 def _is_seismic_combo_name(combo_name: str | None) -> bool:
     up = (combo_name or "").upper()
-    return any(tok in up for tok in ("EX", "EZ"))
+    return bool(_SEISMIC_COMBO_RE.search(up))
 
 
 def design_beams(

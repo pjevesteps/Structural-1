@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+import re
 import sys
 
 import cv2
@@ -15,13 +16,19 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.app.design.rc_design import design_beams, design_columns, run_analysis_and_design
+from backend.app.design.rc_design import (
+    _is_seismic_combo_name,
+    design_beams,
+    design_columns,
+    run_analysis_and_design,
+)
 from backend.app.design.solver import AnalysisResults, BeamForceEnvelope, ColumnForceEnvelope
 from backend.app.geometry.generator import generate_structural_model
 from backend.app.loads.engine import generate_loads
 from backend.app.models import (
     AnalyticalMember,
     AnalyticalNode,
+    BeamDistributedLoad,
     BomCostParameters,
     ChbWallLine,
     Column,
@@ -311,4 +318,95 @@ def test_eng12_hardened_release_gate_and_report_metadata() -> None:
     assert "VV-18" in reason
 
     report_head = (ROOT / "benchmarks" / "benchmark_100_report.md").read_text(encoding="utf-8")[:400]
-    assert "09f4761" in report_head
+    assert re.search(r"Git Commit:\*\*\s*`[0-9a-f]{7,}`", report_head)
+
+
+def test_eng17_seismic_combo_name_regex() -> None:
+    """ENG-17: _is_seismic_combo_name matches EX/EZ combo tokens while ignoring words like EXTERIOR/FLEXURE."""
+    assert _is_seismic_combo_name("1.2 DL + 1.0 EX+") is True
+    assert _is_seismic_combo_name("0.9 DL - 1.0 EZ-") is True
+    assert _is_seismic_combo_name("1.2 DL + 1.0 EX + 0.3 EZ") is True
+    assert _is_seismic_combo_name("1.2 DL + 1.0 EZ") is True
+
+    assert _is_seismic_combo_name("EXTERIOR BEAM") is False
+    assert _is_seismic_combo_name("FLEXURE CHECK") is False
+    assert _is_seismic_combo_name("1.4 DL") is False
+    assert _is_seismic_combo_name("") is False
+    assert _is_seismic_combo_name(None) is False
+
+
+def test_eng18_bom_preserves_manual_wall_load_on_same_floor_as_chb_wall() -> None:
+    """ENG-18: Explicit chb_walls suppress legacy auto CHB loads without dropping unrelated manual wall loads."""
+    p = ProjectState(
+        project_info=_pi("ENG18-BOM", "BOM Manual Wall Dedup"),
+        levels=[Level(id="1F", elevation_m=0.0), Level(id="2F", elevation_m=3.5)],
+        grids=Grids(
+            x_grids=[GridLine(label="A", coord_m=0.0), GridLine(label="B", coord_m=6.0)],
+            y_grids=[GridLine(label="1", coord_m=0.0), GridLine(label="2", coord_m=5.0)],
+        ),
+        columns=[
+            Column(id="C1", grid="A-1", x_m=0.0, y_m=0.0, width_mm=350.0, depth_mm=350.0),
+            Column(id="C2", grid="B-1", x_m=6.0, y_m=0.0, width_mm=350.0, depth_mm=350.0),
+            Column(id="C3", grid="A-2", x_m=0.0, y_m=5.0, width_mm=350.0, depth_mm=350.0),
+            Column(id="C4", grid="B-2", x_m=6.0, y_m=5.0, width_mm=350.0, depth_mm=350.0),
+        ],
+    )
+    p.structural_model = generate_structural_model(p)
+    p.member_sizing = auto_size_members(p)
+    p.load_generation = generate_loads(p)
+    p.analysis_design, _ = run_analysis_and_design(p)
+
+    beams_2f = [
+        m
+        for m in p.structural_model.members
+        if m.floor_level == "2F" and m.member_type in ("primary_beam", "edge_beam")
+    ]
+    assert len(beams_2f) >= 3
+    beam_explicit, beam_manual, beam_legacy = beams_2f[0], beams_2f[1], beams_2f[2]
+
+    p.chb_walls = [
+        ChbWallLine(
+            wall_id="W1",
+            floor_level="2F",
+            start_m=[0.0, 0.0],
+            end_m=[float(beam_explicit.length_m), 0.0],
+            thickness_mm=150,
+            height_m=2.8,
+            opening_deduction_ratio=0.0,
+        )
+    ]
+    p.load_generation.beam_loads = [
+        BeamDistributedLoad(
+            member_id=beam_explicit.member_id,
+            load_case="DL",
+            load_shape="UNI",
+            w1_kn_m=-8.0,
+            source="chb_wall_150mm:W1",
+        ),
+        BeamDistributedLoad(
+            member_id=beam_explicit.member_id,
+            load_case="DL",
+            load_shape="UNI",
+            w1_kn_m=-5.0,
+            source="manual_wall",
+        ),
+        BeamDistributedLoad(
+            member_id=beam_manual.member_id,
+            load_case="DL",
+            load_shape="UNI",
+            w1_kn_m=-6.0,
+            source="manual_wall",
+        ),
+        BeamDistributedLoad(
+            member_id=beam_legacy.member_id,
+            load_case="DL",
+            load_shape="UNI",
+            w1_kn_m=-7.0,
+            source="ext_chb_wall",
+        ),
+    ]
+
+    bom = compute_bom_summary(p, BomCostParameters(include_chb_masonry=True))
+    expected_area = (beam_explicit.length_m * 2.8) + (beam_manual.length_m * 3.5)
+    assert bom.total_chb_area_m2 == pytest.approx(expected_area, abs=0.05)
+
