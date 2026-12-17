@@ -42,7 +42,7 @@ def _get_git_provenance() -> tuple[str, bool]:
         if r_sha.returncode == 0 and r_sha.stdout.strip():
             sha = r_sha.stdout.strip()
         r_st = subprocess.run(
-            ["git", "status", "--porcelain"],
+            ["git", "status", "--porcelain", "--untracked-files=no"],
             cwd=repo_root,
             capture_output=True,
             text=True,
