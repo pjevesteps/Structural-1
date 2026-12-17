@@ -1,4 +1,4 @@
-const CACHE_NAME = "structflow-shell-v1";
+const CACHE_NAME = "structflow-shell-v1-__SW_BUILD_HASH__";
 const PRECACHE_URLS = [
   "/",
   "/index.html",
@@ -19,7 +19,6 @@ self.addEventListener("install", (event) => {
           )
         )
       )
-      .then(() => self.skipWaiting())
   );
 });
 
@@ -34,8 +33,13 @@ self.addEventListener("activate", (event) => {
             .map((key) => caches.delete(key))
         )
       )
-      .then(() => self.clients.claim())
   );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener("fetch", (event) => {

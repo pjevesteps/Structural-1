@@ -110,7 +110,7 @@ function normalizeFetchFailure(err, guard) {
     if (guard.didTimeout()) {
       return new Error("Request timed out — check your connection and retry.");
     }
-    return new Error("Request canceled.");
+    return err;
   }
   if (err?.name === "TypeError") {
     return new Error("Offline or server unreachable — showing last synced data where available.");

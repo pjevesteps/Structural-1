@@ -237,22 +237,28 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
     if (lg.options) setOptions({ ...lg.options });
   }
 
-  async function loadProjectState() {
+  async function loadProjectState(signal = null) {
     setBusy(true);
     setError("");
     try {
-      const p = await apiJson(`/api/projects/${pid}`);
+      const p = await apiJson(`/api/projects/${pid}`, signal ? { signal } : {});
+      if (signal?.aborted) return;
       setFullProject(p);
       syncDrafts(p.load_generation);
     } catch (err) {
+      if (err?.name === "AbortError" || signal?.aborted) return;
       setError(err.message);
     } finally {
-      setBusy(false);
+      if (!signal?.aborted) setBusy(false);
     }
   }
 
   useEffect(() => {
-    loadProjectState();
+    const ctrl = new AbortController();
+    loadProjectState(ctrl.signal);
+    return () => {
+      ctrl.abort();
+    };
   }, [project.project_id]);
 
   const lg = fullProject?.load_generation;

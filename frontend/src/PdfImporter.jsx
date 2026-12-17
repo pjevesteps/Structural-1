@@ -282,42 +282,51 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
     return pdfImportApiJson(url, options, abortCtrlRef.current ? abortCtrlRef.current.signal : null);
   }
 
-  async function loadImportsList(selectDocId = null, preloadedDoc = null) {
+  async function loadImportsList(selectDocId = null, preloadedDoc = null, signal = null) {
     try {
-      const list = await apiJson(`/api/projects/${pid}/pdf-imports`);
+      const opts = signal ? { signal } : {};
+      const list = await apiJson(`/api/projects/${pid}/pdf-imports`, opts);
+      if (signal?.aborted) return;
       setImports(list);
       const targetId = selectDocId || (list.length > 0 ? list[0].doc_id : null);
       if (preloadedDoc && preloadedDoc.doc_id === targetId) {
         setDoc(preloadedDoc);
         setPageNum((prev) => Math.min(Math.max(1, prev), preloadedDoc.page_count));
       } else if (targetId) {
-        const full = await apiJson(`/api/projects/${pid}/pdf-imports/${encodeURIComponent(targetId)}`);
+        const full = await apiJson(`/api/projects/${pid}/pdf-imports/${encodeURIComponent(targetId)}`, opts);
+        if (signal?.aborted) return;
         setDoc(full);
         setPageNum((prev) => Math.min(Math.max(1, prev), full.page_count));
       } else {
         setDoc(null);
       }
     } catch (e) {
-      if (e?.name === "AbortError") return;
+      if (e?.name === "AbortError" || signal?.aborted) return;
       setError(e.message);
     }
   }
 
-  async function loadProjectLevels() {
+  async function loadProjectLevels(signal = null) {
     try {
-      const fullProj = await apiJson(`/api/projects/${pid}`);
+      const fullProj = await apiJson(`/api/projects/${pid}`, signal ? { signal } : {});
+      if (signal?.aborted) return;
       const lvls = Array.isArray(fullProj?.levels)
         ? [...fullProj.levels].sort((a, b) => a.elevation_m - b.elevation_m)
         : [];
       setProjectLevels(lvls);
-    } catch {
+    } catch (e) {
+      if (e?.name === "AbortError" || signal?.aborted) return;
       // keep existing projectLevels if fetch fails
     }
   }
 
   useEffect(() => {
-    loadImportsList();
-    loadProjectLevels();
+    const ctrl = new AbortController();
+    loadImportsList(null, null, ctrl.signal);
+    loadProjectLevels(ctrl.signal);
+    return () => {
+      ctrl.abort();
+    };
   }, [project.project_id]);
 
   useEffect(() => {

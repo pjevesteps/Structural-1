@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { apiUrl } from "./api.js";
+import { apiUrl, formatApiError } from "./api.js";
 
 function formatTimestamp(iso) {
   if (!iso) return "—";
@@ -44,7 +44,7 @@ export default function ProjectManagement({
   const [metaDensity, setMetaDensity] = useState("23.54");
 
   useEffect(() => {
-    let cancelled = false;
+    const ctrl = new AbortController();
     async function loadActive() {
       if (!activeProject || activeProject.corrupted) {
         setFullProject(null);
@@ -55,20 +55,21 @@ export default function ProjectManagement({
       setActiveLoadError("");
       try {
         const res = await fetch(
-          apiUrl(`/api/projects/${encodeURIComponent(activeProject.project_id)}`)
+          apiUrl(`/api/projects/${encodeURIComponent(activeProject.project_id)}`),
+          { signal: ctrl.signal }
         );
         if (!res.ok) {
           const errBody = await res.json().catch(() => null);
-          if (!cancelled) {
+          if (!ctrl.signal.aborted) {
             setFullProject(null);
             setActiveLoadError(
-              errBody?.detail || `Failed to load project configuration (HTTP ${res.status}).`
+              formatApiError(errBody, `Failed to load project configuration (HTTP ${res.status}).`)
             );
           }
           return;
         }
         const data = await res.json();
-        if (cancelled) return;
+        if (ctrl.signal.aborted) return;
         setFullProject(data);
         const info = data.project_info || {};
         setMetaName(info.project_name || "");
@@ -78,17 +79,16 @@ export default function ProjectManagement({
         setMetaFy(String(info.materials?.fy_mpa ?? 415));
         setMetaDensity(String(info.materials?.concrete_density_kn_m3 ?? 23.54));
       } catch (err) {
-        if (!cancelled) {
-          setFullProject(null);
-          setActiveLoadError(err?.message || "Failed to load project configuration.");
-        }
+        if (err?.name === "AbortError" || ctrl.signal.aborted) return;
+        setFullProject(null);
+        setActiveLoadError(err?.message || "Failed to load project configuration.");
       } finally {
-        if (!cancelled) setLoadingActive(false);
+        if (!ctrl.signal.aborted) setLoadingActive(false);
       }
     }
     loadActive();
     return () => {
-      cancelled = true;
+      ctrl.abort();
     };
   }, [activeProject?.project_id, activeProject?.corrupted, activeReloadTick]);
 
@@ -158,7 +158,7 @@ export default function ProjectManagement({
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(body.detail || `Delete failed (${res.status})`);
+        throw new Error(formatApiError(body, `Delete failed (${res.status})`));
       }
       setConfirmDeleteId(null);
       await onDeletedProject?.(projectId);
@@ -199,7 +199,7 @@ export default function ProjectManagement({
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(body.detail || "Failed to save project metadata.");
+        throw new Error(formatApiError(body, "Failed to save project metadata."));
       }
       setFullProject(updatedPayload);
       await onRefreshProjects?.();

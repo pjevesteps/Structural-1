@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 
+let waitingWorker = null;
+const swUpdateListeners = new Set();
+
+function notifySwUpdate(worker) {
+  waitingWorker = worker || null;
+  for (const listener of swUpdateListeners) {
+    listener(Boolean(waitingWorker));
+  }
+}
+
 /**
- * Registers the production service worker after initial page load.
+ * Registers the production service worker after initial page load without
+ * forcing immediate clients.claim()/skipWaiting() mid-calculation.
  * Skipped during Vite dev/HMR so local development stays unaffected.
  */
 export function registerServiceWorker() {
@@ -9,10 +20,58 @@ export function registerServiceWorker() {
   if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
 
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => {
-      // Ignore registration failures in restricted/private browsing contexts
-    });
+    navigator.serviceWorker
+      .register("/sw.js")
+      .then((reg) => {
+        if (reg.waiting && navigator.serviceWorker.controller) {
+          notifySwUpdate(reg.waiting);
+        }
+        reg.addEventListener("updatefound", () => {
+          const installing = reg.installing;
+          if (!installing) return;
+          installing.addEventListener("statechange", () => {
+            if (installing.state === "installed" && navigator.serviceWorker.controller) {
+              notifySwUpdate(reg.waiting || installing);
+            }
+          });
+        });
+      })
+      .catch(() => {
+        // Ignore registration failures in restricted/private browsing contexts
+      });
   });
+}
+
+/**
+ * Subscribes to waiting service worker updates and triggers a user-initiated refresh.
+ */
+export function useSwUpdate() {
+  const [updateAvailable, setUpdateAvailable] = useState(Boolean(waitingWorker));
+
+  useEffect(() => {
+    swUpdateListeners.add(setUpdateAvailable);
+    setUpdateAvailable(Boolean(waitingWorker));
+    return () => {
+      swUpdateListeners.delete(setUpdateAvailable);
+    };
+  }, []);
+
+  const applyUpdate = useCallback(() => {
+    if (!waitingWorker || typeof window === "undefined" || !("serviceWorker" in navigator)) {
+      window.location.reload();
+      return;
+    }
+    let reloaded = false;
+    const onControllerChange = () => {
+      if (reloaded) return;
+      reloaded = true;
+      window.location.reload();
+    };
+    navigator.serviceWorker.addEventListener("controllerchange", onControllerChange, { once: true });
+    waitingWorker.postMessage({ type: "SKIP_WAITING" });
+  }, []);
+
+  return { updateAvailable, applyUpdate };
 }
 
 /**

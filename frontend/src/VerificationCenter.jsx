@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { apiUrl } from "./api.js";
+import { apiUrl, formatApiError } from "./api.js";
 import { useDialogA11y } from "./utils/useDialogA11y.js";
 
 export default function VerificationCenter({ open, onClose, onStatusChange }) {
@@ -12,25 +12,31 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
   const [error, setError] = useState("");
   const [filterCat, setFilterCat] = useState("ALL");
 
-  async function fetchStatus() {
+  async function fetchStatus(signal) {
     setLoading(true);
     setError("");
     try {
       const [res, auditRes] = await Promise.all([
-        fetch(apiUrl("/api/verification/status"), { credentials: "include" }),
-        fetch(apiUrl("/api/verification/audit-integrity"), { credentials: "include" }).catch(() => null),
+        fetch(apiUrl("/api/verification/status"), { credentials: "include", signal }),
+        fetch(apiUrl("/api/verification/audit-integrity"), { credentials: "include", signal }).catch(() => null),
       ]);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        throw new Error(formatApiError(errBody, `HTTP ${res.status}`));
+      }
       const json = await res.json();
+      if (signal?.aborted) return;
       setData(json);
       if (auditRes && auditRes.ok) {
-        setAuditInfo(await auditRes.json());
+        const auditJson = await auditRes.json();
+        if (!signal?.aborted) setAuditInfo(auditJson);
       }
-      if (onStatusChange) onStatusChange(json);
+      if (!signal?.aborted && onStatusChange) onStatusChange(json);
     } catch (err) {
+      if (err?.name === "AbortError" || signal?.aborted) return;
       setError(err.message || "Failed to load verification status.");
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }
 
@@ -42,7 +48,10 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
         method: "POST",
         credentials: "include",
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        throw new Error(formatApiError(errBody, `HTTP ${res.status}`));
+      }
       const json = await res.json();
       setData(json);
       if (onStatusChange) onStatusChange(json);
@@ -54,9 +63,12 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
   }
 
   useEffect(() => {
-    if (open) {
-      fetchStatus();
-    }
+    if (!open) return undefined;
+    const ctrl = new AbortController();
+    fetchStatus(ctrl.signal);
+    return () => {
+      ctrl.abort();
+    };
   }, [open]);
 
   if (!open) return null;

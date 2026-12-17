@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { apiJson, apiUrl } from "./api.js";
+import { apiJson, apiUrl, formatApiError } from "./api.js";
 import { handleTabListKeyDown } from "./utils/useDialogA11y.js";
 
 const DEFAULT_SIGNATORY = {
@@ -121,18 +121,62 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
   const [deliverables, setDeliverables] = useState(null);
 
 
-  const safeNum = (raw, fallback) => { const n = Number(raw); return raw === "" || !Number.isFinite(n) ? fallback : n; };
+  const safeNum = (raw, fallback) => { const n = Number(raw); return raw === "" || raw == null || !Number.isFinite(n) ? fallback : n; };
 
-  async function loadProjectState() {
+  function sanitizeBomParams(activeBp) {
+    const src = activeBp || {};
+    const optPct = (raw) => {
+      if (raw === "" || raw == null) return null;
+      const n = Number(raw);
+      return Number.isFinite(n) && n >= 0 ? n : null;
+    };
+    const posNum = (raw, fallback) => {
+      const n = Number(raw);
+      return raw === "" || raw == null || !Number.isFinite(n) || n <= 0 ? fallback : n;
+    };
+    const nonNegNum = (raw, fallback) => {
+      const n = Number(raw);
+      return raw === "" || raw == null || !Number.isFinite(n) || n < 0 ? fallback : n;
+    };
+    return {
+      ...src,
+      concrete_waste_pct: nonNegNum(src.concrete_waste_pct, DEFAULT_BOM_PARAMS.concrete_waste_pct),
+      rebar_waste_splice_pct: nonNegNum(src.rebar_waste_splice_pct, DEFAULT_BOM_PARAMS.rebar_waste_splice_pct),
+      commercial_bar_length_m: posNum(src.commercial_bar_length_m, DEFAULT_BOM_PARAMS.commercial_bar_length_m),
+      tie_wire_pct_of_rebar: nonNegNum(src.tie_wire_pct_of_rebar, DEFAULT_BOM_PARAMS.tie_wire_pct_of_rebar),
+      rate_concrete_php_m3: nonNegNum(src.rate_concrete_php_m3, DEFAULT_BOM_PARAMS.rate_concrete_php_m3),
+      rate_rebar_php_kg: nonNegNum(src.rate_rebar_php_kg, DEFAULT_BOM_PARAMS.rate_rebar_php_kg),
+      rate_tie_wire_php_kg: nonNegNum(src.rate_tie_wire_php_kg, DEFAULT_BOM_PARAMS.rate_tie_wire_php_kg),
+      rate_formwork_php_m2: nonNegNum(src.rate_formwork_php_m2, DEFAULT_BOM_PARAMS.rate_formwork_php_m2),
+      rate_chb_wall_php_m2: nonNegNum(src.rate_chb_wall_php_m2, DEFAULT_BOM_PARAMS.rate_chb_wall_php_m2),
+      labor_pct_of_materials: nonNegNum(src.labor_pct_of_materials, DEFAULT_BOM_PARAMS.labor_pct_of_materials),
+      labor_concrete_pct: optPct(src.labor_concrete_pct),
+      labor_rebar_pct: optPct(src.labor_rebar_pct),
+      labor_formwork_pct: optPct(src.labor_formwork_pct),
+    };
+  }
+
+  async function loadProjectState(signal = null) {
     setBusy(true);
     setError("");
     try {
+      const reqOpts = signal ? { signal } : {};
       const [p, presetRes, statusRes, profileRes] = await Promise.all([
-        apiJson(`/api/projects/${pid}`),
-        apiJson("/api/reports/cost-presets").catch(() => ({ presets: [] })),
-        apiJson(`/api/projects/${pid}/reports/status`).catch(() => null),
-        apiJson("/api/profile", { credentials: "include" }).catch(() => null),
+        apiJson(`/api/projects/${pid}`, reqOpts),
+        apiJson("/api/reports/cost-presets", reqOpts).catch((err) => {
+          if (err?.name === "AbortError" || signal?.aborted) throw err;
+          return { presets: [] };
+        }),
+        apiJson(`/api/projects/${pid}/reports/status`, reqOpts).catch((err) => {
+          if (err?.name === "AbortError" || signal?.aborted) throw err;
+          return null;
+        }),
+        apiJson("/api/profile", { credentials: "include", ...reqOpts }).catch((err) => {
+          if (err?.name === "AbortError" || signal?.aborted) throw err;
+          return null;
+        }),
       ]);
+      if (signal?.aborted) return;
       setFullProject(p);
       setRegionalPresets(presetRes.presets || []);
       if (statusRes) setDeliverables(statusRes);
@@ -163,14 +207,19 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
         setOptions({ ...DEFAULT_OPTIONS, ...p.reporting.options });
       }
     } catch (err) {
+      if (err?.name === "AbortError" || signal?.aborted) return;
       setError(err.message);
     } finally {
-      setBusy(false);
+      if (!signal?.aborted) setBusy(false);
     }
   }
 
   useEffect(() => {
-    loadProjectState();
+    const ctrl = new AbortController();
+    loadProjectState(ctrl.signal);
+    return () => {
+      ctrl.abort();
+    };
   }, [project.project_id]);
 
   const [dragSnapId, setDragSnapId] = useState(null);
@@ -270,33 +319,35 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
     if (activeTab !== "preview" || previewMode !== "pdf" || !hasPrereqs || srStatus === "missing") {
       return;
     }
-    let cancelled = false;
+    const ctrl = new AbortController();
     let objectUrl = "";
     async function loadPdfPreview() {
       setPdfPreviewLoading(true);
       setPdfPreviewError("");
       try {
-        const res = await fetch(apiUrl(`/api/projects/${pid}/reports/structural-report/preview/pdf`));
+        const res = await fetch(
+          apiUrl(`/api/projects/${pid}/reports/structural-report/preview/pdf`),
+          { signal: ctrl.signal }
+        );
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
-          throw new Error(body.detail || `Failed to load PDF preview (${res.status})`);
+          throw new Error(formatApiError(body, `Failed to load PDF preview (${res.status})`));
         }
         const buf = await res.arrayBuffer();
-        if (cancelled) return;
+        if (ctrl.signal.aborted) return;
         const blob = new Blob([buf], { type: "application/pdf" });
         objectUrl = URL.createObjectURL(blob);
         setPdfPreviewUrl(objectUrl);
       } catch (err) {
-        if (!cancelled) {
-          setPdfPreviewError(err.message || "Unable to load PDF preview.");
-        }
+        if (err?.name === "AbortError" || ctrl.signal.aborted) return;
+        setPdfPreviewError(err.message || "Unable to load PDF preview.");
       } finally {
-        if (!cancelled) setPdfPreviewLoading(false);
+        if (!ctrl.signal.aborted) setPdfPreviewLoading(false);
       }
     }
     loadPdfPreview();
     return () => {
-      cancelled = true;
+      ctrl.abort();
     };
   }, [activeTab, previewMode, hasPrereqs, srStatus, pid, pdfRefreshNonce]);
 
@@ -336,22 +387,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
       const activeBp = overrideBomParams || bomParams;
       const payload = {
         signatory,
-        bom_params: {
-          ...activeBp,
-          commercial_bar_length_m: Number(activeBp.commercial_bar_length_m),
-          labor_concrete_pct:
-            activeBp.labor_concrete_pct === "" || activeBp.labor_concrete_pct == null
-              ? null
-              : Number(activeBp.labor_concrete_pct),
-          labor_rebar_pct:
-            activeBp.labor_rebar_pct === "" || activeBp.labor_rebar_pct == null
-              ? null
-              : Number(activeBp.labor_rebar_pct),
-          labor_formwork_pct:
-            activeBp.labor_formwork_pct === "" || activeBp.labor_formwork_pct == null
-              ? null
-              : Number(activeBp.labor_formwork_pct),
-        },
+        bom_params: sanitizeBomParams(activeBp),
         options,
       };
       const updated = await apiJson(`/api/projects/${pid}/reports/generate`, {
@@ -421,22 +457,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           signatory,
-          bom_params: {
-            ...activeBp,
-            commercial_bar_length_m: Number(activeBp.commercial_bar_length_m),
-            labor_concrete_pct:
-              activeBp.labor_concrete_pct === "" || activeBp.labor_concrete_pct == null
-                ? null
-                : Number(activeBp.labor_concrete_pct),
-            labor_rebar_pct:
-              activeBp.labor_rebar_pct === "" || activeBp.labor_rebar_pct == null
-                ? null
-                : Number(activeBp.labor_rebar_pct),
-            labor_formwork_pct:
-              activeBp.labor_formwork_pct === "" || activeBp.labor_formwork_pct == null
-                ? null
-                : Number(activeBp.labor_formwork_pct),
-          },
+          bom_params: sanitizeBomParams(activeBp),
         }),
       });
       if (res.reporting) {
@@ -539,7 +560,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
       const res = await fetch(apiUrl(`/api/projects/${pid}/reports/${endpoint}`));
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.detail || `Download failed (${res.status})`);
+        throw new Error(formatApiError(body, `Download failed (${res.status})`));
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);

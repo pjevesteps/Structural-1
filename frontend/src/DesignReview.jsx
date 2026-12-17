@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { apiJson, apiUrl } from "./api.js";
+import { apiJson, apiUrl, formatApiError } from "./api.js";
 import PostDesignViewer from "./PostDesignViewer";
 import { createPinchTracker } from "./utils/touchGestures.js";
 import {
@@ -247,11 +247,12 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
   const [colStatus, setColStatus] = useState("ALL");
 
 
-  async function loadProjectState() {
+  async function loadProjectState(signal = null) {
     setBusy(true);
     setError("");
     try {
-      const p = await apiJson(`/api/projects/${pid}`);
+      const p = await apiJson(`/api/projects/${pid}`, signal ? { signal } : {});
+      if (signal?.aborted) return;
       setFullProject(p);
       saveProjectSnapshot(project.project_id, p);
       if (p.analysis_design?.params) {
@@ -270,6 +271,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
         }
       }
     } catch (err) {
+      if (err?.name === "AbortError" || signal?.aborted) return;
       const offline =
         (typeof navigator !== "undefined" && navigator.onLine === false) ||
         /offline|unreachable|timed out/i.test(err?.message || "");
@@ -286,13 +288,15 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
         setError(err.message);
       }
     } finally {
-      setBusy(false);
+      if (!signal?.aborted) setBusy(false);
     }
   }
 
   useEffect(() => {
-    loadProjectState();
+    const ctrl = new AbortController();
+    loadProjectState(ctrl.signal);
     return () => {
+      ctrl.abort();
       activeRequestRef.current?.abort();
     };
   }, [project.project_id]);
@@ -814,7 +818,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
       const res = await fetch(apiUrl(`/api/projects/${pid}/design/export-csv`));
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.detail || `Download failed (${res.status})`);
+        throw new Error(formatApiError(body, `Download failed (${res.status})`));
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);

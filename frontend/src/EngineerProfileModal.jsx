@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { apiUrl } from "./api.js";
+import { apiUrl, formatApiError } from "./api.js";
 import { useDialogA11y } from "./utils/useDialogA11y.js";
 
 const EMPTY_PROFILE = {
@@ -71,30 +71,31 @@ export default function EngineerProfileModal({ open, onClose }) {
 
   useEffect(() => {
     if (!open) return;
-    let cancelled = false;
+    const ctrl = new AbortController();
     setLoading(true);
     setSavedMsg("");
     setError("");
 
-    fetch(apiUrl("/api/profile"), { credentials: "include" })
+    fetch(apiUrl("/api/profile"), { credentials: "include", signal: ctrl.signal })
       .then(async (res) => {
         const body = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(body.detail || `Failed to load profile (${res.status})`);
+        if (!res.ok) throw new Error(formatApiError(body, `Failed to load profile (${res.status})`));
         return body;
       })
       .then((data) => {
-        if (cancelled) return;
+        if (ctrl.signal.aborted) return;
         setForm({ ...EMPTY_PROFILE, ...(data || {}) });
       })
       .catch((err) => {
-        if (!cancelled) setError(err.message || "Failed to load engineer profile.");
+        if (err?.name === "AbortError" || ctrl.signal.aborted) return;
+        setError(err.message || "Failed to load engineer profile.");
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!ctrl.signal.aborted) setLoading(false);
       });
 
     return () => {
-      cancelled = true;
+      ctrl.abort();
     };
   }, [open]);
 
@@ -118,7 +119,7 @@ export default function EngineerProfileModal({ open, onClose }) {
         body: JSON.stringify(form),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.detail || `Failed to save profile (${res.status})`);
+      if (!res.ok) throw new Error(formatApiError(body, `Failed to save profile (${res.status})`));
       setForm({ ...EMPTY_PROFILE, ...body });
       setSavedMsg("Engineer profile saved.");
     } catch (err) {

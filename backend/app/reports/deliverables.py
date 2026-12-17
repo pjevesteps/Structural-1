@@ -23,12 +23,15 @@ def _canonical_hash(payload: Any) -> str:
 def get_project_report_dir(project_id: str) -> Path:
     """Per-user isolated artifact directory under get_active_data_dir()/exports/reports/<project_id>/."""
     safe_pid = storage.validate_project_id(project_id)
-    base = (storage.get_active_data_dir() / "exports" / "reports").resolve()
-    target = (base / safe_pid).resolve()
-    if not target.is_relative_to(base):
-        raise ValueError("Report artifact directory escapes active data root.")
-    target.mkdir(parents=True, exist_ok=True)
-    return target
+    with storage._STORAGE_WRITE_LOCK:
+        base_raw = storage.get_active_data_dir() / "exports" / "reports"
+        base_raw.mkdir(parents=True, exist_ok=True)
+        base = base_raw.resolve()
+        target = (base / safe_pid).resolve()
+        if not target.is_relative_to(base):
+            raise ValueError("Report artifact directory escapes active data root.")
+        target.mkdir(parents=True, exist_ok=True)
+        return target
 
 
 def _metadata_path(project_id: str) -> Path:

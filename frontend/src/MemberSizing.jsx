@@ -149,18 +149,24 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
     }
   }
 
-  async function loadProject() {
+  async function loadProject(signal = null) {
     try {
-      const data = await apiJson(`/api/projects/${pid}`);
+      const data = await apiJson(`/api/projects/${pid}`, signal ? { signal } : {});
+      if (signal?.aborted) return;
       setFullProject(data);
       syncFormsFromSizing(data.member_sizing);
     } catch (e) {
+      if (e?.name === "AbortError" || signal?.aborted) return;
       setError(e.message);
     }
   }
 
   useEffect(() => {
-    loadProject();
+    const ctrl = new AbortController();
+    loadProject(ctrl.signal);
+    return () => {
+      ctrl.abort();
+    };
   }, [project.project_id]);
 
   const model = fullProject?.structural_model || { nodes: [], members: [], slab_panels: [] };
@@ -474,6 +480,11 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
   async function handleSaveSlab(sa) {
     const draft = slabDrafts[sa.panel_id];
     if (!draft) return;
+    const thicknessMm = parseFloat(draft.thickness_mm);
+    if (!Number.isFinite(thicknessMm) || thicknessMm < 0) {
+      setError(`Enter a valid slab thickness (mm) for panel ${sa.panel_id}.`);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -484,11 +495,11 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             slab_tag: draft.slab_tag,
-            thickness_mm: parseFloat(draft.thickness_mm),
+            thickness_mm: thicknessMm,
           }),
         }
       );
-      await applySizingUpdate(updated, `Updated slab ${sa.panel_id} (${draft.thickness_mm} mm).`);
+      await applySizingUpdate(updated, `Updated slab ${sa.panel_id} (${thicknessMm} mm).`);
       setSlabDrafts((prev) => {
         const next = { ...prev };
         delete next[sa.panel_id];
@@ -504,21 +515,33 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
   async function handleSaveRetainingWall(rw) {
     const draft = rwDrafts[rw.wall_id];
     if (!draft) return;
+    const numFields = [
+      ["retained_height_m", "retained height (m)", true],
+      ["total_length_m", "total length (m)", true],
+      ["stem_thickness_mm", "stem thickness (mm)", true],
+      ["base_width_m", "base width (m)", true],
+      ["toe_width_m", "toe width (m)", false],
+      ["base_thickness_mm", "base thickness (mm)", true],
+      ["friction_angle_deg", "friction angle (deg)", true],
+      ["surcharge_kpa", "surcharge (kPa)", false],
+      ["allowable_bearing_kpa", "allowable bearing (kPa)", true],
+    ];
+    const parsed = {};
+    for (const [key, label, requirePositive] of numFields) {
+      const val = parseFloat(draft[key]);
+      if (!Number.isFinite(val) || (requirePositive ? val <= 0 : val < 0)) {
+        setError(`Enter a valid ${label} for retaining wall ${rw.wall_id}.`);
+        return;
+      }
+      parsed[key] = val;
+    }
     setBusy(true);
     setError("");
     setNotice("");
     try {
       const payload = {
         ...rw,
-        retained_height_m: parseFloat(draft.retained_height_m),
-        total_length_m: parseFloat(draft.total_length_m),
-        stem_thickness_mm: parseFloat(draft.stem_thickness_mm),
-        base_width_m: parseFloat(draft.base_width_m),
-        toe_width_m: parseFloat(draft.toe_width_m),
-        base_thickness_mm: parseFloat(draft.base_thickness_mm),
-        friction_angle_deg: parseFloat(draft.friction_angle_deg),
-        surcharge_kpa: parseFloat(draft.surcharge_kpa),
-        allowable_bearing_kpa: parseFloat(draft.allowable_bearing_kpa),
+        ...parsed,
         is_restrained_top: Boolean(draft.is_restrained_top),
       };
       const updatedAd = await apiJson(`/api/projects/${pid}/design/retaining-walls`, {

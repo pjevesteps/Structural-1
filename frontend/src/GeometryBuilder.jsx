@@ -276,7 +276,9 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
 
   function handleSvg2DPointerUp(e) {
     const res = pinch2dRef.current.onUp(e);
-    pan2dRef.current.dragging = false;
+    if (res.count === 0) {
+      pan2dRef.current.dragging = false;
+    }
     if (res.wasPinch) {
       pan2dRef.current.moved = true;
     }
@@ -284,9 +286,11 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
 
 
 
-  async function loadProject() {
+  async function loadProject(signal = null) {
     try {
-      const data = await apiJson(`/api/projects/${pid}`);
+      const opts = signal ? { signal } : {};
+      const data = await apiJson(`/api/projects/${pid}`, opts);
+      if (signal?.aborted) return;
       setFullProject(data);
       const sm = data.structural_model;
       if (sm?.options) {
@@ -312,21 +316,32 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
         );
       }
       // Run fresh structured integrity validation on load when geometry exists
-      if (sm?.nodes?.length > 0) {
+      if (sm?.nodes?.length > 0 && !signal?.aborted) {
         try {
-          const validated = await apiJson(`/api/projects/${pid}/geometry/validate`, { method: "POST" });
-          setFullProject((prev) => (prev ? { ...prev, structural_model: validated } : prev));
-        } catch {
+          const validated = await apiJson(
+            `/api/projects/${pid}/geometry/validate`,
+            signal ? { method: "POST", signal } : { method: "POST" }
+          );
+          if (!signal?.aborted) {
+            setFullProject((prev) => (prev ? { ...prev, structural_model: validated } : prev));
+          }
+        } catch (valErr) {
+          if (valErr?.name === "AbortError" || signal?.aborted) return;
           // Non-fatal; keep loaded model
         }
       }
     } catch (e) {
+      if (e?.name === "AbortError" || signal?.aborted) return;
       setError(e.message);
     }
   }
 
   useEffect(() => {
-    loadProject();
+    const ctrl = new AbortController();
+    loadProject(ctrl.signal);
+    return () => {
+      ctrl.abort();
+    };
   }, [project.project_id]);
 
   const model = fullProject?.structural_model || {
@@ -1851,8 +1866,16 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                   }
                 }}
                 onPointerCancel={(e) => {
-                  pinch3dRef.current.onUp(e);
-                  orbitRef.current.dragging = false;
+                  const res = pinch3dRef.current.onUp(e);
+                  if (res.count === 0) {
+                    orbitRef.current.dragging = false;
+                  } else if (res.remaining) {
+                    orbitRef.current = {
+                      dragging: true,
+                      lastX: res.remaining.x,
+                      lastY: res.remaining.y,
+                    };
+                  }
                 }}
               />
               <div className="geom-legend">

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { apiJson, apiUrl } from "./api.js";
+import { apiJson, apiUrl, formatApiError } from "./api.js";
 import Member3DDetailViewer from "./Member3DDetailViewer";
 import { createPinchTracker } from "./utils/touchGestures.js";
 import { handleInteractiveKeyDown, useDialogA11y } from "./utils/useDialogA11y.js";
@@ -476,6 +476,8 @@ export default function PostDesignViewer({
   const modal3dRef = useRef(null);
   const orbitRef = useRef({ dragging: false, moved: false, pan: false, lastX: 0, lastY: 0 });
   const pinch3dRef = useRef(createPinchTracker());
+  const pinch2dRef = useRef(createPinchTracker());
+  const pan2dRef = useRef({ dragging: false, moved: false, startX: 0, startY: 0, origPanX: 0, origPanY: 0 });
   const hitListRef = useRef([]);
 
   const [collapsed, setCollapsed] = useState(false);
@@ -485,6 +487,12 @@ export default function PostDesignViewer({
   const [deflectCase, setDeflectCase] = useState("EQX"); // EQX | EQZ | Wind X | Wind Z
   const [deflectAmp, setDeflectAmp] = useState(25);
   const [view2dMode, setView2dMode] = useState("foundation"); // foundation | floor:<id> | elevX:<label> | elevZ:<label>
+
+  // 2D viewport zoom & pan state
+  const [zoom2d, setZoom2d] = useState(1.0);
+  const [pan2d, setPan2d] = useState({ x: 0, y: 0 });
+  const zoom2dStateRef = useRef({ zoom2d: 1.0, pan2d: { x: 0, y: 0 } });
+  zoom2dStateRef.current = { zoom2d, pan2d };
 
   // 3D camera state
   const [yaw, setYaw] = useState(-0.68);
@@ -619,6 +627,33 @@ export default function PostDesignViewer({
       if (ro) ro.disconnect();
     };
   }, [collapsed, layoutMode, sm?.nodes?.length]);
+
+  // Reset 2D zoom/pan when switching 2D plan/elevation view
+  useEffect(() => {
+    setZoom2d(1.0);
+    setPan2d({ x: 0, y: 0 });
+    pinch2dRef.current.reset();
+    pan2dRef.current.dragging = false;
+  }, [view2dMode]);
+
+  // Attach non-passive wheel listener on 2D SVG viewport
+  useEffect(() => {
+    if (collapsed || layoutMode === "3d") return;
+    const svg = svg2dRef.current;
+    if (!svg) return;
+    const onWheel2d = (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 0.87;
+      const { zoom2d: curZoom, pan2d: curPan } = zoom2dStateRef.current;
+      const nextZoom = Math.max(1.0, Math.min(6.0, Number((curZoom * factor).toFixed(3))));
+      const nextPan = nextZoom <= 1.001 ? { x: 0, y: 0 } : curPan;
+      zoom2dStateRef.current = { zoom2d: nextZoom, pan2d: nextPan };
+      setZoom2d(nextZoom);
+      setPan2d(nextPan);
+    };
+    svg.addEventListener("wheel", onWheel2d, { passive: false });
+    return () => svg.removeEventListener("wheel", onWheel2d);
+  }, [collapsed, layoutMode, view2dMode, sm?.nodes?.length]);
 
   // Summary KPIs
   const summary = useMemo(() => {
@@ -1208,6 +1243,211 @@ export default function PostDesignViewer({
     else if (preset === "FIT") { setYaw(-0.68); setPitch(0.46); }
   }
 
+  function adjust2dZoom(factor) {
+    const { zoom2d: curZoom, pan2d: curPan } = zoom2dStateRef.current;
+    const nextZoom = Math.max(1.0, Math.min(6.0, Number((curZoom * factor).toFixed(3))));
+    const nextPan = nextZoom <= 1.001 ? { x: 0, y: 0 } : curPan;
+    zoom2dStateRef.current = { zoom2d: nextZoom, pan2d: nextPan };
+    setZoom2d(nextZoom);
+    setPan2d(nextPan);
+  }
+
+  function reset2dView() {
+    pinch2dRef.current.reset();
+    pan2dRef.current.dragging = false;
+    zoom2dStateRef.current = { zoom2d: 1.0, pan2d: { x: 0, y: 0 } };
+    setZoom2d(1.0);
+    setPan2d({ x: 0, y: 0 });
+  }
+
+  function on2dPointerDown(e) {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const res = pinch2dRef.current.onDown(e);
+    if (res.startedPinch) {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      pan2dRef.current.dragging = false;
+      pan2dRef.current.moved = true;
+      return;
+    }
+    const { zoom2d: curZoom, pan2d: curPan } = zoom2dStateRef.current;
+    pan2dRef.current = {
+      dragging: curZoom > 1.001,
+      moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      origPanX: curPan.x,
+      origPanY: curPan.y,
+    };
+  }
+
+  function on2dPointerMove(e) {
+    const res = pinch2dRef.current.onMove(e);
+    const svg = svg2dRef.current;
+    const W = 520;
+    const H = 430;
+    if (res.pinching) {
+      pan2dRef.current.dragging = false;
+      pan2dRef.current.moved = true;
+      const { zoom2d: curZoom, pan2d: curPan } = zoom2dStateRef.current;
+      const nextZoom = Math.max(1.0, Math.min(6.0, Number((curZoom * res.scaleDelta).toFixed(3))));
+      let nextPan = curPan;
+      if (nextZoom <= 1.001) {
+        nextPan = { x: 0, y: 0 };
+      } else if (svg) {
+        const rect = svg.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const fx = (res.midX - rect.left) / rect.width;
+          const fy = (res.midY - rect.top) / rect.height;
+          const curW = W / curZoom;
+          const curH = H / curZoom;
+          const curX = (W - curW) * 0.5 + curPan.x;
+          const curY = (H - curH) * 0.5 + curPan.y;
+          const focusX = curX + fx * curW;
+          const focusY = curY + fy * curH;
+          const newW = W / nextZoom;
+          const newH = H / nextZoom;
+          const panShiftX = -(res.panDx * newW) / rect.width;
+          const panShiftY = -(res.panDy * newH) / rect.height;
+          nextPan = {
+            x: focusX - fx * newW - (W - newW) * 0.5 + panShiftX,
+            y: focusY - fy * newH - (H - newH) * 0.5 + panShiftY,
+          };
+        }
+      }
+      zoom2dStateRef.current = { zoom2d: nextZoom, pan2d: nextPan };
+      setZoom2d(nextZoom);
+      setPan2d(nextPan);
+      return;
+    }
+    if (!pan2dRef.current.dragging) return;
+    const dx = e.clientX - pan2dRef.current.startX;
+    const dy = e.clientY - pan2dRef.current.startY;
+    if (!pan2dRef.current.moved && Math.hypot(dx, dy) > 4) {
+      pan2dRef.current.moved = true;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    }
+    if (svg && pan2dRef.current.moved) {
+      const rect = svg.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const { zoom2d: curZoom } = zoom2dStateRef.current;
+        const nextPan = {
+          x: pan2dRef.current.origPanX - dx * ((W / curZoom) / rect.width),
+          y: pan2dRef.current.origPanY - dy * ((H / curZoom) / rect.height),
+        };
+        zoom2dStateRef.current = { zoom2d: curZoom, pan2d: nextPan };
+        setPan2d(nextPan);
+      }
+    }
+  }
+
+  function on2dPointerUp(e) {
+    const res = pinch2dRef.current.onUp(e);
+    if (res.count === 0) {
+      pan2dRef.current.dragging = false;
+    } else if (res.remaining) {
+      const { zoom2d: curZoom, pan2d: curPan } = zoom2dStateRef.current;
+      pan2dRef.current = {
+        dragging: curZoom > 1.001,
+        moved: true,
+        startX: res.remaining.x,
+        startY: res.remaining.y,
+        origPanX: curPan.x,
+        origPanY: curPan.y,
+      };
+    }
+    if (res.wasPinch) {
+      pan2dRef.current.moved = true;
+    }
+  }
+
+  function on2dClickCapture(e) {
+    if (pan2dRef.current.moved) {
+      e.stopPropagation();
+      e.preventDefault();
+      pan2dRef.current.moved = false;
+    }
+  }
+
+  function cloneSvgWithInlineStyles(svgEl) {
+    const clone = svgEl.cloneNode(true);
+    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    clone.setAttribute("viewBox", "0 0 520 430");
+    clone.setAttribute("width", "1040");
+    clone.setAttribute("height", "860");
+    const svgProps = [
+      "fill",
+      "stroke",
+      "strokeWidth",
+      "strokeDasharray",
+      "opacity",
+      "fontFamily",
+      "fontSize",
+      "fontWeight",
+      "textAnchor",
+      "dominantBaseline",
+    ];
+    const srcNodes = [svgEl, ...svgEl.querySelectorAll("*")];
+    const dstNodes = [clone, ...clone.querySelectorAll("*")];
+    for (let i = 0; i < Math.min(srcNodes.length, dstNodes.length); i += 1) {
+      const cs = window.getComputedStyle(srcNodes[i]);
+      const target = dstNodes[i];
+      for (const prop of svgProps) {
+        const val = cs[prop];
+        if (val && val !== "none" && val !== "normal" && val !== "auto") {
+          target.style[prop] = val;
+        }
+      }
+    }
+    const bgRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    bgRect.setAttribute("x", "0");
+    bgRect.setAttribute("y", "0");
+    bgRect.setAttribute("width", "520");
+    bgRect.setAttribute("height", "430");
+    bgRect.setAttribute("fill", "#090e17");
+    clone.insertBefore(bgRect, clone.firstChild);
+    return clone;
+  }
+
+  function buildFallbackSummaryPng(viewLabel) {
+    const off = document.createElement("canvas");
+    off.width = 1040;
+    off.height = 640;
+    const ctx2 = off.getContext("2d");
+    ctx2.fillStyle = "#090e17";
+    ctx2.fillRect(0, 0, off.width, off.height);
+    ctx2.strokeStyle = "#1e293b";
+    ctx2.lineWidth = 3;
+    ctx2.strokeRect(20, 20, off.width - 40, off.height - 40);
+    ctx2.fillStyle = "#38bdf8";
+    ctx2.font = "bold 24px Inter, system-ui, sans-serif";
+    ctx2.fillText("STRUCTFLOW — POST-DESIGN STUDIO SUMMARY", 48, 76);
+    ctx2.fillStyle = "#94a3b8";
+    ctx2.font = "16px Inter, system-ui, sans-serif";
+    ctx2.fillText(`View: ${viewLabel} · Overlay: ${overlayMode.toUpperCase()}`, 48, 110);
+    const rows = [
+      ["Max Beam DCR", Number(summary.maxBeam ?? 0)],
+      ["Max Column DCR", Number(summary.maxCol ?? 0)],
+      ["Max Footing DCR", Number(summary.maxFtg ?? 0)],
+    ];
+    rows.forEach(([label, val], idx) => {
+      const y = 190 + idx * 115;
+      ctx2.fillStyle = "#e2e8f0";
+      ctx2.font = "bold 20px Inter, system-ui, sans-serif";
+      ctx2.fillText(label, 48, y);
+      const col = statusColor(val, val > 1.0 ? "FAIL" : "PASS");
+      ctx2.fillStyle = col;
+      ctx2.fillText(val.toFixed(2), 920, y);
+      ctx2.fillStyle = "#1e293b";
+      ctx2.fillRect(48, y + 18, 944, 18);
+      ctx2.fillStyle = col;
+      ctx2.fillRect(48, y + 18, Math.min(944, Math.max(8, Math.min(1.25, val) / 1.25 * 944)), 18);
+    });
+    ctx2.fillStyle = "#64748b";
+    ctx2.font = "14px Inter, system-ui, sans-serif";
+    ctx2.fillText(`Footing Clashes: ${summary.clashCount ?? 0} · NSCP 2015 Verification Snapshot`, 48, 575);
+    return off.toDataURL("image/png");
+  }
+
   async function handlePinCustomSnapshot(title, caption, imageDataUrl) {
     setSaving(true);
     try {
@@ -1217,7 +1457,7 @@ export default function PostDesignViewer({
         body: JSON.stringify({ title, caption, image_data_url: imageDataUrl }),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.detail || "Failed to pin snapshot.");
+      if (!res.ok) throw new Error(formatApiError(body, "Failed to pin snapshot."));
       onDesignUpdated(body);
       onNotice(`Pinned '${title}' to Module 08 OBO Report.`);
     } catch (err) {
@@ -1235,16 +1475,18 @@ export default function PostDesignViewer({
         dataUrl = canvasRef.current.toDataURL("image/png");
       } else if (svg2dRef.current) {
         const svgEl = svg2dRef.current;
-        const xml = new XMLSerializer().serializeToString(svgEl);
-        const svgBytes = new TextEncoder().encode(xml);
-        let svgBin = "";
-        for (let i = 0; i < svgBytes.length; i += 1) svgBin += String.fromCharCode(svgBytes[i]);
-        const svgDataUrl = `data:image/svg+xml;base64,${btoa(svgBin)}`;
-        // Rasterize 2D SVG onto an offscreen PNG canvas so DOCX/PDF reports render it natively
+        const activeLabel = view2dOptions.find((o) => o.value === view2dMode)?.label || view2dMode;
+        // Rasterize styled 2D SVG onto an offscreen PNG canvas so DOCX/PDF reports render it natively
         try {
+          const styledClone = cloneSvgWithInlineStyles(svgEl);
+          const xml = new XMLSerializer().serializeToString(styledClone);
+          const svgBytes = new TextEncoder().encode(xml);
+          let svgBin = "";
+          for (let i = 0; i < svgBytes.length; i += 1) svgBin += String.fromCharCode(svgBytes[i]);
+          const svgDataUrl = `data:image/svg+xml;base64,${btoa(svgBin)}`;
           const rect = svgEl.getBoundingClientRect();
-          const w = Math.max(800, Math.round(rect.width || 1000));
-          const h = Math.max(500, Math.round(rect.height || 640));
+          const w = Math.max(800, Math.round(rect.width || 1040));
+          const h = Math.max(500, Math.round(rect.height || 860));
           const img = new Image();
           await new Promise((resolve, reject) => {
             img.onload = resolve;
@@ -1255,12 +1497,12 @@ export default function PostDesignViewer({
           off.width = w;
           off.height = h;
           const ctx2 = off.getContext("2d");
-          ctx2.fillStyle = "#0b1220";
+          ctx2.fillStyle = "#090e17";
           ctx2.fillRect(0, 0, w, h);
           ctx2.drawImage(img, 0, 0, w, h);
           dataUrl = off.toDataURL("image/png");
         } catch {
-          dataUrl = svgDataUrl;
+          dataUrl = buildFallbackSummaryPng(activeLabel);
         }
       }
       if (!dataUrl) throw new Error("No active viewport image available to capture.");
@@ -1274,7 +1516,7 @@ export default function PostDesignViewer({
         }),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.detail || "Failed to pin snapshot.");
+      if (!res.ok) throw new Error(formatApiError(body, "Failed to pin snapshot."));
       onDesignUpdated(body);
       onNotice("Pinned current design studio view to Module 08 OBO Report.");
     } catch (err) {
@@ -1302,7 +1544,7 @@ export default function PostDesignViewer({
         }),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.detail || "Override failed.");
+      if (!res.ok) throw new Error(formatApiError(body, "Override failed."));
       onDesignUpdated(body);
       onNotice(`Updated ${selectedEntity.type} ${targetId} and recomputed NSCP 2015 DCRs.`);
     } catch (err) {
@@ -1334,6 +1576,11 @@ export default function PostDesignViewer({
     const W = 520;
     const H = 430;
     const pad = 48;
+    const vbW = W / zoom2d;
+    const vbH = H / zoom2d;
+    const vbX = (W - vbW) * 0.5 + pan2d.x;
+    const vbY = (H - vbH) * 0.5 + pan2d.y;
+    const dynamicViewBox = `${vbX.toFixed(2)} ${vbY.toFixed(2)} ${vbW.toFixed(2)} ${vbH.toFixed(2)}`;
 
     const isElev = view2dMode.startsWith("elev");
     if (isElev) {
@@ -1361,7 +1608,12 @@ export default function PostDesignViewer({
           role="img"
           aria-label="2D elevation framing and foundation viewer"
           tabIndex={0}
-          viewBox={`0 0 ${W} ${H}`}
+          viewBox={dynamicViewBox}
+          onPointerDown={on2dPointerDown}
+          onPointerMove={on2dPointerMove}
+          onPointerUp={on2dPointerUp}
+          onPointerCancel={on2dPointerUp}
+          onClickCapture={on2dClickCapture}
         >
           {sortedLevels.map((lv) => (
             <g key={lv.id}>
@@ -1454,7 +1706,12 @@ export default function PostDesignViewer({
         role="img"
         aria-label="2D plan framing and foundation viewer"
         tabIndex={0}
-        viewBox={`0 0 ${W} ${H}`}
+        viewBox={dynamicViewBox}
+        onPointerDown={on2dPointerDown}
+        onPointerMove={on2dPointerMove}
+        onPointerUp={on2dPointerUp}
+        onPointerCancel={on2dPointerUp}
+        onClickCapture={on2dClickCapture}
       >
         {/* Gridlines */}
         {(project?.grids?.x_grids || []).map((gx) => (
@@ -1698,7 +1955,7 @@ export default function PostDesignViewer({
         })}
       </svg>
     );
-  }, [sm, ad, view2dMode, project?.grids, sortedLevels, nodeById, beamByMid, colByMid, ftgByNid, selectedEntity, clashNodeSet, overlayMode]);
+  }, [sm, ad, view2dMode, project?.grids, sortedLevels, nodeById, beamByMid, colByMid, ftgByNid, selectedEntity, clashNodeSet, overlayMode, zoom2d, pan2d]);
 
   async function handleAutoCombineFootings() {
     if (saving) return;
@@ -1915,6 +2172,35 @@ export default function PostDesignViewer({
                         <option key={o.value} value={o.value}>{o.label}</option>
                       ))}
                     </select>
+                    <div className="pdv-2d-zoom-controls" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <button
+                        type="button"
+                        className="pdv-cam-pill"
+                        aria-label="Zoom out 2D view"
+                        onClick={() => adjust2dZoom(1 / 1.25)}
+                      >
+                        −
+                      </button>
+                      <span className="mono" style={{ fontSize: 10.5, color: "#94a3b8", minWidth: 38, textAlign: "center" }}>
+                        {Math.round(zoom2d * 100)}%
+                      </span>
+                      <button
+                        type="button"
+                        className="pdv-cam-pill"
+                        aria-label="Zoom in 2D view"
+                        onClick={() => adjust2dZoom(1.25)}
+                      >
+                        +
+                      </button>
+                      <button
+                        type="button"
+                        className="pdv-cam-pill"
+                        aria-label="Reset 2D zoom and pan"
+                        onClick={reset2dView}
+                      >
+                        Reset
+                      </button>
+                    </div>
                   </div>
                   {svg2dContent}
                 </div>

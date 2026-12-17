@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { apiJson, apiUrl } from "./api.js";
+import { apiJson, apiUrl, formatApiError } from "./api.js";
 import { sanitizeSvg } from "./utils/sanitizeSvg.js";
 import { createPinchTracker } from "./utils/touchGestures.js";
 import { handleTabListKeyDown } from "./utils/useDialogA11y.js";
@@ -86,19 +86,24 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
   const [pan, setPan] = useState({ x: 0, y: 0 });
 
 
-  async function loadSheetPreview(sheetNo) {
+  async function loadSheetPreview(sheetNo, signal = null) {
     try {
       const qs = sheetNo ? `?sheet_no=${encodeURIComponent(sheetNo)}` : "";
-      const data = await apiJson(`/api/projects/${pid}/cad/preview-svg${qs}`);
+      const data = await apiJson(
+        `/api/projects/${pid}/cad/preview-svg${qs}`,
+        signal ? { signal } : {}
+      );
+      if (signal?.aborted) return;
       setPreview(data);
       setActiveSheet(data.sheet_no);
     } catch (err) {
+      if (err?.name === "AbortError" || signal?.aborted) return;
       setError(err.message);
     }
   }
 
   useEffect(() => {
-    let cancelled = false;
+    const ctrl = new AbortController();
     const epoch = ++stateEpochRef.current;
 
     async function loadProjectState() {
@@ -106,29 +111,33 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
       setError("");
       try {
         const [p, dwg] = await Promise.all([
-          apiJson(`/api/projects/${pid}`),
-          apiJson(`/api/projects/${pid}/cad/dwg-status`).catch(() => ({
-            available: false,
-            backend: null,
-            executable_path: null,
-            install_hint: "",
-          })),
+          apiJson(`/api/projects/${pid}`, { signal: ctrl.signal }),
+          apiJson(`/api/projects/${pid}/cad/dwg-status`, { signal: ctrl.signal }).catch((err) => {
+            if (err?.name === "AbortError" || ctrl.signal.aborted) throw err;
+            return {
+              available: false,
+              backend: null,
+              executable_path: null,
+              install_hint: "",
+            };
+          }),
         ]);
-        if (cancelled || stateEpochRef.current !== epoch) return;
+        if (ctrl.signal.aborted || stateEpochRef.current !== epoch) return;
         setFullProject(p);
         setDwgStatus(dwg);
         if (p.cad_drawings?.options) {
           setOptions({ ...DEFAULT_OPTIONS, ...p.cad_drawings.options });
         }
         if (p.cad_drawings?.generated_at && p.cad_drawings?.sheets?.length) {
-          await loadSheetPreview(p.cad_drawings.sheets[0].sheet_no);
+          await loadSheetPreview(p.cad_drawings.sheets[0].sheet_no, ctrl.signal);
         }
       } catch (err) {
-        if (!cancelled && stateEpochRef.current === epoch) {
+        if (err?.name === "AbortError" || ctrl.signal.aborted) return;
+        if (stateEpochRef.current === epoch) {
           setError(err.message);
         }
       } finally {
-        if (!cancelled && stateEpochRef.current === epoch) {
+        if (!ctrl.signal.aborted && stateEpochRef.current === epoch) {
           setBusy(false);
         }
       }
@@ -136,7 +145,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
 
     loadProjectState();
     return () => {
-      cancelled = true;
+      ctrl.abort();
     };
   }, [project.project_id]);
 
@@ -359,7 +368,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
       const res = await fetch(apiUrl(`/api/projects/${pid}/cad/${endpoint}`));
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.detail || `Download failed (${res.status})`);
+        throw new Error(formatApiError(body, `Download failed (${res.status})`));
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);

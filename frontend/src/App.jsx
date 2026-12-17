@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
-import { apiUrl } from "./api.js";
+import { apiUrl, formatApiError } from "./api.js";
 import {
   clearOfflineCache,
   formatSavedTimestamp,
@@ -9,7 +9,7 @@ import {
   saveProjectSnapshot,
   setOfflineCacheUser,
 } from "./utils/offlineCache.js";
-import { useInstallPrompt } from "./utils/pwa.js";
+import { useInstallPrompt, useSwUpdate } from "./utils/pwa.js";
 import { MODULE_IDS, STATUS_LABELS, deriveModuleStatuses } from "./utils/moduleStatus.js";
 import { useEscapeKey } from "./utils/useDialogA11y.js";
 
@@ -113,6 +113,7 @@ export default function App() {
   );
   const reconnectedTimerRef = useRef(null);
   const { canInstall, promptInstall } = useInstallPrompt();
+  const { updateAvailable, applyUpdate } = useSwUpdate();
 
   function triggerReconnectedNotice() {
     setReconnectedNotice(true);
@@ -183,7 +184,7 @@ export default function App() {
     try {
       const res = await fetch(apiUrl(`/api/projects/${encodeURIComponent(p.project_id)}`));
       const body = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(body?.detail || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(formatApiError(body, `HTTP ${res.status}`));
       setRevProject(body);
       setRevLabel(`Rev. ${(body?.revisions || []).length} — Milestone Snapshot`);
       setRevNotes("");
@@ -210,10 +211,10 @@ export default function App() {
         }),
       });
       const b = await r.json().catch(() => null);
-      if (!r.ok) throw Error(b?.detail || `HTTP ${r.status}`);
+      if (!r.ok) throw new Error(formatApiError(b, `HTTP ${r.status}`));
       const fullRes = await fetch(apiUrl(`/api/projects/${pid}`));
       const full = await fullRes.json().catch(() => null);
-      if (!fullRes.ok) throw new Error(full?.detail || `HTTP ${fullRes.status}`);
+      if (!fullRes.ok) throw new Error(formatApiError(full, `HTTP ${fullRes.status}`));
       setRevProject(full);
       setRevLabel(`Rev. ${(full?.revisions || []).length} — Milestone Snapshot`);
       setRevNotes("");
@@ -237,7 +238,7 @@ export default function App() {
         method: "POST",
       });
       const b = await r.json().catch(() => null);
-      if (!r.ok) throw Error(b?.detail || `HTTP ${r.status}`);
+      if (!r.ok) throw new Error(formatApiError(b, `HTTP ${r.status}`));
       setRevProject(b);
       showNotice(`Restored working state to ${revId} (full revision history preserved).`);
       await refresh();
@@ -258,16 +259,19 @@ export default function App() {
     }
   }
 
-  async function refresh() {
+  async function refresh(signal) {
     try {
-      const hRes = await fetch(apiUrl("/api/health"));
+      const hRes = await fetch(apiUrl("/api/health"), signal ? { signal } : undefined);
       const h = hRes.ok ? await hRes.json() : { status: "error" };
+      if (signal?.aborted) return [];
       const connected = hRes.ok && h.status === "ok";
       setHealth(connected ? "Connected" : "Unavailable");
       setIsOnline(true);
-      const listRes = await fetch(apiUrl("/api/projects"));
+      const listRes = await fetch(apiUrl("/api/projects"), signal ? { signal } : undefined);
+      if (signal?.aborted) return [];
       if (listRes.ok) {
         const list = await listRes.json();
+        if (signal?.aborted) return [];
         const safeList = Array.isArray(list) ? list : [];
         setProjects(safeList);
         saveProjectListSnapshot(safeList);
@@ -293,7 +297,8 @@ export default function App() {
         return safeList;
       }
       return [];
-    } catch {
+    } catch (err) {
+      if (err?.name === "AbortError" || signal?.aborted) return [];
       wasOfflineRef.current = true;
       setReconnectedNotice(false);
       setHealth("Backend unavailable");
@@ -344,12 +349,15 @@ export default function App() {
   }
 
   useEffect(() => {
-    let cancelled = false;
+    const ctrl = new AbortController();
     async function bootstrapSession() {
       try {
-        const res = await fetch(apiUrl("/api/auth/me"), { credentials: "include" });
+        const res = await fetch(apiUrl("/api/auth/me"), {
+          credentials: "include",
+          signal: ctrl.signal,
+        });
         const data = await res.json().catch(() => ({ auth_enabled: false, authenticated: false, username: null }));
-        if (cancelled) return;
+        if (ctrl.signal.aborted) return;
         const enabled = Boolean(data.auth_enabled);
         const authed = Boolean(data.authenticated);
         setOfflineCacheUser(authed ? data.username : null, enabled);
@@ -359,20 +367,20 @@ export default function App() {
         setAuthRole(data.role || "viewer");
         setAuthChecked(true);
         if (!enabled || authed) {
-          await refresh();
+          await refresh(ctrl.signal);
         }
-      } catch {
-        if (cancelled) return;
+      } catch (err) {
+        if (err?.name === "AbortError" || ctrl.signal.aborted) return;
         setOfflineCacheUser(null, false);
         setAuthEnabled(false);
         setAuthenticated(false);
         setAuthChecked(true);
-        await refresh();
+        await refresh(ctrl.signal);
       }
     }
     bootstrapSession();
     return () => {
-      cancelled = true;
+      ctrl.abort();
     };
   }, []);
 
@@ -417,15 +425,15 @@ export default function App() {
 
   useEffect(() => {
     if (authEnabled && !authenticated) return undefined;
-    let cancelled = false;
-    fetch(apiUrl("/api/verification/status"), { credentials: "include" })
+    const ctrl = new AbortController();
+    fetch(apiUrl("/api/verification/status"), { credentials: "include", signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (!cancelled && d?.release_gate) setVerificationGate(d.release_gate);
+        if (!ctrl.signal.aborted && d?.release_gate) setVerificationGate(d.release_gate);
       })
       .catch(() => {});
     return () => {
-      cancelled = true;
+      ctrl.abort();
     };
   }, [authEnabled, authenticated]);
 
@@ -461,12 +469,12 @@ export default function App() {
   const activeStamp = (projects.find((p) => p.project_id === activeProjectId) || {}).updated_at || "";
   useEffect(() => {
     if (!activeProjectId || (authEnabled && !authenticated) || workspaceOpen) return undefined;
-    let cancelled = false;
+    const ctrl = new AbortController();
     const pid = encodeURIComponent(activeProjectId);
-    fetch(apiUrl(`/api/projects/${pid}`))
+    fetch(apiUrl(`/api/projects/${pid}`), { signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (cancelled) return;
+        if (ctrl.signal.aborted) return;
         if (d && d.project_info) {
           setActiveFull(d);
           saveProjectSnapshot(activeProjectId, d);
@@ -474,8 +482,8 @@ export default function App() {
           setActiveFull(null);
         }
       })
-      .catch(() => {
-        if (cancelled) return;
+      .catch((err) => {
+        if (err?.name === "AbortError" || ctrl.signal.aborted) return;
         const cached = loadProjectSnapshot(activeProjectId);
         if (cached?.data) {
           setActiveFull(cached.data);
@@ -484,16 +492,17 @@ export default function App() {
           setActiveFull(null);
         }
       });
-    fetch(apiUrl(`/api/projects/${pid}/pdf-imports`))
+    fetch(apiUrl(`/api/projects/${pid}/pdf-imports`), { signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : []))
       .then((d) => {
-        if (!cancelled) setActiveImports(Array.isArray(d) ? d : []);
+        if (!ctrl.signal.aborted) setActiveImports(Array.isArray(d) ? d : []);
       })
-      .catch(() => {
-        if (!cancelled) setActiveImports([]);
+      .catch((err) => {
+        if (err?.name === "AbortError" || ctrl.signal.aborted) return;
+        setActiveImports([]);
       });
     return () => {
-      cancelled = true;
+      ctrl.abort();
     };
   }, [activeProjectId, activeStamp, authEnabled, authenticated, workspaceOpen]);
 
@@ -514,7 +523,7 @@ export default function App() {
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setLoginError(body.detail || "Invalid username or password.");
+        setLoginError(formatApiError(body, "Invalid username or password."));
         return;
       }
       let resolvedUsername = body.username || loginUser.trim().toLowerCase();
@@ -575,8 +584,8 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(sample),
       });
-      const b = await r.json();
-      if (!r.ok) throw Error(b.detail || "Save failed");
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(formatApiError(b, "Save failed"));
       if (b.project_id) persistActiveProjectId(b.project_id);
       showNotice("Demonstration project saved.");
       await refresh();
@@ -625,7 +634,7 @@ export default function App() {
       body: JSON.stringify(payload),
     });
     const b = await r.json().catch(() => ({}));
-    if (!r.ok) throw Error(b.detail || "Create failed");
+    if (!r.ok) throw new Error(formatApiError(b, "Create failed"));
     persistActiveProjectId(pid);
     await refresh();
     return pid;
@@ -671,8 +680,8 @@ export default function App() {
     setMessage("");
     try {
       const r = await fetch(apiUrl(`/api/projects/${encodeURIComponent(id)}/${a}`), { method: "POST" });
-      const b = await r.json();
-      if (!r.ok) throw Error(b.detail || "Request failed");
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(formatApiError(b, "Request failed"));
       if (a === "staad-preview" && typeof b.std_preview === "string") {
         setStdPreview({
           projectId: id,
@@ -1036,6 +1045,22 @@ export default function App() {
       {isOnline && health !== "Backend unavailable" && reconnectedNotice && (
         <div className="notice" role="status" data-testid="reconnected-banner">
           Connection restored — workspace synced.
+        </div>
+      )}
+
+      {updateAvailable && (
+        <div className="offline-banner" role="status" data-testid="sw-update-banner">
+          <div>
+            <strong>Update available</strong> — a newer StructFlow shell is ready. Refresh when convenient so active calculations are not interrupted.
+          </div>
+          <button
+            type="button"
+            className="secondary mini"
+            data-testid="sw-update-refresh-btn"
+            onClick={applyUpdate}
+          >
+            Update available — Refresh
+          </button>
         </div>
       )}
 
