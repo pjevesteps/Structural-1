@@ -1,10 +1,10 @@
 {
   "suite": "ASEO v1.2.0 \u2014 100-Model Structural V&V Benchmark Suite",
   "aseo_version": "1.2.0",
-  "git_commit": "da7ccab",
-  "git_dirty": true,
-  "timestamp_utc": "2026-12-14T16:43:47.564955+00:00",
-  "duration_sec": 134.2,
+  "git_commit": "6403e87",
+  "git_dirty": false,
+  "timestamp_utc": "2026-12-17T12:30:20.153494+00:00",
+  "duration_sec": 147.18,
   "environment": {
     "python": "3.15.2",
     "numpy": "2.5.5",
@@ -14,9 +14,9 @@
   },
   "provenance": {
     "aseo_version": "1.2.0",
-    "git_commit": "da7ccab",
-    "git_dirty": true,
-    "timestamp_utc": "2026-12-14T16:43:47.564955+00:00",
+    "git_commit": "6403e87",
+    "git_dirty": false,
+    "timestamp_utc": "2026-12-17T12:30:20.153494+00:00",
     "os_platform": "Windows-11-10.0.26300-SP0",
     "python": "3.15.2",
     "numpy": "2.5.5",

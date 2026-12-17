@@ -1,10 +1,10 @@
 # ASEO v1.2.0 — 100-Model Structural V&V Benchmark Report
 
 - **ASEO Version:** `1.2.0`
-- **Git Commit:** `09f4761` (`clean`)
-- **Generated (UTC):** `2026-12-14T16:43:47.564955+00:00`
+- **Git Commit:** `6403e87` (`clean`)
+- **Generated (UTC):** `2026-12-17T12:30:20.153494+00:00`
 - **OS / Platform:** `Windows-11-10.0.26300-SP0`
-- **Total Runtime:** `134.20 s`
+- **Total Runtime:** `147.18 s`
 - **Environment:** Python `3.15.2`, NumPy `2.5.5`, SciPy `1.18.1`, PyNiteFEA `3.2.2`
 
 ## Per-Tier Scorecard
