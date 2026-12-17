@@ -628,3 +628,74 @@ def test_is_secure_request_requires_trusted_proxy_for_xfp(monkeypatch):
     assert is_secure_request(_make_req("http", "203.0.113.5", "https")) is False
     assert is_secure_request(_make_req("http", "100.64.0.10", "https")) is True
     assert is_secure_request(_make_req("https", "203.0.113.5", None)) is True
+
+
+def test_corrupt_revocation_store_fails_closed_and_ignores_bool_exp(tmp_path, monkeypatch):
+    """BE-NEW-01/BE-NEW-03: Corrupt revoked_tokens.json preserves prior in-memory revocations and rejects bool exp."""
+    from backend.app import storage
+    from backend.app.auth import _load_revoked_jtis
+
+    vol = tmp_path / "corrupt_revoke"
+    monkeypatch.setenv("DATA_DIR", str(vol))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_SECRET", "corrupt-revocation-secret-key-0123456789")
+    monkeypatch.setenv("BETA_USERS", "alice:alicepass,bob:bobpass")
+    monkeypatch.setenv("AUTH_ROLES", "alice:engineer,bob:engineer")
+
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
+        r1 = client.post("/api/auth/login", json={"username": "alice", "password": "alicepass"})
+        assert r1.status_code == 200
+        token1 = client.cookies.get(SESSION_COOKIE_NAME)
+        assert token1
+        assert client.post("/api/auth/logout").status_code == 200
+
+    # Corrupt revoked_tokens.json on disk; prior in-memory revocation for token1 must stay active
+    revoked_path = vol / "revoked_tokens.json"
+    assert revoked_path.is_file()
+    revoked_path.write_text("{corrupt-json", encoding="utf-8")
+
+    assert verify_session_token(token1) is None
+    with TestClient(app) as replay_client:
+        replay_client.cookies.set(SESSION_COOKIE_NAME, token1)
+        assert replay_client.get("/api/projects").status_code == 401
+
+    # Subsequent logout must rewrite revoked_tokens.json preserving both token1 and token2
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
+        r2 = client.post("/api/auth/login", json={"username": "bob", "password": "bobpass"})
+        assert r2.status_code == 200
+        token2 = client.cookies.get(SESSION_COOKIE_NAME)
+        assert token2
+        assert client.post("/api/auth/logout").status_code == 200
+
+    assert verify_session_token(token1) is None
+    assert verify_session_token(token2) is None
+    with TestClient(app) as replay_client:
+        replay_client.cookies.set(SESSION_COOKIE_NAME, token1)
+        assert replay_client.get("/api/projects").status_code == 401
+        replay_client.cookies.set(SESSION_COOKIE_NAME, token2)
+        assert replay_client.get("/api/projects").status_code == 401
+
+    # Boolean exp values (e.g. true == 1) must be ignored via type(exp) is int
+    bool_vol = tmp_path / "bool_revoke"
+    bool_vol.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("DATA_DIR", str(bool_vol))
+    (bool_vol / "revoked_tokens.json").write_text('{"bool_jti": true}', encoding="utf-8")
+    assert _load_revoked_jtis(0.0) == {}
+
+    # If atomic_write_text fails during logout, auth_logout still clears cookie (200) and blocks token in memory
+    fail_vol = tmp_path / "disk_fail_revoke"
+    monkeypatch.setenv("DATA_DIR", str(fail_vol))
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
+        r3 = client.post("/api/auth/login", json={"username": "alice", "password": "alicepass"})
+        assert r3.status_code == 200
+        token3 = client.cookies.get(SESSION_COOKIE_NAME)
+        assert token3
+
+        def _boom(*_args, **_kwargs):
+            raise OSError("read-only disk")
+
+        monkeypatch.setattr(storage, "atomic_write_text", _boom)
+        logout_resp = client.post("/api/auth/logout")
+        assert logout_resp.status_code == 200
+        assert verify_session_token(token3) is None
+

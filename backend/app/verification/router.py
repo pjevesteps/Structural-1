@@ -38,7 +38,7 @@ def api_verification_run():
 def api_verification_report_pdf():
     """
     Download the A4 Software Verification & Validation Certificate PDF.
-    If no run has been recorded yet, executes the live V&V suite first.
+    Returns HTTP 409 if no verification run has been recorded yet (call POST /api/verification/run first).
     UNVERIFIED_BUILD runs are watermarked accordingly and never presented as verified.
     """
     status = get_verification_status()

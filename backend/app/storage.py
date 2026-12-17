@@ -495,6 +495,22 @@ def _rmtree_safe(path: Path) -> None:
         shutil.rmtree(path, onerror=_handle_remove_readonly)
 
 
+def _unlink_with_retry(target: Path, attempts: int = 6) -> None:
+    for attempt in range(attempts):
+        try:
+            target.unlink()
+            return
+        except FileNotFoundError:
+            return
+        except (PermissionError, OSError) as exc:
+            win_err = getattr(exc, "winerror", None)
+            is_transient_lock = isinstance(exc, PermissionError) or win_err in (5, 32)
+            if not is_transient_lock or attempt == attempts - 1:
+                raise
+            gc.collect()
+            time.sleep(0.05 * (attempt + 1))
+
+
 def delete_project(project_id: str) -> dict:
     """
     Safely delete a project's primary .json and all project-scoped artifact directories
@@ -551,19 +567,7 @@ def delete_project(project_id: str) -> dict:
             raise FileNotFoundError(safe)
 
         if proj_file.exists():
-            for attempt in range(6):
-                try:
-                    proj_file.unlink()
-                    break
-                except FileNotFoundError:
-                    break
-                except (PermissionError, OSError) as exc:
-                    win_err = getattr(exc, "winerror", None)
-                    is_transient_lock = isinstance(exc, PermissionError) or win_err in (5, 32)
-                    if not is_transient_lock or attempt == 5:
-                        raise
-                    gc.collect()
-                    time.sleep(0.05 * (attempt + 1))
+            _unlink_with_retry(proj_file)
 
         for d in scoped_dirs:
             if d.exists():
@@ -573,7 +577,7 @@ def delete_project(project_id: str) -> dict:
         for ef in export_files:
             if ef.is_file():
                 try:
-                    ef.unlink()
+                    _unlink_with_retry(ef)
                     removed_exports += 1
                 except OSError as exc:
                     logger.warning("Failed to remove export file %s: %s", ef.name, exc)

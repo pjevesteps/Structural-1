@@ -13,7 +13,6 @@ from pathlib import Path
 import re
 import secrets
 import sys
-import tempfile
 import threading
 import time
 from typing import Optional
@@ -51,7 +50,11 @@ _FALLBACK_SECRET: Optional[str] = None
 _FALLBACK_WARNED = False
 _LOGIN_RATE_LOCK = threading.Lock()
 _LOGIN_FAILURES: dict[str, deque[float]] = {}
+# Single-process lock; multi-worker deployments are intentionally unsupported
+# because file/in-memory revocation and storage locks are process-local
+# (single-worker uvicorn is enforced in Dockerfile).
 _REVOCATION_LOCK = threading.RLock()
+_REVOCATION_CACHE: dict[Path, tuple[tuple[int, int] | None, dict[str, int]]] = {}
 
 
 def is_valid_username(username: str | None) -> bool:
@@ -300,40 +303,73 @@ def _revocation_store_path() -> Path:
     return storage.get_data_dir() / "revoked_tokens.json"
 
 
-def _load_revoked_jtis(now: float) -> dict[str, int]:
-    path = _revocation_store_path()
-    if not path.is_file():
-        return {}
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(raw, dict):
-        return {}
+def _prune_revoked_jtis(entries: dict[str, int], now: float) -> dict[str, int]:
     active: dict[str, int] = {}
-    for jti, exp in raw.items():
-        if isinstance(jti, str) and jti and isinstance(exp, int) and exp > now:
+    for jti, exp in entries.items():
+        if isinstance(jti, str) and jti and type(exp) is int and exp > now:
             active[jti] = exp
     return active
 
 
+def _load_revoked_jtis(now: float) -> dict[str, int]:
+    path = _revocation_store_path()
+    cache_key = path.resolve()
+    cached = _REVOCATION_CACHE.get(cache_key)
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        if cached is not None and cached[0] is None:
+            return _prune_revoked_jtis(cached[1], now)
+        _REVOCATION_CACHE.pop(cache_key, None)
+        return {}
+    except OSError as exc:
+        logger.error("Failed to stat token revocation store %s: %s", path, exc)
+        return _prune_revoked_jtis(cached[1], now) if cached is not None else {}
+
+    stat_sig = (st.st_mtime_ns, st.st_size)
+    if cached is not None and cached[0] == stat_sig:
+        return _prune_revoked_jtis(cached[1], now)
+
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.error("Failed to read token revocation store %s: %s", path, exc)
+        return _prune_revoked_jtis(cached[1], now) if cached is not None else {}
+
+    if not isinstance(raw, dict):
+        logger.error("Token revocation store %s did not contain a JSON object", path)
+        return _prune_revoked_jtis(cached[1], now) if cached is not None else {}
+
+    active = _prune_revoked_jtis(raw, now)
+    if cached is not None and cached[0] is None:
+        merged = _prune_revoked_jtis(cached[1], now)
+        merged.update(active)
+        _REVOCATION_CACHE[cache_key] = (None, dict(merged))
+        return merged
+
+    _REVOCATION_CACHE[cache_key] = (stat_sig, dict(active))
+    return active
+
+
 def _save_revoked_jtis(entries: dict[str, int]) -> None:
-    from . import storage
+    from . import storage  # lazy import avoids auth <-> storage circular dependency
 
     path = _revocation_store_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".revoked_", suffix=".json", dir=str(path.parent))
-    tmp_path = Path(tmp_name)
+    cache_key = path.resolve()
+    snapshot = dict(entries)
+    # Record in memory first so fail-closed protection holds even if disk persistence fails.
+    _REVOCATION_CACHE[cache_key] = (None, snapshot)
+    storage.atomic_write_text(
+        path,
+        json.dumps(snapshot, sort_keys=True),
+        prefix=".revoked_",
+    )
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(entries, fh, sort_keys=True)
-        storage.replace_with_retry(tmp_path, path)
-    finally:
-        if tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
+        st = path.stat()
+    except OSError:
+        pass
+    else:
+        _REVOCATION_CACHE[cache_key] = ((st.st_mtime_ns, st.st_size), snapshot)
 
 
 def create_session_token(

@@ -1,3 +1,4 @@
+import logging
 import math
 from fastapi.exceptions import RequestValidationError
 from contextlib import asynccontextmanager
@@ -61,6 +62,8 @@ from .reports.bom_engine import (
 )
 from .cad import router as cad_router
 from .verification import router as verification_router
+
+logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
@@ -235,7 +238,10 @@ def auth_logout(request: Request):
         csrf_ok, csrf_reason = validate_csrf_origin(request)
         if not csrf_ok:
             return JSONResponse(status_code=403, content={"detail": csrf_reason})
-        revoke_session_token(cookie_token)
+        try:
+            revoke_session_token(cookie_token)
+        except OSError as exc:
+            logger.error("Failed to persist session token revocation during logout: %s", exc)
     resp = JSONResponse(content={"status": "ok"})
     clear_session_cookie(resp, request)
     return resp
