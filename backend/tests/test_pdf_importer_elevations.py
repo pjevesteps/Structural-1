@@ -641,3 +641,199 @@ def test_confirmed_calibration_takes_precedence_over_scale_callout(tmp_path, mon
         assert [round(l["elevation_m"], 2) for l in lvls] == [0.0, 3.0, 6.0]
         assert not any("scale callout" in w.lower() for w in body["warnings"])
 
+
+def _build_dual_elevation_a5_shx_pdf(selectable_gf_only: bool = False) -> bytes:
+    """
+    Build a realistic dual-elevation A-5 sheet ('FRONT (SOUTH) & REAR (NORTH) ELEVATIONS')
+    with building facades, window mullions, balcony railings, and pitched roofs intersecting
+    the 2F/3F/RB horizontal datum bands, plus stroked SHX datum labels:
+    NGL +0.00, GF +0.45, 2F +3.65, 3F +6.85, RB +9.65, APEX +11.25.
+    """
+    pdf_doc = pymupdf.open()
+    p = pdf_doc.new_page(width=1120, height=640)
+    p.insert_text((310, 602), "FRONT (SOUTH) & REAR (NORTH) ELEVATIONS", fontsize=14)
+    p.insert_text((485, 622), "SCALE 1:75 M", fontsize=10)
+
+    pt_per_m = 36.0
+    base_ngl_y = 530.0
+    specs = [
+        (0.00, "NGL +0.00"),
+        (0.45, "GF +0.45"),
+        (3.65, "2F +3.65"),
+        (6.85, "3F +6.85"),
+        (9.65, "RB +9.65"),
+        (11.25, "APEX +11.25"),
+    ]
+
+    # Draw two side-by-side 3-storey building facades with windows/mullions/rafters intersecting datum strips
+    for bx0, bx1 in ((185.0, 445.0), (655.0, 915.0)):
+        y_ngl = base_ngl_y
+        y_rb = base_ngl_y - 9.65 * pt_per_m
+        y_apex = base_ngl_y - 11.25 * pt_per_m
+        p.draw_rect(pymupdf.Rect(bx0, y_rb, bx1, y_ngl), color=(0.1, 0.1, 0.1), width=1.1)
+        # Pitched roof triangle + overhang fascia near RB/APEX
+        mid_x = 0.5 * (bx0 + bx1)
+        p.draw_line((bx0 - 14.0, y_rb + 4.0), (mid_x, y_apex), color=(0.1, 0.1, 0.1), width=1.0)
+        p.draw_line((mid_x, y_apex), (bx1 + 14.0, y_rb + 4.0), color=(0.1, 0.1, 0.1), width=1.0)
+        # Upper-storey window openings & vertical mullions intersecting 2F/3F/RB horizontal bands
+        for floor_z in (3.65, 6.85):
+            fy = base_ngl_y - floor_z * pt_per_m
+            for wx in (bx0 + 28.0, bx0 + 110.0, bx0 + 190.0):
+                p.draw_rect(pymupdf.Rect(wx, fy - 42.0, wx + 46.0, fy - 6.0), color=(0.15, 0.15, 0.15), width=0.8)
+                p.draw_line((wx + 23.0, fy - 42.0), (wx + 23.0, fy - 6.0), color=(0.15, 0.15, 0.15), width=0.6)
+                p.draw_line((wx, fy - 24.0), (wx + 46.0, fy - 24.0), color=(0.15, 0.15, 0.15), width=0.6)
+            # Balcony railing balusters right above 2F/3F slab line
+            for rx in range(int(bx0 + 18), int(bx1 - 18), 16):
+                p.draw_line((float(rx), fy - 18.0), (float(rx), fy), color=(0.2, 0.2, 0.2), width=0.6)
+
+    # Dashed datum lines across both elevations + stroked SHX labels in outer-left and center gutter
+    sh = p.new_shape()
+    for elev_raw, shx_txt in specs:
+        y_pt = base_ngl_y - elev_raw * pt_per_m
+        sh.draw_line((150.0, y_pt), (475.0, y_pt))
+        sh.draw_line((620.0, y_pt), (950.0, y_pt))
+        if selectable_gf_only and shx_txt.startswith("GF"):
+            p.insert_text((40.0, y_pt - 3.0), shx_txt, fontsize=9.5)
+        else:
+            _draw_stroked_shx_label(p, 38.0, y_pt - 2.0, shx_txt, target_h_pt=9.0)
+            # Also place center-gutter labels for the right elevation (around x=505/1120 ≈ 45%)
+            _draw_stroked_shx_label(p, 505.0, y_pt - 2.0, shx_txt, target_h_pt=9.0)
+    sh.finish(color=(0.1, 0.1, 0.1), width=0.8, dashes="[6 4]")
+    sh.commit()
+    pdf_bytes = pdf_doc.tobytes()
+    pdf_doc.close()
+    return pdf_bytes
+
+
+def test_dual_elevation_a5_with_facade_clutter_extracts_all_4_structural_levels(tmp_path, monkeypatch):
+    """
+    Reproduces A-5 ('FRONT (SOUTH) & REAR (NORTH) ELEVATIONS') with dense building facade clutter
+    (windows, mullions, balcony railings, roof rafters) and center-gutter + outer-margin SHX labels.
+    Must extract all 4 structural levels (GF, 2F, 3F, RB -> 0.00, 3.20, 6.40, 9.20 m) and exclude NGL/APEX.
+    """
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path / "projects")
+    pid = "ELEV-A5-DUAL-CLUTTER"
+    pdf_bytes = _build_dual_elevation_a5_shx_pdf(selectable_gf_only=False)
+
+    with TestClient(app) as client:
+        assert client.post("/api/projects", json=_make_sample_project(pid)).status_code == 200
+        up = client.post(
+            f"/api/projects/{pid}/pdf-imports",
+            files={"file": ("3_Storey_A5_elev.pdf", pdf_bytes, "application/pdf")},
+        )
+        assert up.status_code == 200, up.text
+        doc_id = up.json()["doc_id"]
+
+        ex = client.post(f"/api/projects/{pid}/pdf-imports/{doc_id}/pages/1/extract-levels")
+        assert ex.status_code == 200, ex.text
+        body = ex.json()
+        assert body["levels_detected"] == 4
+        lvls = sorted(body["document"]["detected_levels"], key=lambda l: l["elevation_m"])
+        names = [l["name"].upper() for l in lvls]
+        assert names == ["GF", "2F", "3F", "RB"]
+        assert [round(l["elevation_m"], 2) for l in lvls] == [0.0, 3.2, 6.4, 9.2]
+        assert [round(l["story_height_m"], 2) if l["story_height_m"] is not None else None for l in lvls] == [
+            None,
+            3.2,
+            3.2,
+            2.8,
+        ]
+        assert any("0.45 m" in w and "NGL-to-GF offset" in w for w in body["warnings"])
+
+
+def test_pytesseract_partial_gf_only_falls_back_per_datum_and_recovers_all_levels(tmp_path, monkeypatch):
+    """
+    Simulates Railway Linux production where pytesseract is installed but only decodes GF +0.45
+    on one strip and returns empty/noise on 2F/3F/RB. Verifies:
+      1) pytesseract receives tight, upscaled, white-padded binary cluster crops and retries --psm 7 -> --psm 6.
+      2) Per-cluster/per-datum fallback to the zero-dep recognizer recovers 2F, 3F, and RB cleanly.
+      3) Partial selectable-text extraction (GF selectable, 2F/3F/RB SHX) also recovers all 4 levels.
+    """
+    import sys
+    import types
+
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path / "projects")
+    seen_configs: list[str] = []
+    seen_shapes: list[tuple[int, ...]] = []
+    gf_emitted = {"count": 0}
+    orig_prepare = detector._prepare_tesseract_cluster_image
+    last_cluster_text = {"val": ""}
+
+    def _spy_prepare(clean_bin, cluster_boxes, dilate_px=0):
+        txt, _sc = detector._decode_glyph_strip_row(cluster_boxes, clean_bin)
+        last_cluster_text["val"] = txt.upper()
+        return orig_prepare(clean_bin, cluster_boxes, dilate_px=dilate_px)
+
+    monkeypatch.setattr(detector, "_prepare_tesseract_cluster_image", _spy_prepare)
+
+    class _FakeOutput:
+        DICT = "dict"
+
+    def _fake_image_to_data(img, config="", output_type=None):
+        seen_configs.append(str(config))
+        seen_shapes.append(tuple(img.shape))
+        # Assert white quiet-zone padding (border pixel == 255) on preprocessed cluster crops
+        assert int(img[0, 0]) == 255
+        if last_cluster_text["val"].startswith("GF") and "--psm 7" in str(config):
+            # Decode GF +0.45 via pytesseract, but fail all 2F/3F/RB clusters so fallback must recover them
+            gf_emitted["count"] += 1
+            return {
+                "text": ["GF", "+0.45"],
+                "block_num": [1, 1],
+                "par_num": [1, 1],
+                "line_num": [1, 1],
+                "left": [20, 60],
+                "top": [20, 20],
+                "width": [30, 50],
+                "height": [24, 24],
+            }
+        return {"text": [""], "block_num": [1], "par_num": [1], "line_num": [1], "left": [0], "top": [0], "width": [0], "height": [0]}
+
+    fake_pt = types.ModuleType("pytesseract")
+    fake_pt.Output = _FakeOutput
+    fake_pt.get_tesseract_version = lambda: "5.3.0"
+    fake_pt.image_to_data = _fake_image_to_data
+    monkeypatch.setitem(sys.modules, "pytesseract", fake_pt)
+
+    # Case A: All SHX labels with partial pytesseract failure (returns GF only, drops 2F/3F/RB)
+    pid_a = "ELEV-A5-TESS-FALLBACK"
+    pdf_a = _build_dual_elevation_a5_shx_pdf(selectable_gf_only=False)
+    with TestClient(app) as client:
+        assert client.post("/api/projects", json=_make_sample_project(pid_a)).status_code == 200
+        up = client.post(
+            f"/api/projects/{pid_a}/pdf-imports",
+            files={"file": ("a5_tess_fallback.pdf", pdf_a, "application/pdf")},
+        )
+        assert up.status_code == 200, up.text
+        doc_id = up.json()["doc_id"]
+        ex = client.post(f"/api/projects/{pid_a}/pdf-imports/{doc_id}/pages/1/extract-levels")
+        assert ex.status_code == 200, ex.text
+        body = ex.json()
+        assert body["levels_detected"] == 4
+        lvls = sorted(body["document"]["detected_levels"], key=lambda l: l["elevation_m"])
+        assert [l["name"].upper() for l in lvls] == ["GF", "2F", "3F", "RB"]
+        assert [round(l["elevation_m"], 2) for l in lvls] == [0.0, 3.2, 6.4, 9.2]
+        assert any("--psm 7" in cfg for cfg in seen_configs)
+        assert any("--psm 6" in cfg for cfg in seen_configs)
+        assert all(sh[0] >= 44 for sh in seen_shapes)
+
+    # Case B: Partial selectable PDF text (GF +0.45 selectable, 2F/3F/RB stroked SHX)
+    pid_b = "ELEV-A5-PARTIAL-SELECTABLE"
+    pdf_b = _build_dual_elevation_a5_shx_pdf(selectable_gf_only=True)
+    with TestClient(app) as client:
+        assert client.post("/api/projects", json=_make_sample_project(pid_b)).status_code == 200
+        up = client.post(
+            f"/api/projects/{pid_b}/pdf-imports",
+            files={"file": ("a5_partial_selectable.pdf", pdf_b, "application/pdf")},
+        )
+        assert up.status_code == 200, up.text
+        doc_id = up.json()["doc_id"]
+        ex = client.post(f"/api/projects/{pid_b}/pdf-imports/{doc_id}/pages/1/extract-levels")
+        assert ex.status_code == 200, ex.text
+        body = ex.json()
+        assert body["levels_detected"] == 4
+        lvls = sorted(body["document"]["detected_levels"], key=lambda l: l["elevation_m"])
+        assert [l["name"].upper() for l in lvls] == ["GF", "2F", "3F", "RB"]
+        assert [round(l["elevation_m"], 2) for l in lvls] == [0.0, 3.2, 6.4, 9.2]
+
+

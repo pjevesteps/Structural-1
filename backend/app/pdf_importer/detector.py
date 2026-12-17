@@ -144,7 +144,7 @@ ELEV_PREFIX_ONLY_RE = re.compile(
     re.IGNORECASE,
 )
 BARE_SIGNED_ELEV_RE = re.compile(
-    r"(?:^|[\s(:=/A-Za-z])(\+-|[+\-\u00b1])\s*(\d+\.\d{1,3})(?=$|[\s),;/mM])"
+    r"(?:^|[\s(:=/A-Za-z])(\+-|[+\-\u00b1])\s*(\d+\.\d{1,3})(?=$|[\s),;/mM|\]])"
 )
 LEVEL_TAG_RE = re.compile(
     r"\b(LEVEL\s*\d+|BASEMENT(?:\s*\d+)?|"
@@ -3299,17 +3299,18 @@ def _parse_signed_number(sign_raw: str | None, mag_raw: str) -> float | None:
 
 
 def _parse_elevation_m(text: str) -> float | None:
-    upper = text.upper()
+    norm_text = re.sub(r"([+\-\u00b1]\s*\d+),(\d{1,3})(?!\d)", r"\1.\2", text)
+    upper = norm_text.upper()
     # Exclude architectural scale callouts like "SCALE: 1:100M" or "1:45M"
     if "SCALE" in upper or re.search(r"\b1\s*:\s*\d+", upper):
         return None
-    m = ELEV_VALUE_RE.search(text)
+    m = ELEV_VALUE_RE.search(norm_text)
     if m:
         return _parse_signed_number(m.group(1), m.group(2))
-    m2 = ELEV_PREFIX_ONLY_RE.search(text)
+    m2 = ELEV_PREFIX_ONLY_RE.search(norm_text)
     if m2:
         return _parse_signed_number(m2.group(1), m2.group(2))
-    m3 = BARE_SIGNED_ELEV_RE.search(text)
+    m3 = BARE_SIGNED_ELEV_RE.search(norm_text)
     if m3:
         val = _parse_signed_number(m3.group(1), m3.group(2))
         if val is not None and abs(val) <= 150.0:
@@ -3684,19 +3685,34 @@ def _decode_glyph_strip_row(
     return " ".join(decoded_words).strip(), float(mean_score)
 
 
-def _recognize_datum_strips_zero_dep(
-    pdf_path: Path,
-    png_path: Path,
+def _is_relevant_datum_ocr_text(text: str) -> bool:
+    txt = str(text or "").strip()
+    if not txt:
+        return False
+    tokens = txt.split()
+    if len(tokens) >= 4:
+        noise_toks = sum(1 for tok in tokens if len(tok) == 1 and tok.upper() in ("I", "L", ".", "-", "|", "1"))
+        if noise_toks >= max(3, len(tokens) // 2):
+            return False
+    upper_txt = txt.upper()
+    return bool(
+        _is_structural_floor_label(upper_txt)
+        or _is_excluded_non_floor_datum(upper_txt)
+        or _parse_elevation_m(txt) is not None
+    )
+
+
+def _build_datum_strip_specs(
     page_info: PageInfo,
     bounds: tuple[float, float, float, float],
     datum_clusters: list[dict],
-) -> list[dict]:
+    target_coords: set[float] | None = None,
+) -> list[tuple[float, float, float, float, float]]:
     """
-    Zero-dependency stroked SHX / vector-path recognizer over tight horizontal strips
-    anchored to each detected datum line Y coordinate.
+    Build tight horizontal datum strip boxes anchored around each detected datum line Y coordinate.
+    Uses overlapping left/center/right bands on wide/dual-elevation sheets so neither outer-margin
+    nor center-gutter elevation labels are missed.
     """
-    if not datum_clusters:
-        return []
     bx0, by0, bx1, by1 = bounds
     bw = max(bx1 - bx0, 1.0)
     bh = max(by1 - by0, 1.0)
@@ -3708,11 +3724,210 @@ def _recognize_datum_strips_zero_dep(
     band_up_def = max(24.0, bh * 0.045)
     band_down_def = max(14.0, bh * 0.025)
 
-    x_ranges: list[tuple[float, float]] = (
-        [(x_lo_page, x_lo_page + bw * 0.45), (bx0 + bw * 0.55, x_hi_page)]
-        if bw >= 360.0
-        else [(x_lo_page, x_hi_page)]
+    if bw >= 480.0:
+        x_ranges = [
+            (x_lo_page, bx0 + bw * 0.36),
+            (bx0 + bw * 0.32, bx0 + bw * 0.68),
+            (bx0 + bw * 0.64, x_hi_page),
+        ]
+    elif bw >= 300.0:
+        x_ranges = [
+            (x_lo_page, bx0 + bw * 0.54),
+            (bx0 + bw * 0.46, x_hi_page),
+        ]
+    else:
+        x_ranges = [(x_lo_page, x_hi_page)]
+
+    specs: list[tuple[float, float, float, float, float]] = []
+    for idx, cl in enumerate(clusters_top):
+        dy = float(cl["coord"])
+        if target_coords is not None and not any(abs(dy - tc) <= 1.0 for tc in target_coords):
+            continue
+        d_above = (dy - float(clusters_top[idx - 1]["coord"])) if idx > 0 else None
+        d_below = (float(clusters_top[idx + 1]["coord"]) - dy) if idx + 1 < len(clusters_top) else None
+        # When an adjacent datum line sits close (< 75 px), keep the strip tightly anchored above dy
+        # so labels sitting just above the lower datum line never bleed into the upper datum's strip.
+        if d_above is not None and d_above < 75.0:
+            y0 = max(by0 - 12.0, float(clusters_top[idx - 1]["coord"]) + max(2.0, 0.12 * d_above))
+        else:
+            y0 = max(by0 - 12.0, dy - band_up_def)
+        if d_below is not None and d_below < 75.0:
+            y1 = min(by1 + 12.0, dy + min(band_down_def, max(4.0, 0.16 * d_below)))
+        else:
+            y1 = min(by1 + 12.0, dy + band_down_def)
+        if (y1 - y0) < 12.0:
+            y0 = max(0.0, dy - 10.0)
+            y1 = min(float(page_info.height_px), dy + 6.0)
+        if (y1 - y0) < 10.0:
+            continue
+        for sx0, sx1 in x_ranges:
+            if (sx1 - sx0) >= 20.0:
+                specs.append((sx0, y0, sx1, y1, dy))
+    return specs
+
+
+def _extract_isolated_text_clusters_from_strip(
+    strip_gray: np.ndarray,
+    strip_dy: float | None,
+) -> tuple[np.ndarray, list[list[dict]]]:
+    """
+    Binarize a high-DPI datum strip, strip horizontal/vertical drawing & datum lines,
+    and isolate compact horizontal text clusters separated from adjacent building geometry.
+    """
+    bin_raw = (strip_gray < 195).astype(np.uint8) * 255
+    if int(np.count_nonzero(bin_raw)) < 20:
+        bin_raw = (strip_gray < 220).astype(np.uint8) * 255
+    clean_bin = _strip_datum_lines_from_binary(bin_raw, strip_dy)
+    num, _labels, stats, _ = cv2.connectedComponentsWithStats((clean_bin > 0).astype(np.uint8))
+    if num <= 1:
+        return clean_bin, []
+
+    sh, sw = clean_bin.shape[:2]
+    comp_boxes: list[dict] = []
+    for cid in range(1, num):
+        cx_b, cy_b, cw_b, ch_b, carea = [int(v) for v in stats[cid]]
+        if carea < 4:
+            continue
+        # Reject full-height wall/window geometry and long thin horizontal line fragments
+        if ch_b > sh * 0.88 and cw_b > ch_b * 2.0:
+            continue
+        if cw_b > max(48, int(sh * 0.85)) and ch_b <= 6:
+            continue
+        if cw_b > max(120, int(sh * 2.5)) and ch_b > max(40, int(sh * 0.65)):
+            continue
+        comp_boxes.append({"x": cx_b, "y": cy_b, "w": cw_b, "h": ch_b})
+    if len(comp_boxes) < 2:
+        return clean_bin, []
+
+    # Estimate typical glyph height from character-sized components (avoiding tall facade mullions)
+    char_hs = sorted(b["h"] for b in comp_boxes if 6 <= b["h"] <= min(72, int(sh * 0.78)))
+    if not char_hs:
+        char_hs = sorted(b["h"] for b in comp_boxes if b["h"] >= 6)
+    med_h = float(char_hs[len(char_hs) // 2]) if char_hs else 16.0
+    row_y_tol = max(8.0, 0.58 * med_h)
+
+    comp_boxes.sort(key=lambda b: b["y"] + 0.5 * b["h"])
+    rows: list[list[dict]] = []
+    for b in comp_boxes:
+        bcy = b["y"] + 0.5 * b["h"]
+        placed = False
+        for row in rows:
+            rcy = sum(r["y"] + 0.5 * r["h"] for r in row) / len(row)
+            if abs(bcy - rcy) <= row_y_tol:
+                row.append(b)
+                placed = True
+                break
+        if not placed:
+            rows.append([b])
+
+    # Split each horizontal row into compact X-clusters so margin labels are never merged
+    # with building windows, mullions, or railings lying on the same horizontal band.
+    clusters: list[list[dict]] = []
+    for row in rows:
+        if len(row) < 2:
+            continue
+        row_hs = sorted(b["h"] for b in row if 6 <= b["h"] <= min(72, int(sh * 0.78)))
+        row_h = float(row_hs[len(row_hs) // 2]) if row_hs else med_h
+        x_gap_limit = max(row_h * 3.2, 36.0)
+        row_sorted = sorted(row, key=lambda b: b["x"])
+        cur_cluster: list[dict] = [row_sorted[0]]
+        cur_right = row_sorted[0]["x"] + row_sorted[0]["w"]
+        for b in row_sorted[1:]:
+            if (b["x"] - cur_right) > x_gap_limit:
+                if len(cur_cluster) >= 2:
+                    clusters.append(cur_cluster)
+                cur_cluster = [b]
+                cur_right = b["x"] + b["w"]
+            else:
+                cur_cluster.append(b)
+                cur_right = max(cur_right, b["x"] + b["w"])
+        if len(cur_cluster) >= 2:
+            clusters.append(cur_cluster)
+
+    return clean_bin, clusters
+
+
+def _prepare_tesseract_cluster_image(
+    clean_bin: np.ndarray,
+    cluster_boxes: list[dict],
+    dilate_px: int = 0,
+) -> np.ndarray | None:
+    """
+    Tight-crop a cleaned text cluster, upscale to Tesseract's optimal glyph height (~48-64 px),
+    binarize cleanly to black-on-white, and add white quiet-zone padding.
+    """
+    if not cluster_boxes:
+        return None
+    sh, sw = clean_bin.shape[:2]
+    x0 = max(0, min(b["x"] for b in cluster_boxes) - 2)
+    y0 = max(0, min(b["y"] for b in cluster_boxes) - 2)
+    x1 = min(sw, max(b["x"] + b["w"] for b in cluster_boxes) + 2)
+    y1 = min(sh, max(b["y"] + b["h"] for b in cluster_boxes) + 2)
+    if (x1 - x0) < 4 or (y1 - y0) < 4:
+        return None
+    crop = clean_bin[y0:y1, x0:x1]
+    ch = max(y1 - y0, 1)
+    # Upscale small 6-8 pt CAD text (~14-24 px at 300 DPI) by 2.5x-4x so Tesseract reads crisp glyphs
+    scale = min(4.0, max(2.0, 56.0 / float(ch))) if ch < 44 else 1.5
+    up = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    _, up_bin = cv2.threshold(up, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    if dilate_px > 0:
+        kernel = np.ones((dilate_px + 1, dilate_px + 1), dtype=np.uint8)
+        up_bin = cv2.dilate(up_bin, kernel, iterations=1)
+    # Tesseract expects dark text on white background with generous quiet-zone margin
+    black_on_white = cv2.bitwise_not(up_bin)
+    pad = 20
+    return cv2.copyMakeBorder(
+        black_on_white,
+        pad,
+        pad,
+        pad,
+        pad,
+        cv2.BORDER_CONSTANT,
+        value=255,
     )
+
+
+def _dedupe_ocr_lines(lines: list[dict]) -> list[dict]:
+    """Deduplicate overlapping OCR detections from adjacent horizontal bands."""
+    deduped: list[dict] = []
+    for item in lines:
+        txt_key = re.sub(r"\s+", " ", str(item.get("upper", ""))).strip()
+        cx = float(item.get("cx", 0.0))
+        cy = float(item.get("cy", 0.0))
+        dup = False
+        for existing in deduped:
+            ex_key = re.sub(r"\s+", " ", str(existing.get("upper", ""))).strip()
+            if ex_key == txt_key and abs(float(existing["cx"]) - cx) <= 28.0 and abs(float(existing["cy"]) - cy) <= 16.0:
+                dup = True
+                break
+        if not dup:
+            deduped.append(item)
+    return deduped
+
+
+def _recognize_datum_strips_zero_dep(
+    pdf_path: Path,
+    png_path: Path,
+    page_info: PageInfo,
+    bounds: tuple[float, float, float, float],
+    datum_clusters: list[dict],
+    target_coords: set[float] | None = None,
+) -> list[dict]:
+    """
+    Zero-dependency stroked SHX / vector-path recognizer over tight horizontal strips
+    anchored to each detected datum line Y coordinate.
+    """
+    if not datum_clusters:
+        return []
+    strip_specs = _build_datum_strip_specs(
+        page_info,
+        bounds,
+        datum_clusters,
+        target_coords=target_coords,
+    )
+    if not strip_specs:
+        return []
 
     page_gray: np.ndarray | None = None
     doc: pymupdf.Document | None = None
@@ -3730,131 +3945,66 @@ def _recognize_datum_strips_zero_dep(
 
     results: list[dict] = []
     try:
-        for idx, cl in enumerate(clusters_top):
-            dy = float(cl["coord"])
-            d_above = (dy - float(clusters_top[idx - 1]["coord"])) if idx > 0 else None
-            d_below = (float(clusters_top[idx + 1]["coord"]) - dy) if idx + 1 < len(clusters_top) else None
-            # When an adjacent datum line sits close (< 75 px), keep the strip tightly anchored above dy
-            # so labels sitting just above the lower datum line never bleed into the upper datum's strip.
-            if d_above is not None and d_above < 75.0:
-                y0 = max(by0 - 12.0, float(clusters_top[idx - 1]["coord"]) + max(2.0, 0.12 * d_above))
-            else:
-                y0 = max(by0 - 12.0, dy - band_up_def)
-            if d_below is not None and d_below < 75.0:
-                y1 = min(by1 + 12.0, dy + min(band_down_def, max(4.0, 0.16 * d_below)))
-            else:
-                y1 = min(by1 + 12.0, dy + band_down_def)
-            if (y1 - y0) < 12.0:
-                y0 = max(0.0, dy - 10.0)
-                y1 = min(float(page_info.height_px), dy + 6.0)
+        for sx0, y0, sx1, y1, dy in strip_specs:
+            strip_gray: np.ndarray | None = None
+            scale_x = 1.0
+            scale_y = 1.0
+            if page is not None:
+                pt_sx = float(page.rect.width) / max(float(page_info.width_px), 1.0)
+                pt_sy = float(page.rect.height) / max(float(page_info.height_px), 1.0)
+                clip = pymupdf.Rect(
+                    float(page.rect.x0) + sx0 * pt_sx,
+                    float(page.rect.y0) + y0 * pt_sy,
+                    float(page.rect.x0) + sx1 * pt_sx,
+                    float(page.rect.y0) + y1 * pt_sy,
+                )
+                ocr_dpi = max(300, int(page_info.dpi or 150) * 2)
+                pix = page.get_pixmap(clip=clip, dpi=ocr_dpi, alpha=False)
+                arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+                strip_gray = cv2.cvtColor(arr[:, :, :3], cv2.COLOR_RGB2GRAY) if pix.n >= 3 else arr[:, :, 0].copy()
+                scale_x = float(pix.width) / max(sx1 - sx0, 1.0)
+                scale_y = float(pix.height) / max(y1 - y0, 1.0)
+            elif page_gray is not None:
+                fh, fw = page_gray.shape[:2]
+                rx0, ry0 = max(0, int(round(sx0))), max(0, int(round(y0)))
+                rx1, ry1 = min(fw, int(round(sx1))), min(fh, int(round(y1)))
+                if rx1 > rx0 and ry1 > ry0:
+                    strip_gray = cv2.resize(page_gray[ry0:ry1, rx0:rx1], None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+                    scale_x = 2.0
+                    scale_y = 2.0
 
-            for sx0, sx1 in x_ranges:
-                if (sx1 - sx0) < 20.0 or (y1 - y0) < 10.0:
+            if strip_gray is None or strip_gray.size == 0 or scale_x <= 0.0 or scale_y <= 0.0:
+                continue
+
+            strip_dy = (dy - y0) * scale_y
+            clean_bin, text_clusters = _extract_isolated_text_clusters_from_strip(strip_gray, strip_dy)
+            for cluster_boxes in text_clusters:
+                decoded_txt, mean_score = _decode_glyph_strip_row(cluster_boxes, clean_bin)
+                if not decoded_txt or mean_score < 0.48 or not _is_relevant_datum_ocr_text(decoded_txt):
                     continue
-                strip_gray: np.ndarray | None = None
-                scale_x = 1.0
-                scale_y = 1.0
-                if page is not None:
-                    pt_sx = float(page.rect.width) / max(float(page_info.width_px), 1.0)
-                    pt_sy = float(page.rect.height) / max(float(page_info.height_px), 1.0)
-                    clip = pymupdf.Rect(
-                        float(page.rect.x0) + sx0 * pt_sx,
-                        float(page.rect.y0) + y0 * pt_sy,
-                        float(page.rect.x0) + sx1 * pt_sx,
-                        float(page.rect.y0) + y1 * pt_sy,
-                    )
-                    ocr_dpi = max(300, int(page_info.dpi or 150) * 2)
-                    pix = page.get_pixmap(clip=clip, dpi=ocr_dpi, alpha=False)
-                    arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
-                    strip_gray = cv2.cvtColor(arr[:, :, :3], cv2.COLOR_RGB2GRAY) if pix.n >= 3 else arr[:, :, 0].copy()
-                    scale_x = float(pix.width) / max(sx1 - sx0, 1.0)
-                    scale_y = float(pix.height) / max(y1 - y0, 1.0)
-                elif page_gray is not None:
-                    fh, fw = page_gray.shape[:2]
-                    rx0, ry0 = max(0, int(round(sx0))), max(0, int(round(y0)))
-                    rx1, ry1 = min(fw, int(round(sx1))), min(fh, int(round(y1)))
-                    if rx1 > rx0 and ry1 > ry0:
-                        strip_gray = cv2.resize(page_gray[ry0:ry1, rx0:rx1], None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
-                        scale_x = 2.0
-                        scale_y = 2.0
-
-                if strip_gray is None or strip_gray.size == 0 or scale_x <= 0.0 or scale_y <= 0.0:
-                    continue
-
-                bin_raw = (strip_gray < 195).astype(np.uint8) * 255
-                strip_dy = (dy - y0) * scale_y
-                clean_bin = _strip_datum_lines_from_binary(bin_raw, strip_dy)
-                num, _labels, stats, _ = cv2.connectedComponentsWithStats((clean_bin > 0).astype(np.uint8))
-                if num <= 1:
-                    continue
-
-                sh, sw = clean_bin.shape[:2]
-                comp_boxes: list[dict] = []
-                for cid in range(1, num):
-                    cx_b, cy_b, cw_b, ch_b, carea = [int(v) for v in stats[cid]]
-                    if carea < 4:
-                        continue
-                    if ch_b > sh * 0.88 and cw_b > ch_b * 2.5:
-                        continue
-                    if cw_b > max(48, int(sh * 0.85)) and ch_b <= 6:
-                        continue
-                    comp_boxes.append({"x": cx_b, "y": cy_b, "w": cw_b, "h": ch_b})
-                if len(comp_boxes) < 2:
-                    continue
-
-                # Cluster into horizontal text lines within strip using character height (never full strip height)
-                comp_hs = sorted(b["h"] for b in comp_boxes if b["h"] >= 6)
-                med_h = float(comp_hs[len(comp_hs) // 2]) if comp_hs else 16.0
-                row_y_tol = max(8.0, 0.58 * med_h)
-                comp_boxes.sort(key=lambda b: b["y"] + 0.5 * b["h"])
-                rows: list[list[dict]] = []
-                for b in comp_boxes:
-                    bcy = b["y"] + 0.5 * b["h"]
-                    placed = False
-                    for row in rows:
-                        rcy = sum(r["y"] + 0.5 * r["h"] for r in row) / len(row)
-                        if abs(bcy - rcy) <= row_y_tol:
-                            row.append(b)
-                            placed = True
-                            break
-                    if not placed:
-                        rows.append([b])
-
-                for row in rows:
-                    if len(row) < 2:
-                        continue
-                    decoded_txt, mean_score = _decode_glyph_strip_row(row, clean_bin)
-                    if not decoded_txt or mean_score < 0.48:
-                        continue
-                    upper_txt = decoded_txt.upper()
-                    if not (
-                        _is_structural_floor_label(upper_txt)
-                        or _is_excluded_non_floor_datum(upper_txt)
-                        or _parse_elevation_m(decoded_txt) is not None
-                    ):
-                        continue
-                    rx_min = sx0 + min(b["x"] for b in row) / scale_x
-                    ry_min = y0 + min(b["y"] for b in row) / scale_y
-                    rx_max = sx0 + max(b["x"] + b["w"] for b in row) / scale_x
-                    ry_max = y0 + max(b["y"] + b["h"] for b in row) / scale_y
-                    results.append(
-                        {
-                            "text": decoded_txt,
-                            "upper": upper_txt,
-                            "block_upper": upper_txt,
-                            "x0": rx_min,
-                            "y0": ry_min,
-                            "x1": rx_max,
-                            "y1": ry_max,
-                            "cx": 0.5 * (rx_min + rx_max),
-                            "cy": 0.5 * (ry_min + ry_max),
-                            "source": "ocr",
-                        }
-                    )
+                upper_txt = decoded_txt.upper()
+                rx_min = sx0 + min(b["x"] for b in cluster_boxes) / scale_x
+                ry_min = y0 + min(b["y"] for b in cluster_boxes) / scale_y
+                rx_max = sx0 + max(b["x"] + b["w"] for b in cluster_boxes) / scale_x
+                ry_max = y0 + max(b["y"] + b["h"] for b in cluster_boxes) / scale_y
+                results.append(
+                    {
+                        "text": decoded_txt,
+                        "upper": upper_txt,
+                        "block_upper": upper_txt,
+                        "x0": rx_min,
+                        "y0": ry_min,
+                        "x1": rx_max,
+                        "y1": ry_max,
+                        "cx": 0.5 * (rx_min + rx_max),
+                        "cy": 0.5 * (ry_min + ry_max),
+                        "source": "ocr",
+                    }
+                )
     finally:
         if doc is not None:
             doc.close()
-    return results
+    return _dedupe_ocr_lines(results)
 
 
 def _run_optional_ocr_on_crop(
@@ -3863,49 +4013,31 @@ def _run_optional_ocr_on_crop(
     page_info: PageInfo,
     bounds: tuple[float, float, float, float],
     datum_clusters: list[dict] | None = None,
+    target_coords: set[float] | None = None,
 ) -> list[dict]:
     """
     Tiered high-DPI OCR fallback for stroked AutoCAD SHX / raster elevation text.
-    Uses rapidocr_onnxruntime or pytesseract on tight datum strips when installed,
-    and falls back to the zero-dependency Hershey stroke strip recognizer locally.
+    Uses rapidocr_onnxruntime or pytesseract on line-stripped, isolated, upscaled
+    datum text clusters when installed, and falls back per-cluster/per-datum to the
+    zero-dependency Hershey stroke recognizer whenever OCR misses a datum line.
     """
     bx0, by0, bx1, by1 = bounds
     if (bx1 - bx0) < 20.0 or (by1 - by0) < 20.0:
         return []
 
-    bw = max(bx1 - bx0, 1.0)
-    bh = max(by1 - by0, 1.0)
-    crop_specs: list[tuple[float, float, float, float, float | None]] = []
-    if datum_clusters:
-        clusters_top = sorted(datum_clusters, key=lambda c: float(c["coord"]))
-        pad_x = max(bw * 0.08, 36.0)
-        x_lo_page = max(0.0, bx0 - pad_x)
-        x_hi_page = min(float(page_info.width_px), bx1 + pad_x)
-        band_up_def = max(24.0, bh * 0.045)
-        band_down_def = max(14.0, bh * 0.025)
-        x_ranges = (
-            [(x_lo_page, x_lo_page + bw * 0.45), (bx0 + bw * 0.55, x_hi_page)]
-            if bw >= 360.0
-            else [(x_lo_page, x_hi_page)]
-        )
-        for idx, cl in enumerate(clusters_top):
-            dy = float(cl["coord"])
-            d_above = (dy - float(clusters_top[idx - 1]["coord"])) if idx > 0 else None
-            d_below = (float(clusters_top[idx + 1]["coord"]) - dy) if idx + 1 < len(clusters_top) else None
-            if d_above is not None and d_above < 75.0:
-                y0 = max(by0 - 12.0, float(clusters_top[idx - 1]["coord"]) + max(2.0, 0.12 * d_above))
-            else:
-                y0 = max(by0 - 12.0, dy - band_up_def)
-            if d_below is not None and d_below < 75.0:
-                y1 = min(by1 + 12.0, dy + min(band_down_def, max(4.0, 0.16 * d_below)))
-            else:
-                y1 = min(by1 + 12.0, dy + band_down_def)
-            if (y1 - y0) >= 10.0:
-                for sx0, sx1 in x_ranges:
-                    if (sx1 - sx0) >= 20.0:
-                        crop_specs.append((sx0, y0, sx1, y1, dy))
-    else:
-        crop_specs.append((bx0, by0, bx1, by1, None))
+    crop_specs: list[tuple[float, float, float, float, float | None]] = (
+        [
+            (sx0, sy0, sx1, sy1, dy)
+            for sx0, sy0, sx1, sy1, dy in _build_datum_strip_specs(
+                page_info,
+                bounds,
+                datum_clusters,
+                target_coords=target_coords,
+            )
+        ]
+        if datum_clusters
+        else [(bx0, by0, bx1, by1, None)]
+    )
 
     page_skew = float(getattr(page_info, "skew_deg", 0.0) or 0.0)
     use_deskewed_raster = abs(page_skew) > 0.2 and png_path.exists()
@@ -3914,6 +4046,13 @@ def _run_optional_ocr_on_crop(
         if use_deskewed_raster
         else None
     )
+
+    doc_handle: pymupdf.Document | None = None
+    pdf_page_handle: pymupdf.Page | None = None
+    if not use_deskewed_raster and pdf_path.is_file():
+        doc_handle = pymupdf.open(str(pdf_path))
+        if 1 <= page_info.page_number <= len(doc_handle):
+            pdf_page_handle = doc_handle[page_info.page_number - 1]
 
     def _render_box(sx0: float, sy0: float, sx1: float, sy1: float) -> tuple[np.ndarray | None, float, float]:
         if deskewed_color is not None and deskewed_color.size > 0:
@@ -3929,25 +4068,19 @@ def _run_optional_ocr_on_crop(
                     interpolation=cv2.INTER_CUBIC,
                 )
                 return up, 2.0, 2.0
-        if not use_deskewed_raster and pdf_path.is_file():
-            doc = pymupdf.open(str(pdf_path))
-            try:
-                if 1 <= page_info.page_number <= len(doc):
-                    page = doc[page_info.page_number - 1]
-                    sx = float(page.rect.width) / max(float(page_info.width_px), 1.0)
-                    sy = float(page.rect.height) / max(float(page_info.height_px), 1.0)
-                    clip = pymupdf.Rect(
-                        float(page.rect.x0) + sx0 * sx,
-                        float(page.rect.y0) + sy0 * sy,
-                        float(page.rect.x0) + sx1 * sx,
-                        float(page.rect.y0) + sy1 * sy,
-                    )
-                    ocr_dpi = max(300, int(page_info.dpi or 150) * 2)
-                    pix = page.get_pixmap(clip=clip, dpi=ocr_dpi, alpha=False)
-                    arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
-                    return arr[:, :, :3].copy(), float(pix.width) / max(sx1 - sx0, 1.0), float(pix.height) / max(sy1 - sy0, 1.0)
-            finally:
-                doc.close()
+        if pdf_page_handle is not None:
+            sx = float(pdf_page_handle.rect.width) / max(float(page_info.width_px), 1.0)
+            sy = float(pdf_page_handle.rect.height) / max(float(page_info.height_px), 1.0)
+            clip = pymupdf.Rect(
+                float(pdf_page_handle.rect.x0) + sx0 * sx,
+                float(pdf_page_handle.rect.y0) + sy0 * sy,
+                float(pdf_page_handle.rect.x0) + sx1 * sx,
+                float(pdf_page_handle.rect.y0) + sy1 * sy,
+            )
+            ocr_dpi = max(300, int(page_info.dpi or 150) * 2)
+            pix = pdf_page_handle.get_pixmap(clip=clip, dpi=ocr_dpi, alpha=False)
+            arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+            return arr[:, :, :3].copy(), float(pix.width) / max(sx1 - sx0, 1.0), float(pix.height) / max(sy1 - sy0, 1.0)
         if png_path.exists():
             raw = _load_deskewed_page_image(png_path, page_skew, grayscale=False)
             if raw is not None and raw.size > 0:
@@ -3960,101 +4093,198 @@ def _run_optional_ocr_on_crop(
         return None, 1.0, 1.0
 
     ocr_lines: list[dict] = []
+    used_external_ocr = False
 
     try:
-        from rapidocr_onnxruntime import RapidOCR  # type: ignore
+        try:
+            from rapidocr_onnxruntime import RapidOCR  # type: ignore
 
-        engine = RapidOCR()
-        for sx0, sy0, sx1, sy1, _dy in crop_specs:
-            crop_img, ox_s, oy_s = _render_box(sx0, sy0, sx1, sy1)
-            if crop_img is None or crop_img.size == 0:
-                continue
-            result, _ = engine(crop_img)
-            if result:
-                for item in result:
-                    box, txt, _score = item[0], str(item[1]).strip(), float(item[2])
-                    if not txt:
+            engine = RapidOCR()
+            used_external_ocr = True
+            for sx0, sy0, sx1, sy1, _dy in crop_specs:
+                crop_img, ox_s, oy_s = _render_box(sx0, sy0, sx1, sy1)
+                if crop_img is None or crop_img.size == 0:
+                    continue
+                result, _ = engine(crop_img)
+                if result:
+                    for item in result:
+                        box, txt, _score = item[0], str(item[1]).strip(), float(item[2])
+                        if not txt:
+                            continue
+                        xs = [float(pt[0]) for pt in box]
+                        ys = [float(pt[1]) for pt in box]
+                        x0 = sx0 + min(xs) / ox_s
+                        y0 = sy0 + min(ys) / oy_s
+                        x1 = sx0 + max(xs) / ox_s
+                        y1 = sy0 + max(ys) / oy_s
+                        ocr_lines.append(
+                            {
+                                "text": txt,
+                                "upper": txt.upper(),
+                                "block_upper": txt.upper(),
+                                "x0": x0,
+                                "y0": y0,
+                                "x1": x1,
+                                "y1": y1,
+                                "cx": 0.5 * (x0 + x1),
+                                "cy": 0.5 * (y0 + y1),
+                                "source": "ocr",
+                            }
+                        )
+        except Exception:
+            used_external_ocr = False
+
+        if not used_external_ocr:
+            try:
+                import pytesseract  # type: ignore
+
+                # Quick check that the tesseract binary is reachable before looping strips
+                pytesseract.get_tesseract_version()
+                used_external_ocr = True
+
+                def _tesseract_read_cluster(clean_bin_img: np.ndarray, cluster_boxes: list[dict]) -> str:
+                    for dilate_px, cfg in (
+                        (0, "--oem 3 --psm 7"),
+                        (0, "--oem 3 --psm 6"),
+                        (1, "--oem 3 --psm 7"),
+                    ):
+                        prep = _prepare_tesseract_cluster_image(clean_bin_img, cluster_boxes, dilate_px=dilate_px)
+                        if prep is None:
+                            continue
+                        data = pytesseract.image_to_data(prep, config=cfg, output_type=pytesseract.Output.DICT)
+                        words = [
+                            str(t).strip()
+                            for t in data.get("text", [])
+                            if str(t).strip()
+                        ]
+                        candidate_txt = re.sub(r"\s+", " ", " ".join(words)).strip()
+                        if _is_relevant_datum_ocr_text(candidate_txt):
+                            return candidate_txt
+                    return ""
+
+                for sx0, sy0, sx1, sy1, dy in crop_specs:
+                    crop_img, ox_s, oy_s = _render_box(sx0, sy0, sx1, sy1)
+                    if crop_img is None or crop_img.size == 0 or ox_s <= 0.0 or oy_s <= 0.0:
                         continue
-                    xs = [float(pt[0]) for pt in box]
-                    ys = [float(pt[1]) for pt in box]
-                    x0 = sx0 + min(xs) / ox_s
-                    y0 = sy0 + min(ys) / oy_s
-                    x1 = sx0 + max(xs) / ox_s
-                    y1 = sy0 + max(ys) / oy_s
-                    ocr_lines.append(
-                        {
-                            "text": txt,
-                            "upper": txt.upper(),
-                            "block_upper": txt.upper(),
-                            "x0": x0,
-                            "y0": y0,
-                            "x1": x1,
-                            "y1": y1,
-                            "cx": 0.5 * (x0 + x1),
-                            "cy": 0.5 * (y0 + y1),
-                            "source": "ocr",
-                        }
-                    )
-        if ocr_lines:
-            return ocr_lines
-    except Exception:
-        pass
+                    if dy is not None:
+                        strip_gray = (
+                            cv2.cvtColor(crop_img, cv2.COLOR_RGB2GRAY)
+                            if crop_img.ndim == 3
+                            else crop_img
+                        )
+                        strip_dy = (dy - sy0) * oy_s
+                        clean_bin, text_clusters = _extract_isolated_text_clusters_from_strip(strip_gray, strip_dy)
+                        for cluster_boxes in text_clusters:
+                            decoded_txt = _tesseract_read_cluster(clean_bin, cluster_boxes)
+                            if not decoded_txt:
+                                fallback_txt, mean_sc = _decode_glyph_strip_row(cluster_boxes, clean_bin)
+                                if fallback_txt and mean_sc >= 0.48 and _is_relevant_datum_ocr_text(fallback_txt):
+                                    decoded_txt = fallback_txt
+                            if not decoded_txt:
+                                continue
+                            rx_min = sx0 + min(b["x"] for b in cluster_boxes) / ox_s
+                            ry_min = sy0 + min(b["y"] for b in cluster_boxes) / oy_s
+                            rx_max = sx0 + max(b["x"] + b["w"] for b in cluster_boxes) / ox_s
+                            ry_max = sy0 + max(b["y"] + b["h"] for b in cluster_boxes) / oy_s
+                            ocr_lines.append(
+                                {
+                                    "text": decoded_txt,
+                                    "upper": decoded_txt.upper(),
+                                    "block_upper": decoded_txt.upper(),
+                                    "x0": rx_min,
+                                    "y0": ry_min,
+                                    "x1": rx_max,
+                                    "y1": ry_max,
+                                    "cx": 0.5 * (rx_min + rx_max),
+                                    "cy": 0.5 * (ry_min + ry_max),
+                                    "source": "ocr",
+                                }
+                            )
+                    else:
+                        data = pytesseract.image_to_data(
+                            crop_img,
+                            config="--oem 3 --psm 6",
+                            output_type=pytesseract.Output.DICT,
+                        )
+                        by_line: dict[tuple[int, int, int], list[tuple[float, float, float, float, str]]] = {}
+                        n_items = len(data.get("text", []))
+                        for idx in range(n_items):
+                            txt = str(data["text"][idx]).strip()
+                            if not txt:
+                                continue
+                            key = (int(data["block_num"][idx]), int(data["par_num"][idx]), int(data["line_num"][idx]))
+                            wx = sx0 + float(data["left"][idx]) / ox_s
+                            wy = sy0 + float(data["top"][idx]) / oy_s
+                            ww = float(data["width"][idx]) / ox_s
+                            wh = float(data["height"][idx]) / oy_s
+                            by_line.setdefault(key, []).append((wx, wy, wx + ww, wy + wh, txt))
+                        for words_in_line in by_line.values():
+                            words_in_line.sort(key=lambda w: w[0])
+                            line_txt = " ".join(w[4] for w in words_in_line).strip()
+                            if not line_txt:
+                                continue
+                            x0 = min(w[0] for w in words_in_line)
+                            y0 = min(w[1] for w in words_in_line)
+                            x1 = max(w[2] for w in words_in_line)
+                            y1 = max(w[3] for w in words_in_line)
+                            ocr_lines.append(
+                                {
+                                    "text": line_txt,
+                                    "upper": line_txt.upper(),
+                                    "block_upper": line_txt.upper(),
+                                    "x0": x0,
+                                    "y0": y0,
+                                    "x1": x1,
+                                    "y1": y1,
+                                    "cx": 0.5 * (x0 + x1),
+                                    "cy": 0.5 * (y0 + y1),
+                                    "source": "ocr",
+                                }
+                            )
+            except Exception:
+                used_external_ocr = False
+    finally:
+        if doc_handle is not None:
+            doc_handle.close()
 
-    try:
-        import pytesseract  # type: ignore
+    ocr_lines = _dedupe_ocr_lines(ocr_lines)
 
-        # Quick check that the tesseract binary is reachable before looping strips
-        pytesseract.get_tesseract_version()
-        for sx0, sy0, sx1, sy1, dy in crop_specs:
-            crop_img, ox_s, oy_s = _render_box(sx0, sy0, sx1, sy1)
-            if crop_img is None or crop_img.size == 0:
-                continue
-            cfg = "--psm 7" if dy is not None else "--psm 6"
-            data = pytesseract.image_to_data(crop_img, config=cfg, output_type=pytesseract.Output.DICT)
-            by_line: dict[tuple[int, int, int], list[tuple[float, float, float, float, str]]] = {}
-            n_items = len(data.get("text", []))
-            for idx in range(n_items):
-                txt = str(data["text"][idx]).strip()
-                if not txt:
-                    continue
-                key = (int(data["block_num"][idx]), int(data["par_num"][idx]), int(data["line_num"][idx]))
-                wx = sx0 + float(data["left"][idx]) / ox_s
-                wy = sy0 + float(data["top"][idx]) / oy_s
-                ww = float(data["width"][idx]) / ox_s
-                wh = float(data["height"][idx]) / oy_s
-                by_line.setdefault(key, []).append((wx, wy, wx + ww, wy + wh, txt))
-            for words_in_line in by_line.values():
-                words_in_line.sort(key=lambda w: w[0])
-                line_txt = " ".join(w[4] for w in words_in_line).strip()
-                if not line_txt:
-                    continue
-                x0 = min(w[0] for w in words_in_line)
-                y0 = min(w[1] for w in words_in_line)
-                x1 = max(w[2] for w in words_in_line)
-                y1 = max(w[3] for w in words_in_line)
-                ocr_lines.append(
-                    {
-                        "text": line_txt,
-                        "upper": line_txt.upper(),
-                        "block_upper": line_txt.upper(),
-                        "x0": x0,
-                        "y0": y0,
-                        "x1": x1,
-                        "y1": y1,
-                        "cx": 0.5 * (x0 + x1),
-                        "cy": 0.5 * (y0 + y1),
-                        "source": "ocr",
-                    }
-                )
-        if ocr_lines:
-            return ocr_lines
-    except Exception:
-        pass
-
+    # Per-datum fallback: if external OCR ran (e.g. pytesseract on Railway) but missed any datum
+    # lines, fill those specific unmatched datum lines with the zero-dependency Hershey recognizer.
     if datum_clusters:
-        return _recognize_datum_strips_zero_dep(pdf_path, png_path, page_info, bounds, datum_clusters)
+        if not used_external_ocr or not ocr_lines:
+            zero_dep_lines = _recognize_datum_strips_zero_dep(
+                pdf_path,
+                png_path,
+                page_info,
+                bounds,
+                datum_clusters,
+                target_coords=target_coords,
+            )
+            return _dedupe_ocr_lines([*ocr_lines, *zero_dep_lines])
+        unmatched_coords = {
+            float(cl["coord"])
+            for cl in datum_clusters
+            if (target_coords is None or any(abs(float(cl["coord"]) - tc) <= 1.0 for tc in target_coords))
+            and not any(
+                abs(float(ln["cy"]) - float(cl["coord"])) <= 30.0
+                and _is_relevant_datum_ocr_text(ln["text"])
+                for ln in ocr_lines
+            )
+        }
+        if unmatched_coords:
+            extra_lines = _recognize_datum_strips_zero_dep(
+                pdf_path,
+                png_path,
+                page_info,
+                bounds,
+                datum_clusters,
+                target_coords=unmatched_coords,
+            )
+            if extra_lines:
+                ocr_lines = _dedupe_ocr_lines([*ocr_lines, *extra_lines])
 
-    return []
+    return ocr_lines
 
 
 def _verify_and_correct_elevation_collinearity(
@@ -4689,10 +4919,11 @@ def extract_levels_from_elevation_or_section(
             if not t["is_ceiling_part"] and _is_structural_floor_label(t["upper"])
         ]
 
+    min_datum_covered = max(min_datum_span * 0.22, 100.0)
     datum_clusters = [
         cl
         for cl in _cluster_1d(horiz_segs, tol=6.0)
-        if cl["span"] >= min_datum_span
+        if cl["span"] >= min_datum_span and cl["covered"] >= min_datum_covered
     ]
     if not datum_clusters and png_path.exists():
         img = _load_deskewed_page_image(png_path, float(getattr(page_info, "skew_deg", 0.0) or 0.0), grayscale=True)
@@ -4728,11 +4959,14 @@ def extract_levels_from_elevation_or_section(
                 datum_clusters = [
                     cl
                     for cl in _cluster_1d(r_segs, tol=7.0)
-                    if cl["span"] >= min_datum_span * 0.7
+                    if cl["span"] >= min_datum_span * 0.7 and cl["covered"] >= max(min_datum_span * 0.18, 80.0)
                 ]
 
     all_structural_lines = _tag_ceilings_and_structural(text_lines)
-    # Trigger high-DPI datum-strip OCR / Hershey stroke fallback whenever selectable text yields 0 structural floor labels
+    y_match_tol = max(bh * (0.045 if region is not None else 0.032), 24.0 if region is not None else 28.0)
+
+    # Trigger high-DPI datum-strip OCR / Hershey stroke fallback whenever selectable text yields
+    # 0 structural floor labels OR only partial matches while multiple horizontal datum lines remain unlabeled.
     if not all_structural_lines:
         ocr_lines = _run_optional_ocr_on_crop(
             pdf_path,
@@ -4746,6 +4980,33 @@ def extract_levels_from_elevation_or_section(
                 ol.setdefault("source", "ocr")
             text_lines.extend(ocr_lines)
             all_structural_lines = _tag_ceilings_and_structural(text_lines)
+    elif len(datum_clusters) >= 2 and len(all_structural_lines) < 2:
+        unmatched_coords = {
+            float(cl["coord"])
+            for cl in datum_clusters
+            if not any(
+                abs(float(t["cy"]) - float(cl["coord"])) <= y_match_tol
+                and (
+                    _is_structural_floor_label(t["upper"])
+                    or _is_excluded_non_floor_datum(t["upper"])
+                )
+                for t in text_lines
+            )
+        }
+        if unmatched_coords:
+            ocr_lines = _run_optional_ocr_on_crop(
+                pdf_path,
+                png_path,
+                page_info,
+                bounds,
+                datum_clusters=datum_clusters,
+                target_coords=unmatched_coords,
+            )
+            if ocr_lines:
+                for ol in ocr_lines:
+                    ol.setdefault("source", "ocr")
+                text_lines.extend(ocr_lines)
+                all_structural_lines = _tag_ceilings_and_structural(text_lines)
 
     # If AutoCAD elevation uses short datum ticks instead of full-width lines, synthesize clusters from labels
     if not datum_clusters and all_structural_lines:
@@ -4768,7 +5029,6 @@ def extract_levels_from_elevation_or_section(
     global_warnings: list[str] = []
     conflict_keys: set[str] = set()
     ocr_level_ids: set[str] = set()
-    y_match_tol = max(bh * (0.045 if region is not None else 0.032), 24.0 if region is not None else 28.0)
 
     split_col_x = _detect_side_by_side_label_columns(all_structural_lines, bx0, bw)
     if split_col_x is not None:
