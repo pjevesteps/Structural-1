@@ -3685,21 +3685,46 @@ def _decode_glyph_strip_row(
     return " ".join(decoded_words).strip(), float(mean_score)
 
 
-def _is_relevant_datum_ocr_text(text: str) -> bool:
-    txt = str(text or "").strip()
-    if not txt:
-        return False
-    tokens = txt.split()
+_CLEAN_ELEV_ONLY_RE = re.compile(
+    r"^\s*(?:(?:EL\.?|ELEV\.?|FFL\.?)\s*)?(?:\+-|[+\-\u00b1])\s*\d+(?:[.,]\d{1,3})?\s*(?:m|M|mts?\.?|meters?)?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _has_balustrade_ocr_noise(text: str) -> bool:
+    tokens = text.split()
     if len(tokens) >= 4:
         noise_toks = sum(1 for tok in tokens if len(tok) == 1 and tok.upper() in ("I", "L", ".", "-", "|", "1"))
         if noise_toks >= max(3, len(tokens) // 2):
-            return False
+            return True
+    return False
+
+
+def _is_valid_datum_label_text(text: str) -> bool:
+    """Return True only when OCR text carries a recognized structural or excluded datum label."""
+    txt = str(text or "").strip()
+    if not txt or _has_balustrade_ocr_noise(txt):
+        return False
     upper_txt = txt.upper()
     return bool(
         _is_structural_floor_label(upper_txt)
         or _is_excluded_non_floor_datum(upper_txt)
-        or _parse_elevation_m(txt) is not None
     )
+
+
+def _is_clean_numeric_elevation_token(text: str) -> bool:
+    """Return True only for clean elevation-only strings (e.g. '+6.85', 'EL. +6.85m'), never mangled 'SF +6.85 ~ oe'."""
+    txt = str(text or "").strip()
+    if not txt or _has_balustrade_ocr_noise(txt):
+        return False
+    return bool(_CLEAN_ELEV_ONLY_RE.match(txt) and _parse_elevation_m(txt) is not None)
+
+
+def _is_relevant_datum_ocr_text(text: str) -> bool:
+    txt = str(text or "").strip()
+    if not txt or _has_balustrade_ocr_noise(txt):
+        return False
+    return bool(_is_valid_datum_label_text(txt) or _is_clean_numeric_elevation_token(txt))
 
 
 def _build_datum_strip_specs(
@@ -4158,7 +4183,7 @@ def _run_optional_ocr_on_crop(
                             if str(t).strip()
                         ]
                         candidate_txt = re.sub(r"\s+", " ", " ".join(words)).strip()
-                        if _is_relevant_datum_ocr_text(candidate_txt):
+                        if _is_valid_datum_label_text(candidate_txt) or _is_clean_numeric_elevation_token(candidate_txt):
                             return candidate_txt
                     return ""
 
@@ -4268,7 +4293,7 @@ def _run_optional_ocr_on_crop(
             if (target_coords is None or any(abs(float(cl["coord"]) - tc) <= 1.0 for tc in target_coords))
             and not any(
                 abs(float(ln["cy"]) - float(cl["coord"])) <= 30.0
-                and _is_relevant_datum_ocr_text(ln["text"])
+                and _is_valid_datum_label_text(ln["text"])
                 for ln in ocr_lines
             )
         }

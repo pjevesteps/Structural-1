@@ -837,3 +837,78 @@ def test_pytesseract_partial_gf_only_falls_back_per_datum_and_recovers_all_level
         assert [round(l["elevation_m"], 2) for l in lvls] == [0.0, 3.2, 6.4, 9.2]
 
 
+def test_tesseract_misread_sf_on_3f_falls_back_to_zero_dep_and_extracts_all_4_levels(tmp_path, monkeypatch):
+    """
+    ENG-13 regression: when pytesseract misreads '3F +6.85' as 'SF +6.85 ~ oe' (contains a parseable
+    elevation value '+6.85' but invalid non-floor text 'SF'), OCR must NOT treat the 3F datum as
+    matched; it must reject the mangled read, fall back to zero-dep SHX recognition, and extract
+    all 4 structural levels (GF=0.00, 2F=3.20, 3F=6.40, RB=9.20 m).
+    """
+    import sys
+    import types
+
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path / "projects")
+    orig_prepare = detector._prepare_tesseract_cluster_image
+    last_cluster_text = {"val": ""}
+
+    def _spy_prepare(clean_bin, cluster_boxes, dilate_px=0):
+        txt, _sc = detector._decode_glyph_strip_row(cluster_boxes, clean_bin)
+        last_cluster_text["val"] = txt.upper()
+        return orig_prepare(clean_bin, cluster_boxes, dilate_px=dilate_px)
+
+    monkeypatch.setattr(detector, "_prepare_tesseract_cluster_image", _spy_prepare)
+
+    class _FakeOutput:
+        DICT = "dict"
+
+    def _fake_image_to_data(img, config="", output_type=None):
+        val = last_cluster_text["val"]
+        mapping = {
+            "NGL": ["NGL", "+0.00"],
+            "GF": ["GF", "+0.45"],
+            "2F": ["2F", "+3.65"],
+            "3F": ["SF", "+6.85", "~", "oe"],  # mangled Tesseract misread on 3F
+            "RB": ["RB", "+9.65"],
+            "APEX": ["APEX", "+11.25"],
+        }
+        for prefix, tokens in mapping.items():
+            if val.startswith(prefix):
+                n = len(tokens)
+                return {
+                    "text": tokens,
+                    "block_num": [1] * n,
+                    "par_num": [1] * n,
+                    "line_num": [1] * n,
+                    "left": [20 + 40 * i for i in range(n)],
+                    "top": [20] * n,
+                    "width": [30] * n,
+                    "height": [24] * n,
+                }
+        return {"text": [""], "block_num": [1], "par_num": [1], "line_num": [1], "left": [0], "top": [0], "width": [0], "height": [0]}
+
+    fake_pt = types.ModuleType("pytesseract")
+    fake_pt.Output = _FakeOutput
+    fake_pt.get_tesseract_version = lambda: "5.3.0"
+    fake_pt.image_to_data = _fake_image_to_data
+    monkeypatch.setitem(sys.modules, "pytesseract", fake_pt)
+
+    pid = "ELEV-ENG13-SF-MISREAD"
+    pdf_bytes = _build_dual_elevation_a5_shx_pdf(selectable_gf_only=False)
+    with TestClient(app) as client:
+        assert client.post("/api/projects", json=_make_sample_project(pid)).status_code == 200
+        up = client.post(
+            f"/api/projects/{pid}/pdf-imports",
+            files={"file": ("a5_sf_misread.pdf", pdf_bytes, "application/pdf")},
+        )
+        assert up.status_code == 200, up.text
+        doc_id = up.json()["doc_id"]
+        ex = client.post(f"/api/projects/{pid}/pdf-imports/{doc_id}/pages/1/extract-levels")
+        assert ex.status_code == 200, ex.text
+        body = ex.json()
+        assert body["levels_detected"] == 4
+        lvls = sorted(body["document"]["detected_levels"], key=lambda l: l["elevation_m"])
+        assert [l["name"].upper() for l in lvls] == ["GF", "2F", "3F", "RB"]
+        assert [round(l["elevation_m"], 2) for l in lvls] == [0.0, 3.2, 6.4, 9.2]
+
+
+
