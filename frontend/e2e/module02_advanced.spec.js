@@ -45,9 +45,11 @@ test.describe.serial("Module 02 Advanced Workflows — Smart Scan, Layers, A11y 
     await expect(page.getByText("MODULE 02 · PDF PLAN IMPORTER")).toBeVisible();
 
     await page.locator('input[type="file"][accept*="pdf"]').setInputFiles(SAMPLE_PDF);
-    await expect(page.locator(".pdf-sheet-pill")).toHaveCount(2);
+    const sheetPills = page.locator(".pdf-sheet-pill");
+    await expect(sheetPills).toHaveCount(2);
 
-    // Run Smart Auto-Scan on Page 1
+    // Switch to Page 2 (Floor Plan) and run Smart Auto-Scan
+    await sheetPills.nth(1).click();
     const smartScanBtn = page.getByRole("button", { name: /Smart Auto-Scan/i });
     await expect(smartScanBtn).toBeVisible();
     await smartScanBtn.click();
@@ -63,34 +65,33 @@ test.describe.serial("Module 02 Advanced Workflows — Smart Scan, Layers, A11y 
     await hideRejected.check();
     await hideRejected.uncheck();
 
-    // Verify layer visibility toggles actually hide/show SVG overlays
+    // Verify layer visibility toggles deterministically hide and restore SVG grid overlays
     const gridsToggle = page.getByLabel("Grids", { exact: true });
-    if ((await gridsToggle.count()) > 0) {
-      const gridSvg = page.locator('svg.pdf-overlay-svg g[data-layer="grids"]');
-      const initialGridCount = await gridSvg.count();
-      await gridsToggle.uncheck();
-      await expect(gridSvg).toHaveCount(0);
-      await gridsToggle.check();
-      await expect(gridSvg).toHaveCount(initialGridCount);
-    }
+    await expect(gridsToggle).toBeVisible();
+    const gridSvg = page.locator('svg.pdf-overlay-svg g[data-layer="grids"]');
+    await expect(gridSvg.first()).toBeVisible();
+    const initialGridCount = await gridSvg.count();
+    expect(initialGridCount).toBeGreaterThan(0);
+    await gridsToggle.uncheck();
+    await expect(gridSvg).toHaveCount(0);
+    await gridsToggle.check();
+    await expect(gridSvg).toHaveCount(initialGridCount);
 
     // Verify keyboard focusability on region cards (P2-3 A11y)
     const firstRegionCard = page.locator(".pdf-region-card").first();
-    if ((await firstRegionCard.count()) > 0) {
-      await expect(firstRegionCard).toHaveAttribute("tabindex", "0");
-      await firstRegionCard.focus();
-      await page.keyboard.press("Enter");
-    }
+    await expect(firstRegionCard).toBeVisible();
+    await expect(firstRegionCard).toHaveAttribute("tabindex", "0");
+    await firstRegionCard.focus();
+    await page.keyboard.press("Enter");
 
     // Verify Delete Import opens accessible confirmation modal and cleans up cleanly
     const deleteImportBtn = page.getByRole("button", { name: /Delete Import/i });
-    if ((await deleteImportBtn.count()) > 0) {
-      await deleteImportBtn.click();
-      const modal = page.getByRole("dialog", { name: /Delete Imported Plan/i });
-      await expect(modal).toBeVisible();
-      await modal.getByRole("button", { name: /Delete Import/i }).click();
-      await expect(page.locator(".pdf-sheet-pill")).toHaveCount(0, { timeout: 10000 });
-    }
+    await expect(deleteImportBtn).toBeVisible();
+    await deleteImportBtn.click();
+    const modal = page.getByRole("dialog", { name: /Delete Imported Plan/i });
+    await expect(modal).toBeVisible();
+    await modal.getByRole("button", { name: /Delete Import/i }).click();
+    await expect(page.locator(".pdf-sheet-pill")).toHaveCount(0, { timeout: 10000 });
 
     guards.assertClean();
   });
