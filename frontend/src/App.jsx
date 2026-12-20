@@ -23,6 +23,7 @@ const LoadGenerator = lazy(() => import("./LoadGenerator.jsx"));
 const DesignReview = lazy(() => import("./DesignReview.jsx"));
 const CadDrawings = lazy(() => import("./CadDrawings.jsx"));
 const ReportBuilder = lazy(() => import("./ReportBuilder.jsx"));
+const LegalPage = lazy(() => import("./LegalPage.jsx"));
 
 const MODULES = [
   ["01", "Project Management", "Project metadata, seismic/wind site parameters & revision snapshots"],
@@ -147,6 +148,64 @@ export default function App() {
   const [cadProject, setCadProject] = useState(null);
   const [reportProject, setReportProject] = useState(null);
   const [showNewForm, setShowNewForm] = useState(false);
+  const [routePath, setRoutePath] = useState(() =>
+    typeof window !== "undefined" ? window.location.pathname || "/" : "/"
+  );
+
+  function navigateToPath(nextPath) {
+    const normalized = nextPath || "/";
+    if (typeof window !== "undefined" && window.location.pathname !== normalized) {
+      window.history.pushState({}, "", normalized);
+    }
+    setRoutePath(normalized);
+  }
+
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onPopState = () => setRoutePath(window.location.pathname || "/");
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const cleanPath = (routePath || "/").replace(/\/+$/, "") || "/";
+    if (cleanPath === "/privacy") {
+      document.title = "Privacy Policy — StructFlow";
+    } else if (cleanPath === "/terms") {
+      document.title = "Terms of Service — StructFlow";
+    } else if (cleanPath !== "/" && cleanPath !== "/index.html") {
+      document.title = "Page Not Found — StructFlow";
+    } else if (reportProject) {
+      document.title = "Module 08 · Calculation Reports & BOM — StructFlow";
+    } else if (cadProject) {
+      document.title = "Module 07 · Structural Drawings — StructFlow";
+    } else if (designProject) {
+      document.title = "Module 06 · Analysis & RC Design — StructFlow";
+    } else if (loadsProject) {
+      document.title = "Module 05 · NSCP 2015 Loads — StructFlow";
+    } else if (sizingProject) {
+      document.title = "Module 04 · Member Sizing — StructFlow";
+    } else if (geometryProject) {
+      document.title = "Module 03 · Structural Geometry — StructFlow";
+    } else if (importProject) {
+      document.title = "Module 02 · Plan Import — StructFlow";
+    } else if (showModule01) {
+      document.title = "Module 01 · Project Management — StructFlow";
+    } else {
+      document.title = "StructFlow — Structural Analysis & NSCP 2015 RC Design";
+    }
+  }, [
+    routePath,
+    showModule01,
+    importProject,
+    geometryProject,
+    sizingProject,
+    loadsProject,
+    designProject,
+    cadProject,
+    reportProject,
+  ]);
   const [newName, setNewName] = useState("");
   const [newLocation, setNewLocation] = useState("Baguio City, Philippines");
   const [revProject, setRevProject] = useState(null);
@@ -826,6 +885,32 @@ export default function App() {
   const disclaimerText =
     "Engineering aid only — all structural calculations, BOMs, and plans must be independently verified by a licensed Civil/Structural Engineer prior to signing and sealing.";
 
+  const normalizedRoutePath = (routePath || "/").replace(/\/+$/, "") || "/";
+  if (normalizedRoutePath === "/privacy" || normalizedRoutePath === "/terms") {
+    return (
+      <Suspense fallback={null}>
+        <LegalPage
+          mode={normalizedRoutePath === "/privacy" ? "privacy" : "terms"}
+          path={normalizedRoutePath}
+          onBack={() => navigateToPath("/")}
+          onNavigate={navigateToPath}
+        />
+      </Suspense>
+    );
+  }
+  if (normalizedRoutePath !== "/" && normalizedRoutePath !== "/index.html") {
+    return (
+      <Suspense fallback={null}>
+        <LegalPage
+          mode="not-found"
+          path={normalizedRoutePath}
+          onBack={() => navigateToPath("/")}
+          onNavigate={navigateToPath}
+        />
+      </Suspense>
+    );
+  }
+
   if (!authChecked) {
     return (
       <main className="shell" style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
@@ -884,7 +969,29 @@ export default function App() {
             </button>
           </form>
         </main>
-        <footer>{disclaimerText}</footer>
+        <footer>
+        <span>{disclaimerText}</span>
+        {" · "}
+        <a
+          href="/privacy"
+          onClick={(e) => {
+            e.preventDefault();
+            navigateToPath("/privacy");
+          }}
+        >
+          Privacy Policy
+        </a>
+        {" · "}
+        <a
+          href="/terms"
+          onClick={(e) => {
+            e.preventDefault();
+            navigateToPath("/terms");
+          }}
+        >
+          Terms of Service
+        </a>
+      </footer>
       </div>
     );
   }
@@ -1661,7 +1768,29 @@ export default function App() {
       </ModuleErrorBoundary>
       </main>
 
-      <footer>{disclaimerText}</footer>
+      <footer>
+        <span>{disclaimerText}</span>
+        {" · "}
+        <a
+          href="/privacy"
+          onClick={(e) => {
+            e.preventDefault();
+            navigateToPath("/privacy");
+          }}
+        >
+          Privacy Policy
+        </a>
+        {" · "}
+        <a
+          href="/terms"
+          onClick={(e) => {
+            e.preventDefault();
+            navigateToPath("/terms");
+          }}
+        >
+          Terms of Service
+        </a>
+      </footer>
       {showProfileModal && (
         <Suspense fallback={null}>
           <EngineerProfileModal

@@ -2,6 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { installApiFetchDefaults } from "./api.js";
 import { registerServiceWorker } from "./utils/pwa.js";
+import { initAnalytics } from "./utils/analytics.js";
 import App from "./App.jsx";
 import "./style.css";
 
@@ -41,6 +42,7 @@ class ErrorBoundary extends React.Component {
 
 installApiFetchDefaults();
 registerServiceWorker();
+initAnalytics();
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <ErrorBoundary>

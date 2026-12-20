@@ -269,3 +269,76 @@ def _make_winerror_oserror(winerror_code: int) -> OSError:
     exc = OSError("Windows file lock")
     exc.winerror = winerror_code
     return exc
+
+
+def test_security_headers_csp_hsts_and_force_https_redirect(monkeypatch):
+    """Pre-launch #4 & Bonus: CSP, Permissions-Policy, conditional HSTS, and opt-in FORCE_HTTPS redirect."""
+    monkeypatch.delenv("FORCE_HTTPS", raising=False)
+    with TestClient(app) as client:
+        # Local HTTP request: CSP + Permissions-Policy present, HSTS omitted on plain HTTP
+        res_http = client.get("/api/health")
+        assert res_http.status_code == 200
+        assert res_http.headers["X-Content-Type-Options"] == "nosniff"
+        assert res_http.headers["X-Frame-Options"] == "DENY"
+        assert res_http.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+        assert "default-src 'self'" in res_http.headers["Content-Security-Policy"]
+        assert "frame-ancestors 'none'" in res_http.headers["Content-Security-Policy"]
+        assert "frame-src 'self' blob:" in res_http.headers["Content-Security-Policy"]
+        assert "camera=()" in res_http.headers["Permissions-Policy"]
+        assert "Strict-Transport-Security" not in res_http.headers
+
+        # Untrusted X-Forwarded-Proto from non-proxy client ("testclient") must NOT spoof HSTS
+        res_spoofed = client.get("/api/health", headers={"X-Forwarded-Proto": "https"})
+        assert res_spoofed.status_code == 200
+        assert "Strict-Transport-Security" not in res_spoofed.headers
+
+    # True HTTPS request emits HSTS
+    with TestClient(app, base_url="https://testserver") as https_client:
+        res_https = https_client.get("/api/health")
+        assert res_https.status_code == 200
+        assert "max-age=31536000" in res_https.headers["Strict-Transport-Security"]
+
+    # Opt-in FORCE_HTTPS redirects non-health HTTP requests to HTTPS with 308, keeping /api/health open
+    monkeypatch.setenv("FORCE_HTTPS", "true")
+    with TestClient(app, follow_redirects=False) as client:
+        assert client.get("/api/health").status_code == 200
+        redir = client.get("/api/auth/me")
+        assert redir.status_code == 308
+        assert redir.headers["location"].startswith("https://")
+    with TestClient(app, base_url="https://testserver", follow_redirects=False) as https_client:
+        ok_https = https_client.get("/api/auth/me")
+        assert ok_https.status_code == 200
+        assert "max-age=31536000" in ok_https.headers["Strict-Transport-Security"]
+
+
+def test_cors_middleware_uses_explicit_methods_and_headers():
+    """Pre-launch Bonus: CORSMiddleware must use explicit allowlists instead of wildcard methods/headers."""
+    cors_mw = [m for m in app.user_middleware if m.cls.__name__ == "CORSMiddleware"]
+    assert len(cors_mw) == 1
+    opts = cors_mw[0].kwargs
+    assert "*" not in opts["allow_methods"]
+    assert "*" not in opts["allow_headers"]
+    assert "GET" in opts["allow_methods"] and "POST" in opts["allow_methods"]
+    assert "Content-Type" in opts["allow_headers"]
+    assert "X-Deliverable-Status" in opts["expose_headers"]
+
+
+def test_prelaunch_seo_social_robots_and_sitemap_assets():
+    """Pre-launch #6, #7, #9 & Bonus: verify index.html metadata, robots.txt, sitemap.xml, and og-preview.png."""
+    index_html = (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
+    assert 'name="description"' in index_html
+    assert 'rel="canonical"' in index_html
+    assert 'property="og:image"' in index_html
+    assert 'name="twitter:card"' in index_html
+
+    robots = (ROOT / "frontend" / "public" / "robots.txt").read_text(encoding="utf-8")
+    assert "Disallow: /api/" in robots
+    assert "Sitemap:" in robots
+
+    sitemap = (ROOT / "frontend" / "public" / "sitemap.xml").read_text(encoding="utf-8")
+    assert "<urlset" in sitemap
+    assert "/privacy" in sitemap
+    assert "/terms" in sitemap
+
+    og_png = ROOT / "frontend" / "public" / "og-preview.png"
+    assert og_png.is_file() and og_png.stat().st_size > 1000

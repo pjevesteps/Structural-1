@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from .auth import (
@@ -21,6 +21,7 @@ from .auth import (
     get_client_ip,
     get_role_for_user,
     is_auth_enabled,
+    is_secure_request,
     record_login_failure,
     require_roles,
     revoke_session_token,
@@ -130,12 +131,49 @@ async def _beta_auth_middleware(request: Request, call_next):
         current_user.reset(token)
 
 
+_DEFAULT_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "font-src 'self' data:; "
+    "connect-src 'self'; "
+    "frame-src 'self' blob:; "
+    "worker-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+_DEFAULT_PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+
+
+def _is_force_https_enabled() -> bool:
+    return os.getenv("FORCE_HTTPS", "false").strip().lower() in ("1", "true", "yes", "on")
+
+
 @app.middleware("http")
 async def _security_headers_middleware(request: Request, call_next):
+    secure_req = is_secure_request(request)
+    if (
+        _is_force_https_enabled()
+        and not secure_req
+        and request.url.path != "/api/health"
+    ):
+        https_url = str(request.url.replace(scheme="https"))
+        return RedirectResponse(url=https_url, status_code=308)
+
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", _DEFAULT_PERMISSIONS_POLICY)
+    response.headers.setdefault("Content-Security-Policy", _DEFAULT_CSP)
+    if secure_req:
+        response.headers.setdefault(
+            "Strict-Transport-Security",
+            "max-age=31536000; includeSubDomains",
+        )
     return response
 
 
@@ -145,8 +183,9 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
     allow_credentials=_cors_credentials,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Requested-With"],
+    expose_headers=["Content-Disposition", "X-Deliverable-Status"],
 )
 app.include_router(pdf_importer_router)
 app.include_router(geometry_router)
