@@ -504,7 +504,10 @@ def _unlink_with_retry(target: Path, attempts: int = 6) -> None:
             return
         except (PermissionError, OSError) as exc:
             win_err = getattr(exc, "winerror", None)
-            is_transient_lock = isinstance(exc, PermissionError) or win_err in (5, 32)
+            is_transient_lock = (
+                (os.name == "nt" and isinstance(exc, PermissionError))
+                or win_err in (5, 32)
+            )
             if not is_transient_lock or attempt == attempts - 1:
                 raise
             gc.collect()

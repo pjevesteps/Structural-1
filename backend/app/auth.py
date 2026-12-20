@@ -54,7 +54,8 @@ _LOGIN_FAILURES: dict[str, deque[float]] = {}
 # because file/in-memory revocation and storage locks are process-local
 # (single-worker uvicorn is enforced in Dockerfile).
 _REVOCATION_LOCK = threading.RLock()
-_REVOCATION_CACHE: dict[Path, tuple[tuple[int, int] | None, dict[str, int]]] = {}
+_REVOCATION_CACHE: dict[Path, tuple[tuple[int, int, int, int], dict[str, int]]] = {}
+_PENDING_REVOCATIONS: dict[Path, dict[str, int]] = {}
 
 
 def is_valid_username(username: str | None) -> bool:
@@ -311,6 +312,33 @@ def _prune_revoked_jtis(entries: dict[str, int], now: float) -> dict[str, int]:
     return active
 
 
+class _RevocationStoreError(OSError):
+    """Raised when an existing revocation store cannot be read or parsed on cold start."""
+
+
+def _stat_signature(st: os.stat_result) -> tuple[int, int, int, int]:
+    return (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
+
+
+def _merge_pending_revocations(
+    cache_key: Path,
+    base: dict[str, int],
+    now: float,
+) -> dict[str, int]:
+    raw_pending = _PENDING_REVOCATIONS.get(cache_key)
+    if not raw_pending:
+        return base
+    active_pending = _prune_revoked_jtis(raw_pending, now)
+    if active_pending:
+        if len(active_pending) != len(raw_pending):
+            _PENDING_REVOCATIONS[cache_key] = active_pending
+        merged = dict(base)
+        merged.update(active_pending)
+        return merged
+    _PENDING_REVOCATIONS.pop(cache_key, None)
+    return base
+
+
 def _load_revoked_jtis(now: float) -> dict[str, int]:
     path = _revocation_store_path()
     cache_key = path.resolve()
@@ -318,37 +346,38 @@ def _load_revoked_jtis(now: float) -> dict[str, int]:
     try:
         st = path.stat()
     except FileNotFoundError:
-        if cached is not None and cached[0] is None:
-            return _prune_revoked_jtis(cached[1], now)
         _REVOCATION_CACHE.pop(cache_key, None)
-        return {}
+        return _merge_pending_revocations(cache_key, {}, now)
     except OSError as exc:
         logger.error("Failed to stat token revocation store %s: %s", path, exc)
-        return _prune_revoked_jtis(cached[1], now) if cached is not None else {}
+        if cached is not None:
+            return _merge_pending_revocations(cache_key, _prune_revoked_jtis(cached[1], now), now)
+        raise _RevocationStoreError(f"Failed to stat token revocation store {path}") from exc
 
-    stat_sig = (st.st_mtime_ns, st.st_size)
+    stat_sig = _stat_signature(st)
     if cached is not None and cached[0] == stat_sig:
-        return _prune_revoked_jtis(cached[1], now)
+        return _merge_pending_revocations(cache_key, _prune_revoked_jtis(cached[1], now), now)
 
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        _REVOCATION_CACHE.pop(cache_key, None)
+        return _merge_pending_revocations(cache_key, {}, now)
     except (OSError, ValueError) as exc:
         logger.error("Failed to read token revocation store %s: %s", path, exc)
-        return _prune_revoked_jtis(cached[1], now) if cached is not None else {}
+        if cached is not None:
+            return _merge_pending_revocations(cache_key, _prune_revoked_jtis(cached[1], now), now)
+        raise _RevocationStoreError(f"Failed to read token revocation store {path}") from exc
 
     if not isinstance(raw, dict):
         logger.error("Token revocation store %s did not contain a JSON object", path)
-        return _prune_revoked_jtis(cached[1], now) if cached is not None else {}
+        if cached is not None:
+            return _merge_pending_revocations(cache_key, _prune_revoked_jtis(cached[1], now), now)
+        raise _RevocationStoreError(f"Token revocation store {path} did not contain a JSON object")
 
     active = _prune_revoked_jtis(raw, now)
-    if cached is not None and cached[0] is None:
-        merged = _prune_revoked_jtis(cached[1], now)
-        merged.update(active)
-        _REVOCATION_CACHE[cache_key] = (None, dict(merged))
-        return merged
-
     _REVOCATION_CACHE[cache_key] = (stat_sig, dict(active))
-    return active
+    return _merge_pending_revocations(cache_key, active, now)
 
 
 def _save_revoked_jtis(entries: dict[str, int]) -> None:
@@ -357,8 +386,11 @@ def _save_revoked_jtis(entries: dict[str, int]) -> None:
     path = _revocation_store_path()
     cache_key = path.resolve()
     snapshot = dict(entries)
-    # Record in memory first so fail-closed protection holds even if disk persistence fails.
-    _REVOCATION_CACHE[cache_key] = (None, snapshot)
+    # Record pending revocations separately so fail-closed protection holds if disk persistence
+    # fails, without pinning the cached disk snapshot's stat_sig to None.
+    pending = dict(_PENDING_REVOCATIONS.get(cache_key, {}))
+    pending.update(snapshot)
+    _PENDING_REVOCATIONS[cache_key] = pending
     storage.atomic_write_text(
         path,
         json.dumps(snapshot, sort_keys=True),
@@ -369,7 +401,8 @@ def _save_revoked_jtis(entries: dict[str, int]) -> None:
     except OSError:
         pass
     else:
-        _REVOCATION_CACHE[cache_key] = ((st.st_mtime_ns, st.st_size), snapshot)
+        _REVOCATION_CACHE[cache_key] = (_stat_signature(st), snapshot)
+        _PENDING_REVOCATIONS.pop(cache_key, None)
 
 
 def create_session_token(
@@ -423,7 +456,11 @@ def verify_session_token(token: Optional[str], now: Optional[float] = None) -> O
         return None
     username, _exp, jti = parsed
     with _REVOCATION_LOCK:
-        if jti in _load_revoked_jtis(ts):
+        try:
+            revoked = _load_revoked_jtis(ts)
+        except _RevocationStoreError:
+            return None
+        if jti in revoked:
             return None
     return username
 
@@ -435,7 +472,14 @@ def revoke_session_token(token: Optional[str], now: Optional[float] = None) -> b
         return False
     _username, exp, jti = parsed
     with _REVOCATION_LOCK:
-        entries = _load_revoked_jtis(ts)
+        cache_key = _revocation_store_path().resolve()
+        try:
+            entries = _load_revoked_jtis(ts)
+        except _RevocationStoreError:
+            pending = _prune_revoked_jtis(_PENDING_REVOCATIONS.get(cache_key, {}), ts)
+            pending[jti] = exp
+            _PENDING_REVOCATIONS[cache_key] = pending
+            raise
         entries[jti] = exp
         _save_revoked_jtis(entries)
     return True

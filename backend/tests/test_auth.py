@@ -699,3 +699,252 @@ def test_corrupt_revocation_store_fails_closed_and_ignores_bool_exp(tmp_path, mo
         assert logout_resp.status_code == 200
         assert verify_session_token(token3) is None
 
+
+def test_cold_start_corrupt_or_unreadable_revocation_store_fails_closed_until_repaired(tmp_path, monkeypatch):
+    """V4-BE-01: Cold-start corrupt/non-dict/unreadable revoked_tokens.json fails closed with 401 until repaired."""
+    from backend.app.auth import _PENDING_REVOCATIONS, _REVOCATION_CACHE
+
+    vol = tmp_path / "cold_start_corrupt"
+    vol.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("DATA_DIR", str(vol))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_SECRET", "cold-start-corrupt-secret-0123456789abcd")
+    monkeypatch.setenv("BETA_USERS", "alice:alicepass")
+    monkeypatch.setenv("AUTH_ROLES", "alice:engineer")
+
+    token = create_session_token("alice")
+    revoked_path = vol / "revoked_tokens.json"
+    cache_key = revoked_path.resolve()
+
+    # 1. Corrupt JSON on cold start -> fail closed (401)
+    _REVOCATION_CACHE.pop(cache_key, None)
+    _PENDING_REVOCATIONS.pop(cache_key, None)
+    revoked_path.write_text("{corrupt-json", encoding="utf-8")
+    with TestClient(app) as client:
+        client.cookies.set(SESSION_COOKIE_NAME, token)
+        assert client.get("/api/projects").status_code == 401
+        me = client.get("/api/auth/me")
+        assert me.status_code == 200
+        assert me.json()["authenticated"] is False
+
+    # 2. Non-dict JSON on cold start -> fail closed (401)
+    _REVOCATION_CACHE.pop(cache_key, None)
+    _PENDING_REVOCATIONS.pop(cache_key, None)
+    revoked_path.write_text('["not", "a", "dict"]', encoding="utf-8")
+    with TestClient(app) as client:
+        client.cookies.set(SESSION_COOKIE_NAME, token)
+        assert client.get("/api/projects").status_code == 401
+
+    # 3. Unreadable file (e.g. stat() OSError) on cold start -> fail closed (401)
+    _REVOCATION_CACHE.pop(cache_key, None)
+    _PENDING_REVOCATIONS.pop(cache_key, None)
+    real_stat = Path.stat
+
+    def _failing_stat(self, *args, **kwargs):
+        if str(self) in (str(revoked_path), str(cache_key)):
+            raise PermissionError("simulated stat permission denied")
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", _failing_stat)
+    with TestClient(app) as client:
+        client.cookies.set(SESSION_COOKIE_NAME, token)
+        assert client.get("/api/projects").status_code == 401
+    monkeypatch.setattr(Path, "stat", real_stat)
+
+    # 4. Unreadable file (read_text() OSError) on cold start -> fail closed (401)
+    _REVOCATION_CACHE.pop(cache_key, None)
+    _PENDING_REVOCATIONS.pop(cache_key, None)
+    real_read_text = Path.read_text
+
+    def _failing_read_text(self, *args, **kwargs):
+        if self.resolve() == cache_key:
+            raise PermissionError("simulated read permission denied")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", _failing_read_text)
+    with TestClient(app) as client:
+        client.cookies.set(SESSION_COOKIE_NAME, token)
+        assert client.get("/api/projects").status_code == 401
+    monkeypatch.setattr(Path, "read_text", real_read_text)
+
+    # 5. Repairing revoked_tokens.json to a valid JSON dict restores authentication (200)
+    revoked_path.write_text("{}", encoding="utf-8")
+    with TestClient(app) as client:
+        client.cookies.set(SESSION_COOKIE_NAME, token)
+        assert client.get("/api/projects").status_code == 200
+        assert client.get("/api/auth/me").json()["authenticated"] is True
+
+
+def test_fresh_nonexistent_revocation_store_allows_valid_authenticated_tokens(tmp_path, monkeypatch):
+    """V4-BE-01: Fresh volume without revoked_tokens.json allows valid cookie-authenticated tokens."""
+    from backend.app.auth import _PENDING_REVOCATIONS, _REVOCATION_CACHE
+
+    vol = tmp_path / "fresh_empty_vol"
+    monkeypatch.setenv("DATA_DIR", str(vol))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_SECRET", "fresh-empty-vol-secret-0123456789abcdef")
+    monkeypatch.setenv("BETA_USERS", "alice:alicepass")
+    monkeypatch.setenv("AUTH_ROLES", "alice:engineer")
+
+    revoked_path = vol / "revoked_tokens.json"
+    cache_key = revoked_path.resolve()
+    _REVOCATION_CACHE.pop(cache_key, None)
+    _PENDING_REVOCATIONS.pop(cache_key, None)
+    assert not revoked_path.exists()
+
+    token = create_session_token("alice")
+    with TestClient(app) as client:
+        client.cookies.set(SESSION_COOKIE_NAME, token)
+        assert client.get("/api/projects").status_code == 200
+        me = client.get("/api/auth/me")
+        assert me.status_code == 200
+        assert me.json() == {"auth_enabled": True, "authenticated": True, "username": "alice", "role": "engineer"}
+    assert not revoked_path.exists()
+
+
+def test_revocation_stat_sig_detects_same_size_atomic_replacement(tmp_path, monkeypatch):
+    """V4-BE-02: stat_sig includes st_ino and st_ctime_ns to detect same-size atomic replacement with identical mtime."""
+    import json
+    import os
+    from backend.app.auth import _PENDING_REVOCATIONS, _REVOCATION_CACHE
+
+    vol = tmp_path / "same_size_replace"
+    vol.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("DATA_DIR", str(vol))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_SECRET", "same-size-replace-secret-0123456789abcd")
+    monkeypatch.setenv("BETA_USERS", "alice:alicepass")
+    monkeypatch.setenv("AUTH_ROLES", "alice:engineer")
+
+    token = create_session_token("alice")
+    jti = token.split("|")[2]
+    dummy_jti = "0" * len(jti)
+    assert dummy_jti != jti
+    future_exp = int(time.time()) + 3600
+
+    revoked_path = vol / "revoked_tokens.json"
+    cache_key = revoked_path.resolve()
+    _REVOCATION_CACHE.pop(cache_key, None)
+    _PENDING_REVOCATIONS.pop(cache_key, None)
+
+    initial_payload = json.dumps({dummy_jti: future_exp}, sort_keys=True)
+    replacement_payload = json.dumps({jti: future_exp}, sort_keys=True)
+    assert len(initial_payload) == len(replacement_payload)
+
+    revoked_path.write_text(initial_payload, encoding="utf-8")
+    orig_st = revoked_path.stat()
+
+    with TestClient(app) as client:
+        client.cookies.set(SESSION_COOKIE_NAME, token)
+        assert client.get("/api/projects").status_code == 200
+
+    cached_entry = _REVOCATION_CACHE.get(cache_key)
+    assert cached_entry is not None
+    cached_sig = cached_entry[0]
+    assert cached_sig == (orig_st.st_mtime_ns, orig_st.st_ctime_ns, orig_st.st_size, orig_st.st_ino)
+
+    # Atomically replace with a new inode containing the exact same byte size and mtime_ns
+    tmp_file = vol / "revoked_tokens.json.tmp"
+    tmp_file.write_text(replacement_payload, encoding="utf-8")
+    os.utime(tmp_file, ns=(orig_st.st_atime_ns, orig_st.st_mtime_ns))
+    os.replace(tmp_file, revoked_path)
+
+    new_st = revoked_path.stat()
+    assert new_st.st_size == orig_st.st_size
+    assert new_st.st_mtime_ns == orig_st.st_mtime_ns
+    assert (new_st.st_ino != orig_st.st_ino) or (new_st.st_ctime_ns != orig_st.st_ctime_ns)
+
+    # Cache must detect the atomic replacement and immediately reject the newly revoked token
+    with TestClient(app) as client:
+        client.cookies.set(SESSION_COOKIE_NAME, token)
+        assert client.get("/api/projects").status_code == 401
+
+
+def test_pending_revocations_survive_transient_write_failure_without_bypassing_cache(tmp_path, monkeypatch):
+    """V4-BE-03: Pending in-memory revocations stay enforced after write failure without pinning stat_sig = None."""
+    import json
+    from backend.app import storage
+    from backend.app.auth import _PENDING_REVOCATIONS, _REVOCATION_CACHE
+
+    vol = tmp_path / "pending_revoke_cache"
+    monkeypatch.setenv("DATA_DIR", str(vol))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_SECRET", "pending-revoke-cache-secret-0123456789")
+    monkeypatch.setenv("BETA_USERS", "alice:alicepass,bob:bobpass")
+    monkeypatch.setenv("AUTH_ROLES", "alice:engineer,bob:engineer")
+
+    revoked_path = vol / "revoked_tokens.json"
+    cache_key = revoked_path.resolve()
+    _REVOCATION_CACHE.pop(cache_key, None)
+    _PENDING_REVOCATIONS.pop(cache_key, None)
+
+    # 1. Baseline logout succeeds and populates disk snapshot + 4-tuple stat_sig in _REVOCATION_CACHE
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
+        assert client.post("/api/auth/login", json={"username": "alice", "password": "alicepass"}).status_code == 200
+        token1 = client.cookies.get(SESSION_COOKIE_NAME)
+        assert token1
+        assert client.post("/api/auth/logout").status_code == 200
+
+    assert cache_key in _REVOCATION_CACHE
+    sig_after_first = _REVOCATION_CACHE[cache_key][0]
+    assert sig_after_first is not None and len(sig_after_first) == 4
+    assert cache_key not in _PENDING_REVOCATIONS
+
+    # 2. Transient disk write failure during second logout keeps stat_sig intact and tracks pending revocation
+    real_atomic_write = storage.atomic_write_text
+
+    def _transient_fail(*_args, **_kwargs):
+        raise OSError("transient read-only disk")
+
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
+        assert client.post("/api/auth/login", json={"username": "bob", "password": "bobpass"}).status_code == 200
+        token2 = client.cookies.get(SESSION_COOKIE_NAME)
+        assert token2
+        monkeypatch.setattr(storage, "atomic_write_text", _transient_fail)
+        assert client.post("/api/auth/logout").status_code == 200
+
+    assert _REVOCATION_CACHE[cache_key][0] == sig_after_first
+    jti1 = token1.split("|")[2]
+    jti2 = token2.split("|")[2]
+    assert jti2 in _PENDING_REVOCATIONS.get(cache_key, {})
+
+    # 3. Authenticated checks enforce both disk and pending revocations WITHOUT re-reading disk
+    token3 = create_session_token("alice")
+    jti3 = token3.split("|")[2]
+    disk_reads = 0
+    real_read_text = Path.read_text
+
+    def _counting_read_text(self, *args, **kwargs):
+        nonlocal disk_reads
+        if self.resolve() == cache_key:
+            disk_reads += 1
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", _counting_read_text)
+    with TestClient(app) as client:
+        client.cookies.set(SESSION_COOKIE_NAME, token1)
+        assert client.get("/api/projects").status_code == 401
+        client.cookies.set(SESSION_COOKIE_NAME, token2)
+        assert client.get("/api/projects").status_code == 401
+        client.cookies.set(SESSION_COOKIE_NAME, token3)
+        assert client.get("/api/projects").status_code == 200
+        assert client.get("/api/projects").status_code == 200
+    assert disk_reads == 0
+    monkeypatch.setattr(Path, "read_text", real_read_text)
+
+    # 4. Once disk recovers, next logout merges and flushes all pending revocations to disk cleanly
+    monkeypatch.setattr(storage, "atomic_write_text", real_atomic_write)
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
+        client.cookies.set(SESSION_COOKIE_NAME, token3)
+        assert client.post("/api/auth/logout").status_code == 200
+
+    assert cache_key not in _PENDING_REVOCATIONS
+    on_disk = json.loads(revoked_path.read_text(encoding="utf-8"))
+    assert {jti1, jti2, jti3}.issubset(on_disk.keys())
+
+    # Simulate cold restart: all 3 tokens remain rejected from disk
+    _REVOCATION_CACHE.pop(cache_key, None)
+    with TestClient(app) as client:
+        for tok in (token1, token2, token3):
+            client.cookies.set(SESSION_COOKIE_NAME, tok)
+            assert client.get("/api/projects").status_code == 401

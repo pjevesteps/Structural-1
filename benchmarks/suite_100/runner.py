@@ -25,15 +25,24 @@ REPORT_JSON_PATH = BENCH_ROOT / "benchmark_100_report.json"
 REPORT_MD_PATH = BENCH_ROOT / "benchmark_100_report.md"
 
 
-def _get_git_provenance() -> tuple[str, bool]:
-    """Return (short_sha, is_dirty) for benchmark report provenance."""
-    repo_root = BENCH_ROOT.parent
+PROVENANCE_SOURCE_DIRS: tuple[str, ...] = ("backend", "benchmarks", "scripts")
+
+
+def _get_git_provenance(repo_root: Path | None = None) -> tuple[str, bool]:
+    """
+    Return (short_sha, is_dirty) for benchmark report provenance.
+
+    Ignores untracked runtime/temp files outside source trees (e.g. data/audit_log.jsonl)
+    while still flagging modified tracked files anywhere and any untracked non-ignored
+    files under PROVENANCE_SOURCE_DIRS.
+    """
+    root = repo_root if repo_root is not None else BENCH_ROOT.parent
     sha = get_git_commit_sha()
     dirty = False
     try:
         r_sha = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
-            cwd=repo_root,
+            cwd=root,
             capture_output=True,
             text=True,
             timeout=5,
@@ -43,7 +52,7 @@ def _get_git_provenance() -> tuple[str, bool]:
             sha = r_sha.stdout.strip()
         r_st = subprocess.run(
             ["git", "status", "--porcelain", "--untracked-files=no"],
-            cwd=repo_root,
+            cwd=root,
             capture_output=True,
             text=True,
             timeout=5,
@@ -51,6 +60,24 @@ def _get_git_provenance() -> tuple[str, bool]:
         )
         if r_st.returncode == 0:
             dirty = bool(r_st.stdout.strip())
+        if not dirty:
+            r_untracked = subprocess.run(
+                [
+                    "git",
+                    "status",
+                    "--porcelain",
+                    "--untracked-files=normal",
+                    "--",
+                    *PROVENANCE_SOURCE_DIRS,
+                ],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            if r_untracked.returncode == 0:
+                dirty = bool(r_untracked.stdout.strip())
     except Exception:
         pass
     return sha, dirty

@@ -34,73 +34,85 @@ async function openProjectModule(page, buttonName) {
 
 test.describe.serial("StructFlow — Full Browser E2E (Modules 01 to 06)", () => {
   let originalProfile = null;
+  let profileRestored = false;
+
+  async function restoreOriginalProfile(request) {
+    if (originalProfile !== null && !profileRestored) {
+      const res = await request.put("/api/profile", { data: originalProfile });
+      expect(res.ok()).toBeTruthy();
+      profileRestored = true;
+    }
+  }
 
   test.beforeAll(async ({ request }) => {
     const res = await request.get("/api/profile");
     expect(res.ok()).toBeTruthy();
     originalProfile = await res.json();
+    profileRestored = false;
   });
 
   test.afterAll(async ({ request }) => {
-    if (originalProfile !== null) {
-      const res = await request.put("/api/profile", { data: originalProfile });
-      expect(res.ok()).toBeTruthy();
-    }
+    await restoreOriginalProfile(request);
   });
 
   test("Test 0 — Dashboard Modals (V&V Center, Engineer Profile) & Module 01 Project Edit/Delete", async ({
     page,
+    request,
   }) => {
     const guards = attachRuntimeGuards(page);
 
-    await page.goto("/");
-    await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+    try {
+      await page.goto("/");
+      await expect(page.getByText("Connected", { exact: true })).toBeVisible();
 
-    // 1. VerificationCenter modal open & close
-    await page.getByRole("button", { name: /V&V Center/i }).click();
-    const vvDialog = page.getByRole("dialog", { name: /Engineering Verification & Validation/i });
-    await expect(vvDialog).toBeVisible();
-    await expect(vvDialog.getByRole("button", { name: "Run V&V Suite Now" })).toBeEnabled();
-    await vvDialog.getByRole("button", { name: "Close" }).click();
-    await expect(vvDialog).toBeHidden();
+      // 1. VerificationCenter modal open & close
+      await page.getByRole("button", { name: /V&V Center/i }).click();
+      const vvDialog = page.getByRole("dialog", { name: /Engineering Verification & Validation/i });
+      await expect(vvDialog).toBeVisible();
+      await expect(vvDialog.getByRole("button", { name: "Run V&V Suite Now" })).toBeEnabled();
+      await vvDialog.getByRole("button", { name: "Close" }).click();
+      await expect(vvDialog).toBeHidden();
 
-    // 2. EngineerProfileModal open, save, & close
-    await page.getByTestId("user-menu-button").click();
-    await page.getByRole("menuitem", { name: "Profile" }).click();
-    const profDialog = page.getByRole("dialog", { name: "Engineer Profile" });
-    await expect(profDialog).toBeVisible();
-    await profDialog.getByLabel("Full Name").fill("Engr. Maria Clara, RCE");
-    await profDialog.getByLabel("PRC License No.").fill("0099887");
-    await profDialog.getByRole("button", { name: "Save Profile" }).click();
-    await expect(profDialog.locator(".notice", { hasText: /Engineer profile saved/i })).toBeVisible();
-    await profDialog.getByRole("button", { name: "Close" }).click();
-    await expect(profDialog).toBeHidden();
+      // 2. EngineerProfileModal open, save, & close
+      await page.getByTestId("user-menu-button").click();
+      await page.getByRole("menuitem", { name: "Profile" }).click();
+      const profDialog = page.getByRole("dialog", { name: "Engineer Profile" });
+      await expect(profDialog).toBeVisible();
+      await profDialog.getByLabel("Full Name").fill("Engr. Maria Clara, RCE");
+      await profDialog.getByLabel("PRC License No.").fill("0099887");
+      await profDialog.getByRole("button", { name: "Save Profile" }).click();
+      await expect(profDialog.locator(".notice", { hasText: /Engineer profile saved/i })).toBeVisible();
+      await profDialog.getByRole("button", { name: "Close" }).click();
+      await expect(profDialog).toBeHidden();
 
-    // 3. Module 01 (ProjectManagement): create temp project, edit metadata, then delete
-    await page.getByTestId("module-card-01").click();
-    await expect(page.getByText("MODULE 01 · PROJECT MANAGEMENT & SAVED PROJECTS HUB")).toBeVisible();
-    await page.getByRole("button", { name: "+ New Project" }).click();
-    await page.getByLabel("New project name").fill("Temp Delete Target");
-    await page.getByLabel("New project location").fill("Manila");
-    await page.getByRole("button", { name: "Create Project" }).click();
-    await expect(page.locator(".notice", { hasText: /Created project Temp Delete Target/i })).toBeVisible();
+      // 3. Module 01 (ProjectManagement): create temp project, edit metadata, then delete
+      await page.getByTestId("module-card-01").click();
+      await expect(page.getByText("MODULE 01 · PROJECT MANAGEMENT & SAVED PROJECTS HUB")).toBeVisible();
+      await page.getByRole("button", { name: "+ New Project" }).click();
+      await page.getByLabel("New project name").fill("Temp Delete Target");
+      await page.getByLabel("New project location").fill("Manila");
+      await page.getByRole("button", { name: "Create Project" }).click();
+      await expect(page.locator(".notice", { hasText: /Created project Temp Delete Target/i })).toBeVisible();
 
-    await expect(page.getByLabel("Project Name")).toBeVisible();
-    await page.getByLabel("Project Name").fill("Temp Updated Target");
-    await page.getByLabel("Location").fill("Cebu City");
-    await page.getByLabel("Concrete f'c (MPa)").fill("35");
-    await page.getByRole("button", { name: "Save Project Info" }).click();
-    await expect(page.locator(".notice", { hasText: /Saved metadata for/i })).toBeVisible();
+      await expect(page.getByLabel("Project Name")).toBeVisible();
+      await page.getByLabel("Project Name").fill("Temp Updated Target");
+      await page.getByLabel("Location").fill("Cebu City");
+      await page.getByLabel("Concrete f'c (MPa)").fill("35");
+      await page.getByRole("button", { name: "Save Project Info" }).click();
+      await expect(page.locator(".notice", { hasText: /Saved metadata for/i })).toBeVisible();
 
-    const targetRow = page.locator("table.sizing-table tbody tr", { hasText: "Temp Updated Target" });
-    await expect(targetRow).toBeVisible();
-    await targetRow.getByRole("button", { name: "Delete" }).click();
-    await targetRow.getByRole("button", { name: "Confirm Delete" }).click();
-    await expect(page.locator(".notice", { hasText: /Deleted project/i })).toBeVisible();
-    await expect(targetRow).toHaveCount(0);
+      const targetRow = page.locator("table.sizing-table tbody tr", { hasText: "Temp Updated Target" });
+      await expect(targetRow).toBeVisible();
+      await targetRow.getByRole("button", { name: "Delete" }).click();
+      await targetRow.getByRole("button", { name: "Confirm Delete" }).click();
+      await expect(page.locator(".notice", { hasText: /Deleted project/i })).toBeVisible();
+      await expect(targetRow).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Back to Dashboard" }).click();
-    guards.assertClean();
+      await page.getByRole("button", { name: "Back to Dashboard" }).click();
+      guards.assertClean();
+    } finally {
+      await restoreOriginalProfile(request);
+    }
   });
 
   test("Test 1 — Module 01 & 02: Project Creation, PDF Upload, Zoom, Manual Grid Undo/Redo & Transfer", async ({

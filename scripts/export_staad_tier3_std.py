@@ -133,6 +133,42 @@ def _inject_set_nl(std_text: str, nl_limit: int = 60) -> str:
     return "\n".join(out) + ("\n" if std_text.endswith("\n") else "")
 
 
+def _should_strip_non_slab_diaphragms(project: ProjectState) -> bool:
+    """
+    Return True when non-slab elevated diaphragms should be stripped from STAAD output
+    based on structural geometry rather than model slugs:
+      - Vertical footprint variation across elevated levels (e.g., setback towers or
+        cantilevered floor overhangs), OR
+      - Presence of cantilever beams or beam-end moment releases.
+    """
+    elev_levels = [lv for lv in project.levels if lv.elevation_m > 0.05]
+    footprints: set[tuple[float, float, float, float]] = set()
+    for lv in elev_levels:
+        pts = [
+            (round(n.x_m, 2), round(n.z_m, 2))
+            for n in project.structural_model.nodes
+            if n.floor_level == lv.id
+        ]
+        if pts:
+            xs = [pt[0] for pt in pts]
+            zs = [pt[1] for pt in pts]
+            footprints.add((min(xs), max(xs), min(zs), max(zs)))
+    if len(footprints) > 1:
+        return True
+
+    if any(m.member_type == "cantilever_beam" for m in project.structural_model.members):
+        return True
+
+    member_assignments = getattr(project.member_sizing, "member_assignments", ()) or ()
+    if any(
+        a.release_start_moment or a.release_end_moment
+        for a in member_assignments
+    ):
+        return True
+
+    return False
+
+
 def _strip_non_slab_diaphragms(std_text: str, project: ProjectState) -> str:
     """
     Remove `DIA <idx> TYPE RIG HEI <elev>` lines for elevated levels that have no
@@ -427,7 +463,12 @@ def _derive_ubc_accidental_torsion(
     project: ProjectState,
     analysis_results=None,
 ) -> tuple[float, float, bool] | None:
-    """Derive NSCP 2015 Eq. 208-18 accidental torsion eccentricity (Ax * 0.05) and Z twist sign."""
+    """
+    Derive NSCP 2015 Eq. 208-18 accidental torsion eccentricity (Ax * 0.05) and Z twist sign.
+
+    Returns None when max(Ax_x, Ax_z) <= 1.001 (no torsional amplification beyond the base
+    5% eccentricity), preserving plain `UBC LOAD X/Z ±1.0` lines for STAAD reference parity.
+    """
     if analysis_results is None:
         _, analysis_results = run_analysis_and_design(project)
     ax_map = getattr(analysis_results, "torsional_ax_by_floor", None) or {}
@@ -470,7 +511,7 @@ def _render_tier3_std_text(
     is_rsa = bool(use_rsa or getattr(project.load_generation.seismic, "use_response_spectrum", False))
     if is_rsa:
         std_text = _inject_spectrum_cqc(std_text, project)
-    if slug in ("13_setback_tower_5f", "14_hybrid_releases_cantilever_2f"):
+    if _should_strip_non_slab_diaphragms(project):
         std_text = _strip_non_slab_diaphragms(std_text, project)
     if not is_rsa:
         derived = _derive_ubc_accidental_torsion(project, analysis_results=analysis_results)

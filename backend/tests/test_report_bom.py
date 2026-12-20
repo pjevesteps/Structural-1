@@ -473,3 +473,71 @@ def test_project_revision_snapshots_restore_no_recursion_and_bom_delta(report_cl
     zero_delta = client.get(f"/api/projects/{pid}/revisions/compare", params={"base_rev": "REV-0"}).json()
     assert zero_delta["concrete_delta_m3"] == pytest.approx(0.0, abs=0.01)
     assert zero_delta["cost_delta_php"] == pytest.approx(0.0, abs=0.1)
+
+
+def test_bom_manual_wall_same_member_as_chb_wall_dedup_emits_warning(caplog):
+    """NEW-ENG-06: manual_wall sharing a member_id with chb_wall_* is skipped (anti-double-count) with a warning."""
+    import logging
+    from backend.app.design.rc_design import run_analysis_and_design
+    from backend.app.geometry.generator import generate_structural_model
+    from backend.app.loads.engine import generate_loads
+    from backend.app.models import BeamDistributedLoad, ChbWallLine
+    from backend.app.sizing.engine import auto_size_members
+
+    proj = _make_sample_project("BOM-DEDUP-WARN")
+    proj.structural_model = generate_structural_model(proj)
+    proj.member_sizing = auto_size_members(proj)
+    proj.load_generation = generate_loads(proj)
+    proj.analysis_design, _ = run_analysis_and_design(proj)
+    beams_2f = [
+        m
+        for m in proj.structural_model.members
+        if m.floor_level == "2F" and m.member_type in ("primary_beam", "edge_beam")
+    ]
+    assert len(beams_2f) >= 2
+    b_shared, b_manual_only = beams_2f[0], beams_2f[1]
+
+    proj.chb_walls = [
+        ChbWallLine(
+            wall_id="W1",
+            floor_level="2F",
+            start_m=[0.0, 0.0],
+            end_m=[float(b_shared.length_m), 0.0],
+            thickness_mm=150,
+            height_m=2.8,
+            opening_deduction_ratio=0.0,
+        )
+    ]
+    proj.load_generation.beam_loads = [
+        BeamDistributedLoad(
+            member_id=b_shared.member_id,
+            load_case="DL",
+            load_shape="UNI",
+            w1_kn_m=-8.0,
+            source="chb_wall_150mm:W1",
+        ),
+        BeamDistributedLoad(
+            member_id=b_shared.member_id,
+            load_case="DL",
+            load_shape="UNI",
+            w1_kn_m=-5.0,
+            source="manual_wall",
+        ),
+        BeamDistributedLoad(
+            member_id=b_manual_only.member_id,
+            load_case="DL",
+            load_shape="UNI",
+            w1_kn_m=-6.0,
+            source="manual_wall",
+        ),
+    ]
+
+    with caplog.at_level(logging.WARNING, logger="backend.app.reports.bom_engine"):
+        bom = compute_bom_summary(proj, BomCostParameters(include_chb_masonry=True))
+
+    expected_area = (b_shared.length_m * 2.8) + (b_manual_only.length_m * 3.0)
+    assert bom.total_chb_area_m2 == pytest.approx(expected_area, abs=0.05)
+    assert any(
+        "manual_wall" in rec.message and str(b_shared.member_id) in rec.message
+        for rec in caplog.records
+    )

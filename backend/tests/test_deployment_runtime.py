@@ -1,5 +1,12 @@
+import errno
+import json
+import os
 from pathlib import Path
+import stat
+import subprocess
 import sys
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -112,3 +119,153 @@ def test_docker_entrypoint_and_dockerfile_drop_privileges_with_lf():
     assert 'ENTRYPOINT ["/app/docker-entrypoint.sh"]' in dockerfile
     assert "\nUSER appuser" not in dockerfile
 
+
+def test_docker_entrypoint_warns_on_mkdir_and_chown_failure(tmp_path):
+    """V4-BE-04: docker-entrypoint.sh must warn to stderr on mkdir/chown failure instead of silent suppression."""
+    entrypoint_path = ROOT / "docker-entrypoint.sh"
+    script = entrypoint_path.read_text(encoding="utf-8")
+
+    assert "2>/dev/null" not in script
+    assert "|| true" not in script
+    assert ">&2" in script
+    assert "mkdir -p" in script
+    assert "chown -R appuser:appuser" in script
+
+    if os.name == "posix":
+        syntax = subprocess.run(
+            ["/bin/sh", "-n", str(entrypoint_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert syntax.returncode == 0, syntax.stderr
+
+        # Simulate root execution where mkdir fails, then where chown fails.
+        stub_bin = tmp_path / "stub_bin"
+        stub_bin.mkdir()
+        for name, body in {
+            "id": "#!/bin/sh\necho 0\n",
+            "gosu": '#!/bin/sh\nshift\nexec "$@"\n',
+        }.items():
+            p = stub_bin / name
+            p.write_text(body, encoding="utf-8")
+            p.chmod(p.stat().st_mode | stat.S_IXUSR)
+
+        # Case 1: mkdir fails
+        mkdir_stub = stub_bin / "mkdir"
+        mkdir_stub.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        mkdir_stub.chmod(mkdir_stub.stat().st_mode | stat.S_IXUSR)
+
+        env = os.environ.copy()
+        env["PATH"] = f"{stub_bin}:{env.get('PATH', '')}"
+        env["DATA_DIR"] = str(tmp_path / "missing_dir")
+        res_mkdir = subprocess.run(
+            ["/bin/sh", str(entrypoint_path), "/bin/sh", "-c", "exit 0"],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        assert res_mkdir.returncode == 0
+        assert "WARNING:" in res_mkdir.stderr
+        assert "create data directory" in res_mkdir.stderr
+
+        # Case 2: mkdir succeeds (existing writable dir), chown fails
+        mkdir_stub.unlink()
+        chown_stub = stub_bin / "chown"
+        chown_stub.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        chown_stub.chmod(chown_stub.stat().st_mode | stat.S_IXUSR)
+
+        writable_dir = tmp_path / "writable_dir"
+        writable_dir.mkdir()
+        env["DATA_DIR"] = str(writable_dir)
+        res_chown = subprocess.run(
+            ["/bin/sh", str(entrypoint_path), "/bin/sh", "-c", "exit 0"],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        assert res_chown.returncode == 0
+        assert "WARNING:" in res_chown.stderr
+        assert "chown" in res_chown.stderr
+
+
+def test_dockerfile_quotes_env_vars_and_enforces_single_worker():
+    """V4-BE-04 & V4-BE-06: Dockerfile CMD quotes env expansions and sets explicit --workers 1."""
+    dockerfile_lines = (ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines()
+    cmd_lines = [line.strip() for line in dockerfile_lines if line.strip().startswith("CMD ")]
+    assert len(cmd_lines) == 1
+
+    cmd_args = json.loads(cmd_lines[0][4:].strip())
+    assert cmd_args[0] == "sh"
+    assert cmd_args[1] == "-c"
+    shell_cmd = cmd_args[2]
+
+    assert '--port "${PORT:-8000}"' in shell_cmd
+    assert '--forwarded-allow-ips="${FORWARDED_ALLOW_IPS:-127.0.0.1}"' in shell_cmd
+    assert "--workers 1" in shell_cmd
+
+
+def test_unlink_with_retry_posix_permission_error_fails_fast(monkeypatch):
+    """V4-BE-05: POSIX PermissionError (EACCES/EPERM) raises immediately without sleep or gc.collect."""
+    monkeypatch.setattr(storage.os, "name", "posix")
+    sleep_calls = []
+    gc_calls = []
+    monkeypatch.setattr(storage.time, "sleep", lambda s: sleep_calls.append(s))
+    monkeypatch.setattr(storage.gc, "collect", lambda: gc_calls.append(1))
+
+    class _FakePath:
+        def __init__(self):
+            self.calls = 0
+
+        def unlink(self):
+            self.calls += 1
+            raise PermissionError(errno.EACCES, "Permission denied")
+
+    target = _FakePath()
+    with pytest.raises(PermissionError):
+        storage._unlink_with_retry(target, attempts=6)
+
+    assert target.calls == 1
+    assert sleep_calls == []
+    assert gc_calls == []
+
+
+@pytest.mark.parametrize(
+    "os_name,exc_factory",
+    [
+        ("nt", lambda: PermissionError(errno.EACCES, "Access is denied")),
+        ("posix", lambda: _make_winerror_oserror(5)),
+        ("posix", lambda: _make_winerror_oserror(32)),
+    ],
+)
+def test_unlink_with_retry_retries_on_windows_or_winerror(monkeypatch, os_name, exc_factory):
+    """V4-BE-05: _unlink_with_retry still retries when os.name == 'nt' or winerror in (5, 32)."""
+    monkeypatch.setattr(storage.os, "name", os_name)
+    sleep_calls = []
+    gc_calls = []
+    monkeypatch.setattr(storage.time, "sleep", lambda s: sleep_calls.append(s))
+    monkeypatch.setattr(storage.gc, "collect", lambda: gc_calls.append(1))
+
+    class _FlakyPath:
+        def __init__(self):
+            self.calls = 0
+
+        def unlink(self):
+            self.calls += 1
+            if self.calls == 1:
+                raise exc_factory()
+
+    target = _FlakyPath()
+    storage._unlink_with_retry(target, attempts=6)
+
+    assert target.calls == 2
+    assert len(sleep_calls) == 1
+    assert len(gc_calls) == 1
+
+
+def _make_winerror_oserror(winerror_code: int) -> OSError:
+    exc = OSError("Windows file lock")
+    exc.winerror = winerror_code
+    return exc

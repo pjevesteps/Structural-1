@@ -8,6 +8,7 @@ if str(ROOT) not in sys.path:
 import cv2
 import numpy as np
 import pymupdf
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import storage
@@ -911,4 +912,545 @@ def test_tesseract_misread_sf_on_3f_falls_back_to_zero_dep_and_extracts_all_4_le
         assert [round(l["elevation_m"], 2) for l in lvls] == [0.0, 3.2, 6.4, 9.2]
 
 
+def test_partial_selectable_gf_and_rb_still_triggers_per_datum_ocr_for_shx_intermediate_floors(tmp_path, monkeypatch):
+    """
+    NEW-ENG-02 regression: when 2+ labels (GF, RB) are selectable PDF text and intermediate floors
+    (2F, 3F) are stroked SHX paths, per-datum OCR fallback must still trigger for every unmatched
+    datum cluster (instead of gating on len(all_structural_lines) < 2) and recover all 4 levels.
+    """
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path / "projects")
+    pdf_doc = pymupdf.open()
+    page = pdf_doc.new_page(width=820, height=640)
+    page.insert_text((260, 602), "FRONT ELEVATION", fontsize=14)
+    page.insert_text((360, 622), "SCALE 1:75 M", fontsize=10)
 
+    pt_per_m = 36.0
+    base_ngl_y = 530.0
+    specs = [
+        (0.00, "NGL +0.00", True),
+        (0.45, "GF +0.45", True),
+        (3.65, "2F +3.65", False),
+        (6.85, "3F +6.85", False),
+        (9.65, "RB +9.65", True),
+        (11.25, "APEX +11.25", True),
+    ]
+    sh = page.new_shape()
+    for elev_raw, label_txt, is_selectable in specs:
+        y_pt = base_ngl_y - elev_raw * pt_per_m
+        sh.draw_line((150.0, y_pt), (700.0, y_pt))
+        if is_selectable:
+            page.insert_text((38.0, y_pt - 3.0), label_txt, fontsize=9.5)
+        else:
+            _draw_stroked_shx_label(page, 38.0, y_pt - 2.0, label_txt, target_h_pt=9.0)
+    sh.finish(color=(0.1, 0.1, 0.1), width=0.8, dashes="[6 4]")
+    sh.commit()
+    pdf_bytes = pdf_doc.tobytes()
+    pdf_doc.close()
+
+    ocr_calls: list[set[float] | None] = []
+
+    def _spy_ocr(*args, **kwargs):
+        ocr_calls.append(kwargs.get("target_coords"))
+        # Force deterministic zero-dep path for fast, environment-independent verification
+        return detector._recognize_datum_strips_zero_dep(
+            args[0],
+            args[1],
+            args[2],
+            args[3],
+            kwargs["datum_clusters"],
+            target_coords=kwargs.get("target_coords"),
+        )
+
+    monkeypatch.setattr(detector, "_run_optional_ocr_on_crop", _spy_ocr)
+
+    pid = "ELEV-NEW-ENG-02-MIXED"
+    with TestClient(app) as client:
+        assert client.post("/api/projects", json=_make_sample_project(pid)).status_code == 200
+        up = client.post(
+            f"/api/projects/{pid}/pdf-imports",
+            files={"file": ("mixed_selectable_shx.pdf", pdf_bytes, "application/pdf")},
+        )
+        assert up.status_code == 200, up.text
+        doc_id = up.json()["doc_id"]
+        ex = client.post(f"/api/projects/{pid}/pdf-imports/{doc_id}/pages/1/extract-levels")
+        assert ex.status_code == 200, ex.text
+        body = ex.json()
+        assert len(ocr_calls) == 1
+        assert ocr_calls[0] is not None and len(ocr_calls[0]) == 2
+        assert body["levels_detected"] == 4
+        lvls = sorted(body["document"]["detected_levels"], key=lambda l: l["elevation_m"])
+        assert [l["name"].upper() for l in lvls] == ["GF", "2F", "3F", "RB"]
+        assert [round(l["elevation_m"], 2) for l in lvls] == [0.0, 3.2, 6.4, 9.2]
+
+
+def test_partial_ocr_unmatched_datum_cap_limits_excessive_ocr_work(tmp_path, monkeypatch):
+    """
+    NEW-ENG-02 cap test: when selectable labels exist alongside > _MAX_PARTIAL_OCR_UNMATCHED_DATUMS
+    unlabeled horizontal lines, per-datum OCR target_coords is capped to _MAX_PARTIAL_OCR_UNMATCHED_DATUMS.
+    """
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path / "projects")
+    pdf_doc = pymupdf.open()
+    page = pdf_doc.new_page(width=820, height=700)
+    page.insert_text((260, 670), "FRONT ELEVATION", fontsize=14)
+    page.insert_text((38.0, 600.0), "GF +0.00", fontsize=9.5)
+    page.insert_text((38.0, 80.0), "RB +30.00", fontsize=9.5)
+
+    sh = page.new_shape()
+    sh.draw_line((150.0, 604.0), (700.0, 604.0))
+    sh.draw_line((150.0, 84.0), (700.0, 84.0))
+    # Add 18 unlabeled horizontal lines between GF and RB
+    for idx in range(18):
+        y_pt = 115.0 + idx * 25.0
+        sh.draw_line((150.0, y_pt), (700.0, y_pt))
+    sh.finish(color=(0.1, 0.1, 0.1), width=0.8)
+    sh.commit()
+    pdf_bytes = pdf_doc.tobytes()
+    pdf_doc.close()
+
+    captured_targets: list[set[float] | None] = []
+
+    def _stub_ocr(*args, **kwargs):
+        captured_targets.append(kwargs.get("target_coords"))
+        return []
+
+    monkeypatch.setattr(detector, "_run_optional_ocr_on_crop", _stub_ocr)
+
+    pid = "ELEV-NEW-ENG-02-CAP"
+    with TestClient(app) as client:
+        assert client.post("/api/projects", json=_make_sample_project(pid)).status_code == 200
+        up = client.post(
+            f"/api/projects/{pid}/pdf-imports",
+            files={"file": ("many_unmatched_lines.pdf", pdf_bytes, "application/pdf")},
+        )
+        assert up.status_code == 200, up.text
+        doc_id = up.json()["doc_id"]
+        ex = client.post(f"/api/projects/{pid}/pdf-imports/{doc_id}/pages/1/extract-levels")
+        assert ex.status_code == 200, ex.text
+        assert len(captured_targets) == 1
+        assert captured_targets[0] is not None
+        assert len(captured_targets[0]) == detector._MAX_PARTIAL_OCR_UNMATCHED_DATUMS
+
+
+def test_scaled_datum_match_tolerance_prevents_tight_datum_masking(tmp_path, monkeypatch):
+    """
+    NEW-ENG-03 regression: tightly spaced datums (<30 px apart) must clamp unmatched-datum
+    tolerance to 0.45 * min_adj_spacing so a matched datum never masks an adjacent unmatched datum.
+    """
+    import sys
+    import types
+
+    # Direct unit check of _datum_match_tolerance
+    assert detector._datum_match_tolerance(100.0, [100.0, 120.0, 300.0], y_match_tol=40.0) == pytest.approx(9.0)
+    assert detector._datum_match_tolerance(300.0, [100.0, 120.0, 300.0], y_match_tol=40.0) == pytest.approx(30.0)
+    assert detector._datum_match_tolerance(300.0, [100.0, 120.0, 300.0], y_match_tol=22.0) == pytest.approx(22.0)
+
+    # Integration check inside _run_optional_ocr_on_crop: datums at y=100 and y=122 (22 px apart -> tol=9.9 px).
+    # External OCR returns only a label at cy=102 (20 px from y=122: < 30 px hardcoded, > 9.9 px scaled).
+    # Zero-dep fallback MUST still be invoked for target_coords={122.0}.
+    pdf_path = tmp_path / "dummy.pdf"
+    png_path = tmp_path / "dummy.png"
+    img = np.full((260, 420, 3), 255, dtype=np.uint8)
+    cv2.imwrite(str(png_path), img)
+    page_info = detector.PageInfo(
+        page_number=1,
+        width_pt=201.6,
+        height_pt=124.8,
+        width_px=420,
+        height_px=260,
+        dpi=150,
+        classification="vector",
+        image_filename="dummy.png",
+        skew_deg=0.0,
+    )
+    datum_clusters = [
+        {"coord": 100.0, "span": 300.0, "covered": 280.0},
+        {"coord": 122.0, "span": 300.0, "covered": 280.0},
+    ]
+
+    class _FakeRapidOCR:
+        def __call__(self, crop_img):
+            # Only return a detection near y=100 (cy=102), leaving y=122 unmatched
+            return [([[10.0, 4.0], [80.0, 4.0], [80.0, 16.0], [10.0, 16.0]], "GF +0.45", 0.92)], None
+
+    fake_rapid = types.ModuleType("rapidocr_onnxruntime")
+    fake_rapid.RapidOCR = _FakeRapidOCR
+    monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", fake_rapid)
+
+    # Force strip y0 so that y_local=10 maps to cy=102 on the y=100 strip only
+    monkeypatch.setattr(
+        detector,
+        "_build_datum_strip_specs",
+        lambda pi, b, dcs, target_coords=None: [(20.0, 97.0, 380.0, 108.0, 100.0)],
+    )
+
+    zero_dep_targets: list[set[float] | None] = []
+
+    def _fake_zero_dep(*args, **kwargs):
+        zero_dep_targets.append(kwargs.get("target_coords"))
+        return [
+            {
+                "text": "NGL +0.00",
+                "upper": "NGL +0.00",
+                "block_upper": "NGL +0.00",
+                "x0": 25.0,
+                "y0": 116.0,
+                "x1": 95.0,
+                "y1": 124.0,
+                "cx": 60.0,
+                "cy": 120.0,
+                "confidence": 0.85,
+                "source": "ocr",
+            }
+        ]
+
+    monkeypatch.setattr(detector, "_recognize_datum_strips_zero_dep", _fake_zero_dep)
+
+    lines = detector._run_optional_ocr_on_crop(
+        pdf_path,
+        png_path,
+        page_info,
+        (20.0, 20.0, 400.0, 240.0),
+        datum_clusters=datum_clusters,
+        y_match_tol=36.0,
+    )
+    assert zero_dep_targets == [{122.0}]
+    assert {ln["text"] for ln in lines} == {"GF +0.45", "NGL +0.00"}
+
+
+def test_dedupe_ocr_lines_spatially_suppresses_lower_confidence_conflicting_reads():
+    """
+    NEW-ENG-04 regression: overlapping horizontal-band reads with conflicting text (e.g. '5F +6.85'
+    vs '3F +6.85') must keep the higher-confidence read by IoU or center proximity, while preserving
+    distinct non-overlapping detections on the same horizontal datum line.
+    """
+    # Overlapping bbox (high IoU) with lower-confidence misread appearing BEFORE higher-confidence read
+    lines = [
+        {
+            "text": "5F +6.85",
+            "upper": "5F +6.85",
+            "x0": 38.0,
+            "y0": 570.0,
+            "x1": 108.0,
+            "y1": 585.0,
+            "cx": 73.0,
+            "cy": 577.5,
+            "confidence": 0.62,
+        },
+        {
+            "text": "3F +6.85",
+            "upper": "3F +6.85",
+            "x0": 39.0,
+            "y0": 570.0,
+            "x1": 109.0,
+            "y1": 585.0,
+            "cx": 74.0,
+            "cy": 577.5,
+            "confidence": 0.91,
+        },
+        # Center-proximity conflict (no bbox provided, dx=6 <= 18, dy=3 <= 12)
+        {
+            "text": "8F +6.85",
+            "upper": "8F +6.85",
+            "cx": 1110.0,
+            "cy": 576.0,
+            "confidence": 0.55,
+        },
+        {
+            "text": "3F +6.85",
+            "upper": "3F +6.85",
+            "cx": 1116.0,
+            "cy": 579.0,
+            "confidence": 0.89,
+        },
+        # Distinct non-overlapping elevation token on the same horizontal row must be preserved
+        {
+            "text": "+6.85",
+            "upper": "+6.85",
+            "x0": 420.0,
+            "y0": 570.0,
+            "x1": 465.0,
+            "y1": 585.0,
+            "cx": 442.5,
+            "cy": 577.5,
+            "confidence": 0.80,
+        },
+    ]
+
+    deduped = detector._dedupe_ocr_lines(lines)
+    assert len(deduped) == 3
+    assert [(d["text"], round(d["cx"], 1)) for d in deduped] == [
+        ("3F +6.85", 74.0),
+        ("3F +6.85", 1116.0),
+        ("+6.85", 442.5),
+    ]
+def test_floor_sequence_monotonicity_cross_verifies_shx_confusions_and_preserves_genuine_skips(tmp_path, monkeypatch):
+    """
+    NEW-ENG-01 unit test: non-monotonic OCR floor reads (2F -> 5F -> RB, 2F -> 8F -> RB, 2F -> ZF)
+    cross-verify against _recognize_datum_strips_zero_dep() and prefer the monotonic label,
+    while preserving a genuinely skipped floor (e.g. 3F -> 5F) when zero-dep agrees.
+    """
+    page_info = detector.PageInfo(
+        page_number=1,
+        width_pt=600.0,
+        height_pt=400.0,
+        width_px=1250,
+        height_px=833,
+        dpi=150,
+        classification="vector",
+        image_filename="dummy.png",
+        skew_deg=0.0,
+    )
+    datum_clusters = [
+        {"coord": 700.0, "span": 800.0, "covered": 700.0},
+        {"coord": 550.0, "span": 800.0, "covered": 700.0},
+        {"coord": 400.0, "span": 800.0, "covered": 700.0},
+        {"coord": 250.0, "span": 800.0, "covered": 700.0},
+    ]
+    ocr_lines = [
+        {"text": "GF +0.45", "upper": "GF +0.45", "cx": 120.0, "cy": 692.0, "x0": 80.0, "y0": 684.0, "x1": 160.0, "y1": 700.0, "confidence": 0.90},
+        {"text": "2F +3.65", "upper": "2F +3.65", "cx": 120.0, "cy": 542.0, "x0": 80.0, "y0": 534.0, "x1": 160.0, "y1": 550.0, "confidence": 0.90},
+        {"text": "8F +6.85", "upper": "8F +6.85", "cx": 120.0, "cy": 392.0, "x0": 80.0, "y0": 384.0, "x1": 160.0, "y1": 400.0, "confidence": 0.85},
+        {"text": "RB +9.65", "upper": "RB +9.65", "cx": 120.0, "cy": 242.0, "x0": 80.0, "y0": 234.0, "x1": 160.0, "y1": 250.0, "confidence": 0.90},
+    ]
+
+    called_targets: list[set[float] | None] = []
+
+    def _fake_zero_dep_3f(*args, **kwargs):
+        called_targets.append(kwargs.get("target_coords"))
+        return [
+            {
+                "text": "3F +6.85",
+                "upper": "3F +6.85",
+                "block_upper": "3F +6.85",
+                "cx": 120.0,
+                "cy": 392.0,
+                "x0": 80.0,
+                "y0": 384.0,
+                "x1": 160.0,
+                "y1": 400.0,
+                "confidence": 0.78,
+                "source": "ocr",
+            }
+        ]
+
+    monkeypatch.setattr(detector, "_recognize_datum_strips_zero_dep", _fake_zero_dep_3f)
+    verified = detector._cross_verify_ocr_floor_sequence(
+        ocr_lines,
+        pdf_path=tmp_path / "dummy.pdf",
+        png_path=tmp_path / "dummy.png",
+        page_info=page_info,
+        bounds=(20.0, 20.0, 1200.0, 800.0),
+        datum_clusters=datum_clusters,
+        y_match_tol=30.0,
+    )
+    assert len(called_targets) == 1 and called_targets[0] is not None and 400.0 in called_targets[0]
+    assert [ln["text"] for ln in verified] == ["GF +0.45", "2F +3.65", "3F +6.85", "RB +9.65"]
+
+    # When zero-dep agrees with the skipped floor (e.g. genuine 5F with no 4F), preserve 5F
+    ocr_lines_skip = [
+        {"text": "2F +3.65", "upper": "2F +3.65", "cx": 120.0, "cy": 692.0, "x0": 80.0, "y0": 684.0, "x1": 160.0, "y1": 700.0, "confidence": 0.90},
+        {"text": "3F +6.85", "upper": "3F +6.85", "cx": 120.0, "cy": 542.0, "x0": 80.0, "y0": 534.0, "x1": 160.0, "y1": 550.0, "confidence": 0.90},
+        {"text": "5F +10.05", "upper": "5F +10.05", "cx": 120.0, "cy": 392.0, "x0": 80.0, "y0": 384.0, "x1": 160.0, "y1": 400.0, "confidence": 0.85},
+    ]
+    monkeypatch.setattr(
+        detector,
+        "_recognize_datum_strips_zero_dep",
+        lambda *a, **kw: [
+            {
+                "text": "5F +10.05",
+                "upper": "5F +10.05",
+                "block_upper": "5F +10.05",
+                "cx": 120.0,
+                "cy": 392.0,
+                "x0": 80.0,
+                "y0": 384.0,
+                "x1": 160.0,
+                "y1": 400.0,
+                "confidence": 0.80,
+                "source": "ocr",
+            }
+        ],
+    )
+    verified_skip = detector._cross_verify_ocr_floor_sequence(
+        ocr_lines_skip,
+        pdf_path=tmp_path / "dummy.pdf",
+        png_path=tmp_path / "dummy.png",
+        page_info=page_info,
+        bounds=(20.0, 20.0, 1200.0, 800.0),
+        datum_clusters=datum_clusters,
+        y_match_tol=30.0,
+    )
+    assert [ln["text"] for ln in verified_skip] == ["2F +3.65", "3F +6.85", "5F +10.05"]
+
+
+def test_extract_floor_ordinal_excludes_basement_and_mezzanine_labels():
+    """Cycle 2 fix 1: basement and mezzanine labels must not return positive above-ground ordinals."""
+    for label in (
+        "1ST BASEMENT",
+        "2ND BASEMENT",
+        "SUB-BASEMENT 1F",
+        "1ST MEZZANINE",
+        "2F MEZZANINE",
+        "MEZZANINE 2F",
+        "2F MEZZ",
+        "MZ 2F",
+    ):
+        assert detector._extract_floor_ordinal(label) is None
+    assert detector._extract_floor_ordinal("GF +0.45") == 1
+    assert detector._extract_floor_ordinal("2F +3.65") == 2
+    assert detector._extract_floor_ordinal("3RD FLOOR") == 3
+
+
+def test_cross_verify_skips_dead_end_zero_dep_for_isolated_numbered_datum(tmp_path, monkeypatch):
+    """Cycle 2 fix 2: isolated 3F/5F/8F with no numbered neighbors must not trigger a dead-end zero-dep render."""
+    page_info = detector.PageInfo(
+        page_number=1,
+        width_pt=600.0,
+        height_pt=400.0,
+        width_px=1250,
+        height_px=833,
+        dpi=150,
+        classification="vector",
+        image_filename="dummy.png",
+        skew_deg=0.0,
+    )
+    datum_clusters = [
+        {"coord": 400.0, "span": 800.0, "covered": 700.0},
+        {"coord": 250.0, "span": 800.0, "covered": 700.0},
+    ]
+    ocr_lines = [
+        {"text": "5F +6.85", "upper": "5F +6.85", "cx": 120.0, "cy": 392.0, "confidence": 0.85},
+        {"text": "RB +9.65", "upper": "RB +9.65", "cx": 120.0, "cy": 242.0, "confidence": 0.90},
+    ]
+
+    called = {"count": 0}
+
+    def _fail_if_called(*args, **kwargs):
+        called["count"] += 1
+        return []
+
+    monkeypatch.setattr(detector, "_recognize_datum_strips_zero_dep", _fail_if_called)
+    out = detector._cross_verify_ocr_floor_sequence(
+        ocr_lines,
+        pdf_path=tmp_path / "dummy.pdf",
+        png_path=tmp_path / "dummy.png",
+        page_info=page_info,
+        bounds=(20.0, 20.0, 1200.0, 800.0),
+        datum_clusters=datum_clusters,
+        y_match_tol=30.0,
+    )
+    assert called["count"] == 0
+    assert [ln["text"] for ln in out] == ["5F +6.85", "RB +9.65"]
+
+
+def test_dedupe_ocr_lines_and_iou_handle_explicit_none_bbox_and_confidence():
+    """Cycle 2 fix 3: explicit None values for confidence or bbox coordinates must not raise TypeError."""
+    a = {"text": "5F +6.85", "upper": "5F +6.85", "x0": None, "y0": None, "x1": None, "y1": None, "cx": 100.0, "cy": 500.0, "confidence": None}
+    b = {"text": "3F +6.85", "upper": "3F +6.85", "x0": 60.0, "y0": 492.0, "x1": 140.0, "y1": 508.0, "cx": 102.0, "cy": 501.0, "confidence": 0.90}
+    assert detector._ocr_box_iou(a, b) == 0.0
+    deduped = detector._dedupe_ocr_lines([a, b])
+    assert len(deduped) == 1
+    assert deduped[0]["text"] == "3F +6.85"
+
+
+def test_dedupe_ocr_lines_prefers_valid_datum_label_over_higher_confidence_fragment():
+    """Valid datum label must not be suppressed by a higher-confidence numeric fragment in the same box."""
+    fragment = {
+        "text": "+6.85",
+        "upper": "+6.85",
+        "x0": 80.0,
+        "y0": 492.0,
+        "x1": 160.0,
+        "y1": 508.0,
+        "cx": 120.0,
+        "cy": 500.0,
+        "confidence": 0.94,
+    }
+    valid_label = {
+        "text": "3F +6.85",
+        "upper": "3F +6.85",
+        "x0": 78.0,
+        "y0": 491.0,
+        "x1": 162.0,
+        "y1": 509.0,
+        "cx": 120.0,
+        "cy": 500.0,
+        "confidence": 0.89,
+    }
+    deduped = detector._dedupe_ocr_lines([fragment, valid_label])
+    assert len(deduped) == 1
+    assert deduped[0]["text"] == "3F +6.85"
+
+
+def test_tesseract_misread_5f_on_3f_end_to_end_monotonicity_recovers_3f(tmp_path, monkeypatch):
+    """
+    Windows-safe end-to-end NEW-ENG-01 regression: mocked pytesseract returns syntactically valid
+    '5F +6.85' for the 3F strip, exercising extract-levels -> _tesseract_read_cluster ->
+    _cross_verify_ocr_floor_sequence -> zero-dep Hershey fallback to recover ['GF', '2F', '3F', 'RB'].
+    """
+    import sys
+    import types
+
+    monkeypatch.setattr(storage, "DATA_DIR", tmp_path / "projects")
+    orig_prepare = detector._prepare_tesseract_cluster_image
+    last_cluster_text = {"val": ""}
+
+    def _spy_prepare(clean_bin, cluster_boxes, dilate_px=0):
+        txt, _sc = detector._decode_glyph_strip_row(cluster_boxes, clean_bin)
+        last_cluster_text["val"] = txt.upper()
+        return orig_prepare(clean_bin, cluster_boxes, dilate_px=dilate_px)
+
+    monkeypatch.setattr(detector, "_prepare_tesseract_cluster_image", _spy_prepare)
+
+    class _FakeOutput:
+        DICT = "dict"
+
+    def _fake_image_to_data(img, config="", output_type=None):
+        val = last_cluster_text["val"]
+        mapping = {
+            "NGL": ["NGL", "+0.00"],
+            "GF": ["GF", "+0.45"],
+            "2F": ["2F", "+3.65"],
+            "3F": ["5F", "+6.85"],  # syntactically valid Tesseract 5.3.0 misread on 3F
+            "RB": ["RB", "+9.65"],
+            "APEX": ["APEX", "+11.25"],
+        }
+        for prefix, tokens in mapping.items():
+            if val.startswith(prefix):
+                n = len(tokens)
+                return {
+                    "text": tokens,
+                    "conf": ["91"] * n,
+                    "block_num": [1] * n,
+                    "par_num": [1] * n,
+                    "line_num": [1] * n,
+                    "left": [20 + 40 * i for i in range(n)],
+                    "top": [20] * n,
+                    "width": [30] * n,
+                    "height": [24] * n,
+                }
+        return {"text": [""], "conf": ["-1"], "block_num": [1], "par_num": [1], "line_num": [1], "left": [0], "top": [0], "width": [0], "height": [0]}
+
+    fake_pt = types.ModuleType("pytesseract")
+    fake_pt.Output = _FakeOutput
+    fake_pt.get_tesseract_version = lambda: "5.3.0"
+    fake_pt.image_to_data = _fake_image_to_data
+    monkeypatch.setitem(sys.modules, "pytesseract", fake_pt)
+
+    pid = "ELEV-ENG13-5F-MISREAD"
+    pdf_bytes = _build_dual_elevation_a5_shx_pdf(selectable_gf_only=False)
+    with TestClient(app) as client:
+        assert client.post("/api/projects", json=_make_sample_project(pid)).status_code == 200
+        up = client.post(
+            f"/api/projects/{pid}/pdf-imports",
+            files={"file": ("a5_5f_misread.pdf", pdf_bytes, "application/pdf")},
+        )
+        assert up.status_code == 200, up.text
+        doc_id = up.json()["doc_id"]
+        ex = client.post(f"/api/projects/{pid}/pdf-imports/{doc_id}/pages/1/extract-levels")
+        assert ex.status_code == 200, ex.text
+        body = ex.json()
+        assert body["levels_detected"] == 4
+        lvls = sorted(body["document"]["detected_levels"], key=lambda l: l["elevation_m"])
+        assert [l["name"].upper() for l in lvls] == ["GF", "2F", "3F", "RB"]
+        assert [round(l["elevation_m"], 2) for l in lvls] == [0.0, 3.2, 6.4, 9.2]

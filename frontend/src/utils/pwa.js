@@ -2,13 +2,40 @@ import { useCallback, useEffect, useState } from "react";
 
 let waitingWorker = null;
 let applyingUpdate = false;
+let controllerChanged = false;
+let passiveControllerListenerBound = false;
 const swUpdateListeners = new Set();
+
+function getSwUpdateState() {
+  return {
+    updateAvailable: Boolean(waitingWorker) || controllerChanged,
+    controllerChanged,
+  };
+}
 
 function notifySwUpdate(worker) {
   waitingWorker = worker || null;
+  const nextState = getSwUpdateState();
   for (const listener of swUpdateListeners) {
-    listener(Boolean(waitingWorker));
+    listener(nextState);
   }
+}
+
+function bindPassiveControllerChangeListener() {
+  if (passiveControllerListenerBound) return;
+  if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+  passiveControllerListenerBound = true;
+
+  let hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController) {
+      hadController = true;
+      return;
+    }
+    if (applyingUpdate) return;
+    controllerChanged = true;
+    notifySwUpdate(null);
+  });
 }
 
 /**
@@ -19,6 +46,8 @@ function notifySwUpdate(worker) {
 export function registerServiceWorker() {
   if (!import.meta.env.PROD) return;
   if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+
+  bindPassiveControllerChangeListener();
 
   window.addEventListener("load", () => {
     navigator.serviceWorker
@@ -47,41 +76,23 @@ export function registerServiceWorker() {
  * Subscribes to waiting service worker updates and triggers a user-initiated refresh.
  */
 export function useSwUpdate() {
-  const [updateAvailable, setUpdateAvailable] = useState(Boolean(waitingWorker));
+  const [swState, setSwState] = useState(getSwUpdateState);
 
   useEffect(() => {
-    swUpdateListeners.add(setUpdateAvailable);
-    setUpdateAvailable(Boolean(waitingWorker));
+    bindPassiveControllerChangeListener();
+    swUpdateListeners.add(setSwState);
+    setSwState(getSwUpdateState());
 
-    let hadController =
-      typeof window !== "undefined" && "serviceWorker" in navigator
-        ? Boolean(navigator.serviceWorker.controller)
-        : false;
-
-    function onPassiveControllerChange() {
-      if (!hadController) {
-        hadController = true;
-        return;
-      }
-      if (applyingUpdate) return;
-      waitingWorker = null;
-      setUpdateAvailable(true);
-    }
-
-    if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-      navigator.serviceWorker.addEventListener("controllerchange", onPassiveControllerChange);
-    }
     return () => {
-      swUpdateListeners.delete(setUpdateAvailable);
-      if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-        navigator.serviceWorker.removeEventListener("controllerchange", onPassiveControllerChange);
-      }
+      swUpdateListeners.delete(setSwState);
     };
   }, []);
 
   const applyUpdate = useCallback(() => {
     if (!waitingWorker || typeof window === "undefined" || !("serviceWorker" in navigator)) {
-      window.location.reload();
+      if (typeof window !== "undefined") {
+        window.location.reload();
+      }
       return;
     }
     let reloaded = false;
@@ -92,10 +103,24 @@ export function useSwUpdate() {
     };
     applyingUpdate = true;
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange, { once: true });
-    waitingWorker.postMessage({ type: "SKIP_WAITING" });
+    try {
+      waitingWorker.postMessage({ type: "SKIP_WAITING" });
+    } catch {
+      applyingUpdate = false;
+      waitingWorker = null;
+      navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
+      notifySwUpdate();
+      if (typeof window !== "undefined") {
+        window.location.reload();
+      }
+    }
   }, []);
 
-  return { updateAvailable, applyUpdate };
+  return {
+    updateAvailable: swState.updateAvailable,
+    controllerChanged: swState.controllerChanged,
+    applyUpdate,
+  };
 }
 
 /**

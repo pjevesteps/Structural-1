@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 from datetime import datetime, timezone
 import io
+import logging
 import math
 import re
 
@@ -19,6 +20,8 @@ from ..models import (
     ReportState,
 )
 from ..profile import EngineerProfile, load_engineer_profile, resolve_signatory
+
+logger = logging.getLogger(__name__)
 
 REGIONAL_COST_PRESETS: dict[str, dict] = {
     "car_baguio": {
@@ -647,6 +650,13 @@ def compute_bom_summary(
                 if "wall" not in src or src.startswith("chb_wall_"):
                     continue
                 if bl.member_id in explicit_chb_member_ids:
+                    if src not in ("ext_chb_wall", "int_chb_wall"):
+                        logger.warning(
+                            "Skipping BOM wall load source=%r on member_id=%s because an explicit "
+                            "chb_wall_* load already covers this member (anti-double-count).",
+                            bl.source,
+                            bl.member_id,
+                        )
                     continue
                 mem = member_by_id.get(bl.member_id)
                 if mem is None or mem.length_m <= 0.0:

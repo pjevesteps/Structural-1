@@ -3727,6 +3727,92 @@ def _is_relevant_datum_ocr_text(text: str) -> bool:
     return bool(_is_valid_datum_label_text(txt) or _is_clean_numeric_elevation_token(txt))
 
 
+_MAX_PARTIAL_OCR_UNMATCHED_DATUMS = 12
+_SHX_Z_FLOOR_CONFUSION_RE = re.compile(r"\bZ\s*F(?:L|LR)?\b", re.IGNORECASE)
+_NUMBERED_FLOOR_ORDINAL_RE = re.compile(
+    r"\b(\d{1,2})\s*(?:F\b|FL\b|FLR\b|(?:ST|ND|RD|TH)\b(?:\s*(?:F|FL|FLR|FLOOR)\b)?)"
+    r"|\b(?:FLOOR|LEVEL|LVL)\s*(\d{1,2})\b",
+    re.IGNORECASE,
+)
+_WORD_FLOOR_ORDINALS: dict[str, int] = {
+    "GROUND": 1,
+    "FIRST": 1,
+    "SECOND": 2,
+    "THIRD": 3,
+    "FOURTH": 4,
+    "FIFTH": 5,
+    "SIXTH": 6,
+    "SEVENTH": 7,
+    "EIGHTH": 8,
+    "NINTH": 9,
+    "TENTH": 10,
+}
+
+
+def _extract_floor_ordinal(text: str) -> int | None:
+    """Extract 1-based vertical floor ordinal (GF/1F=1, 2F=2, 3F=3, ...) or None for non-numbered levels."""
+    upper = re.sub(r"\s+", " ", str(text or "")).strip().upper()
+    if not upper or _is_excluded_non_floor_datum(upper):
+        return None
+    if re.search(r"\b(?:BASEMENT|SUB-?BASEMENT|MEZZANINE|MEZZ|MZ)\b", upper):
+        return None
+    if re.search(r"\b(?:GF|GFL|GROUND\s*(?:FLOOR|FLR|FL|LEVEL)?)\b", upper):
+        return 1
+    m = _NUMBERED_FLOOR_ORDINAL_RE.search(upper)
+    if m:
+        raw = m.group(1) or m.group(2)
+        if raw is not None:
+            val = int(raw)
+            if 1 <= val <= 99:
+                return val
+    for word, val in _WORD_FLOOR_ORDINALS.items():
+        if re.search(rf"\b{word}\s+(?:FLOOR|FLR|FL|LEVEL)\b", upper):
+            return val
+    return None
+
+
+def _floor_monotonicity_score(ordinal: int | None, prev_ord: int | None, next_ord: int | None) -> int:
+    """Score how well a floor ordinal fits its adjacent lower (prev_ord) and upper (next_ord) floors."""
+    if ordinal is None:
+        return -3
+    score = 0
+    if prev_ord is not None:
+        if ordinal == prev_ord + 1:
+            score += 2
+        elif ordinal > prev_ord:
+            score += 1
+        else:
+            score -= 2
+    if next_ord is not None:
+        if next_ord == ordinal + 1:
+            score += 2
+        elif next_ord > ordinal:
+            score += 1
+        else:
+            score -= 2
+    return score
+
+
+def _datum_match_tolerance(
+    coord: float,
+    sorted_datum_coords: list[float],
+    y_match_tol: float | None = None,
+    *,
+    max_tol: float | None = 30.0,
+) -> float:
+    """
+    Compute sheet-scaled vertical matching tolerance for a datum line, clamped by
+    0.45 * min_adj_spacing so tightly spaced datums never mask adjacent unmatched datums.
+    """
+    base_tol = float(y_match_tol) if y_match_tol is not None else (float(max_tol) if max_tol is not None else 30.0)
+    if max_tol is not None:
+        base_tol = min(base_tol, float(max_tol))
+    adj_spacings = [abs(c - coord) for c in sorted_datum_coords if abs(c - coord) > 1.0]
+    if adj_spacings:
+        base_tol = min(base_tol, 0.45 * min(adj_spacings))
+    return max(4.0, base_tol)
+
+
 def _build_datum_strip_specs(
     page_info: PageInfo,
     bounds: tuple[float, float, float, float],
@@ -3913,22 +3999,69 @@ def _prepare_tesseract_cluster_image(
     )
 
 
+def _safe_float(mapping: dict, key: str, default: float) -> float:
+    val = mapping.get(key)
+    return float(val) if val is not None else default
+
+
+def _ocr_box_iou(a: dict, b: dict) -> float:
+    ax0 = _safe_float(a, "x0", 0.0)
+    ay0 = _safe_float(a, "y0", 0.0)
+    ax1 = _safe_float(a, "x1", 0.0)
+    ay1 = _safe_float(a, "y1", 0.0)
+    bx0 = _safe_float(b, "x0", 0.0)
+    by0 = _safe_float(b, "y0", 0.0)
+    bx1 = _safe_float(b, "x1", 0.0)
+    by1 = _safe_float(b, "y1", 0.0)
+    if ax1 <= ax0 or ay1 <= ay0 or bx1 <= bx0 or by1 <= by0:
+        return 0.0
+    ix0 = max(ax0, bx0)
+    iy0 = max(ay0, by0)
+    ix1 = min(ax1, bx1)
+    iy1 = min(ay1, by1)
+    if ix1 <= ix0 or iy1 <= iy0:
+        return 0.0
+    inter = (ix1 - ix0) * (iy1 - iy0)
+    union = (ax1 - ax0) * (ay1 - ay0) + (bx1 - bx0) * (by1 - by0) - inter
+    return (inter / union) if union > 0.0 else 0.0
+
+
 def _dedupe_ocr_lines(lines: list[dict]) -> list[dict]:
-    """Deduplicate overlapping OCR detections from adjacent horizontal bands."""
-    deduped: list[dict] = []
-    for item in lines:
-        txt_key = re.sub(r"\s+", " ", str(item.get("upper", ""))).strip()
-        cx = float(item.get("cx", 0.0))
-        cy = float(item.get("cy", 0.0))
-        dup = False
-        for existing in deduped:
-            ex_key = re.sub(r"\s+", " ", str(existing.get("upper", ""))).strip()
-            if ex_key == txt_key and abs(float(existing["cx"]) - cx) <= 28.0 and abs(float(existing["cy"]) - cy) <= 16.0:
-                dup = True
+    """
+    Deduplicate overlapping OCR detections from adjacent horizontal bands,
+    spatially suppressing lower-confidence conflicting reads by IoU or center proximity.
+    """
+    if len(lines) <= 1:
+        return list(lines)
+
+    ranked = sorted(
+        enumerate(lines),
+        key=lambda pair: (
+            0 if _is_valid_datum_label_text(str(pair[1].get("upper", pair[1].get("text", "")))) else 1,
+            -_safe_float(pair[1], "confidence", 0.5),
+            pair[0],
+        ),
+    )
+    kept: list[tuple[int, dict]] = []
+    for orig_idx, item in ranked:
+        txt_key = re.sub(r"\s+", " ", str(item.get("upper", item.get("text", "")))).strip().upper()
+        cx = _safe_float(item, "cx", 0.0)
+        cy = _safe_float(item, "cy", 0.0)
+        suppressed = False
+        for _ex_idx, existing in kept:
+            ex_key = re.sub(r"\s+", " ", str(existing.get("upper", existing.get("text", "")))).strip().upper()
+            dx = abs(_safe_float(existing, "cx", 0.0) - cx)
+            dy = abs(_safe_float(existing, "cy", 0.0) - cy)
+            if ex_key == txt_key and dx <= 28.0 and dy <= 16.0:
+                suppressed = True
                 break
-        if not dup:
-            deduped.append(item)
-    return deduped
+            if _ocr_box_iou(existing, item) >= 0.35 or (dx <= 18.0 and dy <= 12.0):
+                suppressed = True
+                break
+        if not suppressed:
+            kept.append((orig_idx, item))
+    kept.sort(key=lambda pair: pair[0])
+    return [item for _idx, item in kept]
 
 
 def _recognize_datum_strips_zero_dep(
@@ -4023,6 +4156,7 @@ def _recognize_datum_strips_zero_dep(
                         "y1": ry_max,
                         "cx": 0.5 * (rx_min + rx_max),
                         "cy": 0.5 * (ry_min + ry_max),
+                        "confidence": float(mean_score),
                         "source": "ocr",
                     }
                 )
@@ -4032,6 +4166,141 @@ def _recognize_datum_strips_zero_dep(
     return _dedupe_ocr_lines(results)
 
 
+def _cross_verify_ocr_floor_sequence(
+    ocr_lines: list[dict],
+    *,
+    pdf_path: Path,
+    png_path: Path,
+    page_info: PageInfo,
+    bounds: tuple[float, float, float, float],
+    datum_clusters: list[dict],
+    y_match_tol: float | None = None,
+    context_lines: list[dict] | None = None,
+) -> list[dict]:
+    """
+    Vertical-sequence monotonicity check on OCR-decoded floor labels.
+    Whenever a numbered floor label skips an index relative to adjacent datums
+    (e.g. 2F -> 5F -> RB) or hits known SHX digit confusions (3<->5, 3<->8, 2<->Z),
+    cross-verify that datum strip with _recognize_datum_strips_zero_dep() and prefer
+    the monotonic label.
+    """
+    if not ocr_lines or not datum_clusters:
+        return ocr_lines
+
+    entries: list[dict] = []
+    for idx, ln in enumerate(ocr_lines):
+        upper = str(ln.get("upper", ln.get("text", ""))).upper()
+        if _is_structural_floor_label(upper) or _SHX_Z_FLOOR_CONFUSION_RE.search(upper):
+            entries.append({"line": ln, "is_ocr": True, "ocr_idx": idx})
+
+    if context_lines:
+        for cln in context_lines:
+            upper = str(cln.get("upper", cln.get("text", ""))).upper()
+            if not _is_structural_floor_label(upper):
+                continue
+            cx = float(cln.get("cx", 0.0))
+            cy = float(cln.get("cy", 0.0))
+            if any(
+                abs(float(e["line"].get("cx", 0.0)) - cx) <= 28.0
+                and abs(float(e["line"].get("cy", 0.0)) - cy) <= 16.0
+                for e in entries
+            ):
+                continue
+            entries.append({"line": cln, "is_ocr": False, "ocr_idx": -1})
+
+    if not entries:
+        return ocr_lines
+
+    bw = max(float(bounds[2]) - float(bounds[0]), 1.0)
+    col_gap = max(80.0, bw * 0.15)
+    entries.sort(key=lambda e: float(e["line"].get("cx", 0.0)))
+    columns: list[list[dict]] = [[entries[0]]]
+    for e in entries[1:]:
+        if float(e["line"].get("cx", 0.0)) - float(columns[-1][-1]["line"].get("cx", 0.0)) > col_gap:
+            columns.append([e])
+        else:
+            columns[-1].append(e)
+
+    datum_coords = [float(cl["coord"]) for cl in datum_clusters]
+    near_datum_tol = max(35.0, float(y_match_tol) if y_match_tol is not None else 35.0)
+    suspects: list[tuple[int, dict, int | None, int | None, int | None, bool]] = []
+    suspect_coords: set[float] = set()
+
+    for col in columns:
+        col.sort(key=lambda e: -float(e["line"].get("cy", 0.0)))
+        ordinals = [_extract_floor_ordinal(str(e["line"].get("upper", e["line"].get("text", "")))) for e in col]
+        for i, e in enumerate(col):
+            if not e["is_ocr"]:
+                continue
+            ln = e["line"]
+            upper = str(ln.get("upper", ln.get("text", ""))).upper()
+            ord_i = ordinals[i]
+            prev_ord = next((ordinals[j] for j in range(i - 1, -1, -1) if ordinals[j] is not None), None)
+            next_ord = next((ordinals[j] for j in range(i + 1, len(col)) if ordinals[j] is not None), None)
+            has_z_confusion = bool(_SHX_Z_FLOOR_CONFUSION_RE.search(upper))
+            has_skip_or_inv = (ord_i is not None) and (
+                (prev_ord is not None and ord_i != prev_ord + 1)
+                or (next_ord is not None and next_ord != ord_i + 1)
+            )
+            if not (has_z_confusion or has_skip_or_inv):
+                continue
+            cy = float(ln.get("cy", 0.0))
+            nearest_dy = min(datum_coords, key=lambda dy: abs(dy - cy))
+            if abs(nearest_dy - cy) <= near_datum_tol:
+                suspect_coords.add(nearest_dy)
+                suspects.append((e["ocr_idx"], ln, ord_i, prev_ord, next_ord, has_z_confusion))
+
+    if not suspect_coords:
+        return ocr_lines
+
+    zero_dep_lines = _recognize_datum_strips_zero_dep(
+        pdf_path,
+        png_path,
+        page_info,
+        bounds,
+        datum_clusters,
+        target_coords=suspect_coords,
+    )
+    if not zero_dep_lines:
+        return ocr_lines
+
+    updated = list(ocr_lines)
+    changed = False
+    for ocr_idx, ln, ord_i, prev_ord, next_ord, has_z_confusion in suspects:
+        cx = float(ln.get("cx", 0.0))
+        cy = float(ln.get("cy", 0.0))
+        zd_matches = [
+            zd
+            for zd in zero_dep_lines
+            if _is_structural_floor_label(str(zd.get("upper", zd.get("text", ""))).upper())
+            and abs(float(zd.get("cy", 0.0)) - cy) <= 24.0
+            and abs(float(zd.get("cx", 0.0)) - cx) <= 60.0
+        ]
+        if not zd_matches:
+            continue
+        zd_matches.sort(key=lambda zd: (abs(float(zd.get("cx", 0.0)) - cx) + abs(float(zd.get("cy", 0.0)) - cy)))
+        zd = zd_matches[0]
+        zd_ord = _extract_floor_ordinal(str(zd.get("upper", zd.get("text", ""))))
+        prefer_zd = False
+        if has_z_confusion and zd_ord == 2:
+            prefer_zd = True
+        elif zd_ord is not None and zd_ord != ord_i:
+            cur_score = _floor_monotonicity_score(ord_i, prev_ord, next_ord)
+            zd_score = _floor_monotonicity_score(zd_ord, prev_ord, next_ord)
+            if zd_score > cur_score:
+                prefer_zd = True
+        if prefer_zd:
+            replacement = dict(zd)
+            replacement["confidence"] = max(
+                _safe_float(zd, "confidence", 0.5),
+                _safe_float(ln, "confidence", 0.5) + 0.05,
+            )
+            updated[ocr_idx] = replacement
+            changed = True
+
+    return _dedupe_ocr_lines(updated) if changed else ocr_lines
+
+
 def _run_optional_ocr_on_crop(
     pdf_path: Path,
     png_path: Path,
@@ -4039,6 +4308,8 @@ def _run_optional_ocr_on_crop(
     bounds: tuple[float, float, float, float],
     datum_clusters: list[dict] | None = None,
     target_coords: set[float] | None = None,
+    y_match_tol: float | None = None,
+    context_lines: list[dict] | None = None,
 ) -> list[dict]:
     """
     Tiered high-DPI OCR fallback for stroked AutoCAD SHX / raster elevation text.
@@ -4153,6 +4424,7 @@ def _run_optional_ocr_on_crop(
                                 "y1": y1,
                                 "cx": 0.5 * (x0 + x1),
                                 "cy": 0.5 * (y0 + y1),
+                                "confidence": float(_score),
                                 "source": "ocr",
                             }
                         )
@@ -4167,7 +4439,7 @@ def _run_optional_ocr_on_crop(
                 pytesseract.get_tesseract_version()
                 used_external_ocr = True
 
-                def _tesseract_read_cluster(clean_bin_img: np.ndarray, cluster_boxes: list[dict]) -> str:
+                def _tesseract_read_cluster(clean_bin_img: np.ndarray, cluster_boxes: list[dict]) -> tuple[str, float]:
                     for dilate_px, cfg in (
                         (0, "--oem 3 --psm 7"),
                         (0, "--oem 3 --psm 6"),
@@ -4177,15 +4449,27 @@ def _run_optional_ocr_on_crop(
                         if prep is None:
                             continue
                         data = pytesseract.image_to_data(prep, config=cfg, output_type=pytesseract.Output.DICT)
-                        words = [
-                            str(t).strip()
-                            for t in data.get("text", [])
-                            if str(t).strip()
-                        ]
+                        raw_texts = data.get("text", [])
+                        raw_confs = data.get("conf", [])
+                        words: list[str] = []
+                        confs: list[float] = []
+                        for idx_w, t in enumerate(raw_texts):
+                            tok = str(t).strip()
+                            if not tok:
+                                continue
+                            words.append(tok)
+                            if idx_w < len(raw_confs):
+                                try:
+                                    c_val = float(raw_confs[idx_w])
+                                    if c_val >= 0.0:
+                                        confs.append(min(1.0, c_val / 100.0))
+                                except (TypeError, ValueError):
+                                    pass
                         candidate_txt = re.sub(r"\s+", " ", " ".join(words)).strip()
                         if _is_valid_datum_label_text(candidate_txt) or _is_clean_numeric_elevation_token(candidate_txt):
-                            return candidate_txt
-                    return ""
+                            mean_conf = (sum(confs) / len(confs)) if confs else 0.85
+                            return candidate_txt, float(mean_conf)
+                    return "", 0.0
 
                 for sx0, sy0, sx1, sy1, dy in crop_specs:
                     crop_img, ox_s, oy_s = _render_box(sx0, sy0, sx1, sy1)
@@ -4200,11 +4484,12 @@ def _run_optional_ocr_on_crop(
                         strip_dy = (dy - sy0) * oy_s
                         clean_bin, text_clusters = _extract_isolated_text_clusters_from_strip(strip_gray, strip_dy)
                         for cluster_boxes in text_clusters:
-                            decoded_txt = _tesseract_read_cluster(clean_bin, cluster_boxes)
+                            decoded_txt, decoded_conf = _tesseract_read_cluster(clean_bin, cluster_boxes)
                             if not decoded_txt:
                                 fallback_txt, mean_sc = _decode_glyph_strip_row(cluster_boxes, clean_bin)
                                 if fallback_txt and mean_sc >= 0.48 and _is_relevant_datum_ocr_text(fallback_txt):
                                     decoded_txt = fallback_txt
+                                    decoded_conf = float(mean_sc)
                             if not decoded_txt:
                                 continue
                             rx_min = sx0 + min(b["x"] for b in cluster_boxes) / ox_s
@@ -4222,6 +4507,7 @@ def _run_optional_ocr_on_crop(
                                     "y1": ry_max,
                                     "cx": 0.5 * (rx_min + rx_max),
                                     "cy": 0.5 * (ry_min + ry_max),
+                                    "confidence": float(decoded_conf),
                                     "source": "ocr",
                                 }
                             )
@@ -4287,12 +4573,14 @@ def _run_optional_ocr_on_crop(
                 target_coords=target_coords,
             )
             return _dedupe_ocr_lines([*ocr_lines, *zero_dep_lines])
+        sorted_datum_coords = sorted({float(cl["coord"]) for cl in datum_clusters})
         unmatched_coords = {
             float(cl["coord"])
             for cl in datum_clusters
             if (target_coords is None or any(abs(float(cl["coord"]) - tc) <= 1.0 for tc in target_coords))
             and not any(
-                abs(float(ln["cy"]) - float(cl["coord"])) <= 30.0
+                abs(float(ln["cy"]) - float(cl["coord"]))
+                <= _datum_match_tolerance(float(cl["coord"]), sorted_datum_coords, y_match_tol, max_tol=30.0)
                 and _is_valid_datum_label_text(ln["text"])
                 for ln in ocr_lines
             )
@@ -4308,6 +4596,19 @@ def _run_optional_ocr_on_crop(
             )
             if extra_lines:
                 ocr_lines = _dedupe_ocr_lines([*ocr_lines, *extra_lines])
+
+        # Vertical-sequence monotonicity check (NEW-ENG-01): cross-verify suspicious OCR floor labels
+        # against the zero-dep Hershey recognizer when a floor skips an index or hits SHX digit confusions.
+        ocr_lines = _cross_verify_ocr_floor_sequence(
+            ocr_lines,
+            pdf_path=pdf_path,
+            png_path=png_path,
+            page_info=page_info,
+            bounds=bounds,
+            datum_clusters=datum_clusters,
+            y_match_tol=y_match_tol,
+            context_lines=context_lines,
+        )
 
     return ocr_lines
 
@@ -4991,7 +5292,7 @@ def extract_levels_from_elevation_or_section(
     y_match_tol = max(bh * (0.045 if region is not None else 0.032), 24.0 if region is not None else 28.0)
 
     # Trigger high-DPI datum-strip OCR / Hershey stroke fallback whenever selectable text yields
-    # 0 structural floor labels OR only partial matches while multiple horizontal datum lines remain unlabeled.
+    # 0 structural floor labels OR any detected datum cluster lacks a matched structural/excluded label.
     if not all_structural_lines:
         ocr_lines = _run_optional_ocr_on_crop(
             pdf_path,
@@ -4999,26 +5300,35 @@ def extract_levels_from_elevation_or_section(
             page_info,
             bounds,
             datum_clusters=datum_clusters,
+            y_match_tol=y_match_tol,
         )
         if ocr_lines:
             for ol in ocr_lines:
                 ol.setdefault("source", "ocr")
             text_lines.extend(ocr_lines)
             all_structural_lines = _tag_ceilings_and_structural(text_lines)
-    elif len(datum_clusters) >= 2 and len(all_structural_lines) < 2:
-        unmatched_coords = {
-            float(cl["coord"])
+    elif datum_clusters:
+        sorted_datum_coords = sorted({float(cl["coord"]) for cl in datum_clusters})
+        unmatched_clusters = [
+            cl
             for cl in datum_clusters
             if not any(
-                abs(float(t["cy"]) - float(cl["coord"])) <= y_match_tol
+                abs(float(t["cy"]) - float(cl["coord"]))
+                <= _datum_match_tolerance(float(cl["coord"]), sorted_datum_coords, y_match_tol, max_tol=None)
                 and (
                     _is_structural_floor_label(t["upper"])
                     or _is_excluded_non_floor_datum(t["upper"])
                 )
                 for t in text_lines
             )
-        }
-        if unmatched_coords:
+        ]
+        if unmatched_clusters:
+            if len(unmatched_clusters) > _MAX_PARTIAL_OCR_UNMATCHED_DATUMS:
+                unmatched_clusters.sort(
+                    key=lambda c: (-float(c.get("covered", c.get("span", 0.0))), -float(c.get("span", 0.0)))
+                )
+                unmatched_clusters = unmatched_clusters[:_MAX_PARTIAL_OCR_UNMATCHED_DATUMS]
+            unmatched_coords = {float(cl["coord"]) for cl in unmatched_clusters}
             ocr_lines = _run_optional_ocr_on_crop(
                 pdf_path,
                 png_path,
@@ -5026,6 +5336,8 @@ def extract_levels_from_elevation_or_section(
                 bounds,
                 datum_clusters=datum_clusters,
                 target_coords=unmatched_coords,
+                y_match_tol=y_match_tol,
+                context_lines=text_lines,
             )
             if ocr_lines:
                 for ol in ocr_lines:

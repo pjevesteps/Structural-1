@@ -9,7 +9,18 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from benchmarks.suite_100.runner import REPORT_JSON_PATH, REPORT_MD_PATH, run_benchmark_100
+import json
+import subprocess
+from types import SimpleNamespace
+
+from backend.app.models import ProjectState
+from backend.app.storage import _migrate_project_dict
+from benchmarks.suite_100.runner import (
+    REPORT_JSON_PATH,
+    REPORT_MD_PATH,
+    _get_git_provenance,
+    run_benchmark_100,
+)
 from benchmarks.suite_100.tier1_analytical import (
     _t1_09,
     _t1_13,
@@ -17,7 +28,12 @@ from benchmarks.suite_100.tier1_analytical import (
     run_tier1_suite,
 )
 from benchmarks.suite_100.tier3_staad import run_tier3_suite
-from scripts.export_staad_tier3_std import TIER3_DIR, TIER3_SPECS
+from scripts.export_staad_tier3_std import (
+    TIER3_DIR,
+    TIER3_SPECS,
+    _derive_ubc_accidental_torsion,
+    _should_strip_non_slab_diaphragms,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -120,3 +136,73 @@ def test_run_full_100_model_suite_and_generate_reports():
     md = REPORT_MD_PATH.read_text(encoding="utf-8")
     assert "ASEO v1.2.0 — 100-Model Structural V&V Benchmark Report" in md
     assert "Discrepancy & Pending Tracker Register" in md
+
+
+def test_tier3_diaphragm_strip_generalized_and_torsion_threshold():
+    """NEW-ENG-05: Diaphragm stripping uses structural geometry (not slugs) and Ax<=1.001 skips ACC override."""
+    stripped_slugs: list[str] = []
+    sample_proj: ProjectState | None = None
+    for spec in TIER3_SPECS:
+        raw = json.loads((TIER3_DIR / spec.slug / "aseo_model.json").read_text(encoding="utf-8"))
+        proj = ProjectState.model_validate(_migrate_project_dict(raw))
+        if _should_strip_non_slab_diaphragms(proj):
+            stripped_slugs.append(spec.slug)
+        if spec.slug == "09_torsional_ax_irregular_3f":
+            sample_proj = proj
+
+    assert stripped_slugs == ["13_setback_tower_5f", "14_hybrid_releases_cantilever_2f"]
+    assert sample_proj is not None
+
+    # Ax <= 1.001 -> None (preserves plain UBC LOAD X/Z ±1.0 for STAAD reference parity)
+    res_no_amp = SimpleNamespace(
+        torsional_ax_by_floor={"2F": {"ax_x": 1.0, "ax_z": 1.001}},
+        case_displacements_mm={},
+    )
+    assert _derive_ubc_accidental_torsion(sample_proj, analysis_results=res_no_amp) is None
+
+    # Ax > 1.001 -> explicit (0.05 * ax_x, 0.05 * ax_z, flip_z_sign)
+    res_amp = SimpleNamespace(
+        torsional_ax_by_floor={"2F": {"ax_x": 1.0, "ax_z": 1.216}},
+        case_displacements_mm={},
+    )
+    derived = _derive_ubc_accidental_torsion(sample_proj, analysis_results=res_amp)
+    assert derived == (0.05, 0.0608, False)
+
+
+def test_git_provenance_ignores_temp_files_but_flags_untracked_source(tmp_path: Path):
+    """NEW-ENG-06: _get_git_provenance ignores untracked runtime files (data/) but flags untracked source trees."""
+    def _git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True)
+
+    _git("init")
+    _git("config", "user.email", "test@example.com")
+    _git("config", "user.name", "Test")
+    tracked = tmp_path / "backend" / "app.py"
+    tracked.parent.mkdir(parents=True, exist_ok=True)
+    tracked.write_text("x = 1\n", encoding="utf-8")
+    _git("add", "backend/app.py")
+    _git("commit", "-m", "init")
+
+    sha, dirty = _get_git_provenance(repo_root=tmp_path)
+    assert sha and not dirty
+
+    # Untracked runtime file under data/ must NOT mark provenance dirty (preserves 6403e87)
+    audit_log = tmp_path / "data" / "audit_log.jsonl"
+    audit_log.parent.mkdir(parents=True, exist_ok=True)
+    audit_log.write_text("{}\n", encoding="utf-8")
+    _, dirty = _get_git_provenance(repo_root=tmp_path)
+    assert dirty is False
+
+    # Untracked source file under backend/ MUST mark provenance dirty
+    untracked_src = tmp_path / "backend" / "new_module.py"
+    untracked_src.write_text("y = 2\n", encoding="utf-8")
+    _, dirty = _get_git_provenance(repo_root=tmp_path)
+    assert dirty is True
+
+    # Removing untracked source restores clean; modifying tracked file flags dirty
+    untracked_src.unlink()
+    _, dirty = _get_git_provenance(repo_root=tmp_path)
+    assert dirty is False
+    tracked.write_text("x = 2\n", encoding="utf-8")
+    _, dirty = _get_git_provenance(repo_root=tmp_path)
+    assert dirty is True
