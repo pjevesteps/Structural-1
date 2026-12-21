@@ -12,6 +12,7 @@ import numpy as np
 import pymupdf
 
 from .inspector import (
+    clamp_render_dpi,
     deskew_image_array,
     estimate_raster_skew_deg_from_array,
     px_to_plan_m,
@@ -820,7 +821,8 @@ def _detect_dark_columns_raster_200dpi_numpy(
     doc = pymupdf.open(pdf_path)
     try:
         page = doc[page_info.page_number - 1]
-        pix = page.get_pixmap(dpi=int(fallback_dpi), colorspace=pymupdf.csGRAY)
+        safe_dpi = clamp_render_dpi(page.rect, int(fallback_dpi))
+        pix = page.get_pixmap(dpi=safe_dpi, colorspace=pymupdf.csGRAY)
         img200 = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width)
     finally:
         doc.close()
@@ -920,7 +922,8 @@ def _load_grayscale_image(
         doc = pymupdf.open(pdf_path)
         try:
             page = doc[page_info.page_number - 1]
-            pix = page.get_pixmap(dpi=page_info.dpi, colorspace=pymupdf.csGRAY)
+            safe_dpi = clamp_render_dpi(page.rect, int(page_info.dpi or 150))
+            pix = page.get_pixmap(dpi=safe_dpi, colorspace=pymupdf.csGRAY)
             arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width).copy()
             return arr
         finally:
@@ -4117,6 +4120,7 @@ def _recognize_datum_strips_zero_dep(
                     float(page.rect.y0) + y1 * pt_sy,
                 )
                 ocr_dpi = max(300, int(page_info.dpi or 150) * 2)
+                ocr_dpi = clamp_render_dpi(clip, ocr_dpi, max_mediabox_pt=None)
                 pix = page.get_pixmap(clip=clip, dpi=ocr_dpi, alpha=False)
                 arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
                 strip_gray = cv2.cvtColor(arr[:, :, :3], cv2.COLOR_RGB2GRAY) if pix.n >= 3 else arr[:, :, 0].copy()
@@ -4374,6 +4378,7 @@ def _run_optional_ocr_on_crop(
                 float(pdf_page_handle.rect.y0) + sy1 * sy,
             )
             ocr_dpi = max(300, int(page_info.dpi or 150) * 2)
+            ocr_dpi = clamp_render_dpi(clip, ocr_dpi, max_mediabox_pt=None)
             pix = pdf_page_handle.get_pixmap(clip=clip, dpi=ocr_dpi, alpha=False)
             arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
             return arr[:, :, :3].copy(), float(pix.width) / max(sx1 - sx0, 1.0), float(pix.height) / max(sy1 - sy0, 1.0)

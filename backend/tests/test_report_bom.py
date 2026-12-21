@@ -541,3 +541,16 @@ def test_bom_manual_wall_same_member_as_chb_wall_dedup_emits_warning(caplog):
         "manual_wall" in rec.message and str(b_shared.member_id) in rec.message
         for rec in caplog.records
     )
+
+
+def test_bom_cost_parameters_reject_extreme_unit_rates():
+    """P2: BomCostParameters unit rates enforce upper cap le=1e9 via Pydantic validation."""
+    from pydantic import ValidationError
+
+    ok = BomCostParameters(rate_concrete_php_m3=1e9)
+    assert ok.rate_concrete_php_m3 == 1e9
+    with pytest.raises(ValidationError):
+        BomCostParameters(rate_concrete_php_m3=2e9)
+    with pytest.raises(ValidationError):
+        BomCostParameters(rate_rebar_php_kg=1.5e9)
+

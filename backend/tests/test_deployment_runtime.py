@@ -342,3 +342,18 @@ def test_prelaunch_seo_social_robots_and_sitemap_assets():
 
     og_png = ROOT / "frontend" / "public" / "og-preview.png"
     assert og_png.is_file() and og_png.stat().st_size > 1000
+
+
+def test_spa_catch_all_supports_head_requests():
+    """P2: SPA catch-all supports HEAD so uptime monitors and scrapers get 200 instead of 405."""
+    from backend.app.main import FRONTEND_DIST
+
+    main_src = (ROOT / "backend" / "app" / "main.py").read_text(encoding="utf-8")
+    assert '@app.api_route("/{full_path:path}", methods=["GET", "HEAD"]' in main_src
+
+    if FRONTEND_DIST.is_dir():
+        with TestClient(app) as client:
+            for path in ("/", "/privacy", "/terms"):
+                resp = client.head(path)
+                assert resp.status_code == 200, f"HEAD {path} returned {resp.status_code}"
+

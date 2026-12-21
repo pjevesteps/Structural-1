@@ -625,6 +625,13 @@ def _rate_limit_settings() -> tuple[int, int]:
     return max_attempts, window_sec
 
 
+def _user_rate_limit_max() -> int:
+    try:
+        return max(1, int(os.getenv("LOGIN_USER_RATE_LIMIT_MAX", "15")))
+    except ValueError:
+        return 15
+
+
 def get_client_ip(request: Request) -> str:
     if _is_trusted_proxy(request):
         xff = (request.headers.get("x-forwarded-for") or "").strip()
@@ -637,45 +644,72 @@ def get_client_ip(request: Request) -> str:
     return "unknown"
 
 
-def check_login_rate_limit(client_ip: str, now: Optional[float] = None) -> tuple[bool, int]:
+def _check_bucket_locked(key: str, max_attempts: int, window_sec: int, ts: float, cutoff: float) -> int:
+    dq = _LOGIN_FAILURES.get(key)
+    if not dq:
+        return 0
+    while dq and dq[0] <= cutoff:
+        dq.popleft()
+    if not dq:
+        _LOGIN_FAILURES.pop(key, None)
+        return 0
+    if len(dq) >= max_attempts:
+        return max(1, int(dq[0] + window_sec - ts + 0.999))
+    return 0
+
+
+def check_login_rate_limit(
+    client_ip: str,
+    now: Optional[float] = None,
+    username: Optional[str] = None,
+) -> tuple[bool, int]:
     max_attempts, window_sec = _rate_limit_settings()
     ts = now if now is not None else time.monotonic()
     cutoff = ts - window_sec
     with _LOGIN_RATE_LOCK:
-        dq = _LOGIN_FAILURES.get(client_ip)
-        if not dq:
-            return True, 0
-        while dq and dq[0] <= cutoff:
-            dq.popleft()
-        if not dq:
-            _LOGIN_FAILURES.pop(client_ip, None)
-            return True, 0
-        if len(dq) >= max_attempts:
-            retry_after = max(1, int(dq[0] + window_sec - ts + 0.999))
+        retry_after = _check_bucket_locked(f"ip:{client_ip}", max_attempts, window_sec, ts, cutoff)
+        norm_user = normalize_username(username)
+        if norm_user:
+            user_retry = _check_bucket_locked(
+                f"user:{norm_user}", _user_rate_limit_max(), window_sec, ts, cutoff
+            )
+            retry_after = max(retry_after, user_retry)
+        if retry_after > 0:
             return False, retry_after
         return True, 0
 
 
-def record_login_failure(client_ip: str, now: Optional[float] = None) -> None:
+def _append_failure_bucket_locked(key: str, ts: float, cutoff: float) -> None:
+    if len(_LOGIN_FAILURES) > 10000:
+        stale_keys = [k for k, v in _LOGIN_FAILURES.items() if not v or v[-1] <= cutoff]
+        for k in stale_keys:
+            _LOGIN_FAILURES.pop(k, None)
+        if len(_LOGIN_FAILURES) > 10000:
+            _LOGIN_FAILURES.pop(next(iter(_LOGIN_FAILURES)), None)
+    dq = _LOGIN_FAILURES.setdefault(key, deque())
+    while dq and dq[0] <= cutoff:
+        dq.popleft()
+    dq.append(ts)
+
+
+def record_login_failure(
+    client_ip: str,
+    now: Optional[float] = None,
+    username: Optional[str] = None,
+) -> None:
     _, window_sec = _rate_limit_settings()
     ts = now if now is not None else time.monotonic()
     cutoff = ts - window_sec
     with _LOGIN_RATE_LOCK:
-        if len(_LOGIN_FAILURES) > 10000:
-            stale_keys = [k for k, v in _LOGIN_FAILURES.items() if not v or v[-1] <= cutoff]
-            for k in stale_keys:
-                _LOGIN_FAILURES.pop(k, None)
-            if len(_LOGIN_FAILURES) > 10000:
-                _LOGIN_FAILURES.pop(next(iter(_LOGIN_FAILURES)), None)
-        dq = _LOGIN_FAILURES.setdefault(client_ip, deque())
-        while dq and dq[0] <= cutoff:
-            dq.popleft()
-        dq.append(ts)
+        _append_failure_bucket_locked(f"ip:{client_ip}", ts, cutoff)
+        norm_user = normalize_username(username)
+        if norm_user:
+            _append_failure_bucket_locked(f"user:{norm_user}", ts, cutoff)
 
 
 def clear_login_failures(client_ip: str) -> None:
     with _LOGIN_RATE_LOCK:
-        _LOGIN_FAILURES.pop(client_ip, None)
+        _LOGIN_FAILURES.pop(f"ip:{client_ip}", None)
 
 
 def reset_login_rate_limiter() -> None:

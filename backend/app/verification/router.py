@@ -1,6 +1,9 @@
+import threading
+
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 
+from ..auth import is_auth_enabled, require_roles
 from .engine import (
     build_verification_pdf,
     get_verification_status,
@@ -8,6 +11,7 @@ from .engine import (
 )
 
 router = APIRouter(prefix="/api/verification", tags=["verification"])
+_VERIFICATION_RUN_LOCK = threading.Lock()
 
 
 from ..storage import verify_audit_log_integrity
@@ -28,10 +32,20 @@ def api_verification_status():
 @router.post("/run")
 def api_verification_run():
     """Execute the full independent V&V benchmark suite live and persist the result."""
-    latest = run_verification_suite(persist=True)
-    status = get_verification_status()
-    status["latest_run"] = latest
-    return status
+    if is_auth_enabled():
+        require_roles("admin")
+    if not _VERIFICATION_RUN_LOCK.acquire(blocking=False):
+        raise HTTPException(
+            status_code=409,
+            detail="A verification suite run is already in progress. Please retry shortly.",
+        )
+    try:
+        latest = run_verification_suite(persist=True)
+        status = get_verification_status()
+        status["latest_run"] = latest
+        return status
+    finally:
+        _VERIFICATION_RUN_LOCK.release()
 
 
 @router.get("/report/pdf")

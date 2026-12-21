@@ -1,3 +1,4 @@
+import math
 import os
 from math import hypot
 from pathlib import Path
@@ -19,6 +20,36 @@ from .schemas import (
 )
 
 MAX_PDF_SIZE_BYTES = 50 * 1024 * 1024  # 50 MB
+MAX_PDF_MEDIABOX_PT = 14400.0
+MAX_RENDER_DIM_PX = 8192
+MAX_RENDER_PIXELS = 40_000_000
+
+
+def clamp_render_dpi(
+    rect: pymupdf.Rect,
+    requested_dpi: int,
+    *,
+    max_dim_px: int = MAX_RENDER_DIM_PX,
+    max_pixels: int = MAX_RENDER_PIXELS,
+    max_mediabox_pt: float | None = MAX_PDF_MEDIABOX_PT,
+) -> int:
+    """
+    Guard PyMuPDF get_pixmap() against oversized MediaBox / raster OOM bombs.
+    Rejects pages whose largest dimension exceeds max_mediabox_pt (when enabled)
+    and clamps DPI so output stays within max_dim_px and max_pixels.
+    """
+    w_pt = max(float(getattr(rect, "width", 0.0)), 1.0)
+    h_pt = max(float(getattr(rect, "height", 0.0)), 1.0)
+    max_pt = max(w_pt, h_pt)
+    if max_mediabox_pt is not None and max_pt > float(max_mediabox_pt):
+        raise InvalidPdfError(
+            f"PDF page MediaBox ({w_pt:.0f} x {h_pt:.0f} pt) exceeds maximum allowed dimension "
+            f"({float(max_mediabox_pt):.0f} pt)."
+        )
+    dpi_cap_dim = (72.0 * float(max_dim_px)) / max_pt
+    dpi_cap_area = 72.0 * math.sqrt(float(max_pixels) / (w_pt * h_pt))
+    clamped = min(float(max(1, int(requested_dpi))), dpi_cap_dim, dpi_cap_area)
+    return max(1, int(math.floor(clamped)))
 
 def get_max_import_pages() -> int:
     try:
@@ -1257,7 +1288,8 @@ def inspect_and_render_pdf(
             classification, drawing_count, image_count, text_word_count, image_coverage = (
                 classify_page(page)
             )
-            pix = page.get_pixmap(dpi=dpi, alpha=False)
+            effective_dpi = clamp_render_dpi(page.rect, dpi)
+            pix = page.get_pixmap(dpi=effective_dpi, alpha=False)
             image_filename = f"page_{page_number:03d}.png"
             png_path = pages_dir / image_filename
             pix.save(str(png_path))
@@ -1309,7 +1341,7 @@ def inspect_and_render_pdf(
                     height_pt=round(float(page.rect.height), 3),
                     width_px=width_px,
                     height_px=height_px,
-                    dpi=dpi,
+                    dpi=effective_dpi,
                     classification=classification,
                     drawing_count=drawing_count,
                     image_count=image_count,

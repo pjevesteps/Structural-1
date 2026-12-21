@@ -961,7 +961,7 @@ class AnalysisDesignState(BaseModel):
     mat_foundation_design: MatFoundationDesign | None = None
     footing_coverage_ratio: float = 0.0
     footing_clashes: list[dict[str, Any]] = Field(default_factory=list)
-    pinned_design_views: list[dict[str, str]] = Field(default_factory=list)
+    pinned_design_views: list[dict[str, str]] = Field(default_factory=list, max_length=50)
     smrf_joint_checks: list[SmrfJointCheckResult] = Field(default_factory=list)
     retaining_wall_inputs: list[RetainingWallInput] = Field(default_factory=list)
     retaining_wall_designs: list[RetainingWallDesign] = Field(default_factory=list)
@@ -1015,12 +1015,12 @@ class BomCostParameters(BaseModel):
     rebar_waste_splice_pct: float = Field(default=12.0, ge=0.0, le=50.0)
     commercial_bar_length_m: Literal[6.0, 7.5, 9.0, 10.5, 12.0] = 6.0
     tie_wire_pct_of_rebar: float = Field(default=1.5, ge=0.0, le=10.0)
-    rate_concrete_php_m3: float = Field(default=6500.0, ge=0.0)
-    rate_rebar_php_kg: float = Field(default=52.0, ge=0.0)
-    rate_tie_wire_php_kg: float = Field(default=95.0, ge=0.0)
-    rate_formwork_php_m2: float = Field(default=650.0, ge=0.0)
-    rate_chb_wall_php_m2: float = Field(default=950.0, ge=0.0)
-    rate_structural_steel_php_kg: float = Field(default=95.0, ge=0.0)
+    rate_concrete_php_m3: float = Field(default=6500.0, ge=0.0, le=1e9)
+    rate_rebar_php_kg: float = Field(default=52.0, ge=0.0, le=1e9)
+    rate_tie_wire_php_kg: float = Field(default=95.0, ge=0.0, le=1e9)
+    rate_formwork_php_m2: float = Field(default=650.0, ge=0.0, le=1e9)
+    rate_chb_wall_php_m2: float = Field(default=950.0, ge=0.0, le=1e9)
+    rate_structural_steel_php_kg: float = Field(default=95.0, ge=0.0, le=1e9)
     labor_pct_of_materials: float = Field(default=35.0, ge=0.0, le=200.0)
     labor_concrete_pct: float | None = Field(default=None, ge=0.0, le=200.0)
     labor_rebar_pct: float | None = Field(default=None, ge=0.0, le=200.0)
@@ -1194,19 +1194,19 @@ class ProjectState(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     schema_version: int = Field(default=2, ge=1)
     project_info: ProjectInfo
-    levels: list[Level]
+    levels: list[Level] = Field(..., max_length=200)
     grids: Grids = Field(default_factory=Grids)
-    columns: list[Column]
-    beams: list[Beam] = Field(default_factory=list)
+    columns: list[Column] = Field(..., max_length=5000)
+    beams: list[Beam] = Field(default_factory=list, max_length=10000)
     openings: list[FloorOpening] = Field(default_factory=list)
-    chb_walls: list[ChbWallLine] = Field(default_factory=list)
+    chb_walls: list[ChbWallLine] = Field(default_factory=list, max_length=5000)
     structural_model: StructuralModelState = Field(default_factory=StructuralModelState)
     member_sizing: MemberSizingState = Field(default_factory=MemberSizingState)
     load_generation: LoadGenerationState = Field(default_factory=LoadGenerationState)
     analysis_design: AnalysisDesignState = Field(default_factory=AnalysisDesignState)
     reporting: ReportState = Field(default_factory=ReportState)
     cad_drawings: CadDrawingState = Field(default_factory=CadDrawingState)
-    revisions: list[ProjectRevisionSnapshot] = Field(default_factory=list)
+    revisions: list[ProjectRevisionSnapshot] = Field(default_factory=list, max_length=200)
     soil_investigation: SoilInvestigationParams = Field(default_factory=SoilInvestigationParams)
     foundation_system: Literal["isolated_combined", "mat_raft"] = "isolated_combined"
     merged_footing_groups: list[list[int]] = Field(default_factory=list)

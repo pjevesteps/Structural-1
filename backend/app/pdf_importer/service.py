@@ -675,8 +675,14 @@ def get_import(project_id: str, doc_id: str) -> ImportDocumentState:
 def get_page_image_path(project_id: str, doc_id: str, page_number: int) -> Path:
     state = get_import(project_id, doc_id)
     page = _get_page(state, page_number)
-    img_path = _pages_dir(project_id, doc_id) / page.image_filename
-    if not img_path.exists():
+    pages_dir = _pages_dir(project_id, doc_id).resolve()
+    raw_path = pages_dir / page.image_filename
+    if raw_path.is_symlink():
+        raise ValueError("Invalid page image path (symlinks are not permitted).")
+    img_path = raw_path.resolve()
+    if not img_path.is_relative_to(pages_dir):
+        raise ValueError("Page image path escapes project imports directory.")
+    if not img_path.is_file():
         raise FileNotFoundError(f"Rendered image missing for page {page_number}.")
     return img_path
 

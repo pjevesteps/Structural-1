@@ -252,7 +252,7 @@ def auth_login(payload: LoginRequest, request: Request):
     if not is_auth_enabled():
         return {"status": "ok", "username": None, "auth_enabled": False}
     client_ip = get_client_ip(request)
-    allowed, retry_after = check_login_rate_limit(client_ip)
+    allowed, retry_after = check_login_rate_limit(client_ip, username=payload.username)
     if not allowed:
         return JSONResponse(
             status_code=429,
@@ -261,7 +261,7 @@ def auth_login(payload: LoginRequest, request: Request):
         )
     username = verify_credentials(payload.username, payload.password)
     if not username:
-        record_login_failure(client_ip)
+        record_login_failure(client_ip, username=payload.username)
         return JSONResponse(status_code=401, content={"detail": "Invalid username or password."})
     clear_login_failures(client_ip)
     token = create_session_token(username)
@@ -524,7 +524,7 @@ if FRONTEND_DIST.is_dir():
     if assets_dir.is_dir():
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
 
-    @app.get("/{full_path:path}", include_in_schema=False)
+    @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     def serve_frontend_spa(full_path: str):
         if full_path == "api" or full_path.startswith("api/"):
             raise HTTPException(status_code=404, detail="API endpoint not found.")

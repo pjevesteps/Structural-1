@@ -948,3 +948,83 @@ def test_pending_revocations_survive_transient_write_failure_without_bypassing_c
         for tok in (token1, token2, token3):
             client.cookies.set(SESSION_COOKIE_NAME, tok)
             assert client.get("/api/projects").status_code == 401
+
+
+def test_login_rate_limit_blocks_rotating_ip_credential_stuffing_per_username(tmp_path, monkeypatch):
+    """P1: Secondary per-username bucket throttles rotating-IP brute force without locking out other users."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "user_rl"))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_SECRET", "rotating-ip-rate-limit-secret-0123456789")
+    monkeypatch.setenv("BETA_USERS", "alice:alicepass,bob:bobpass")
+    monkeypatch.setenv("AUTH_ROLES", "alice:engineer,bob:engineer")
+    monkeypatch.setenv("TRUSTED_PROXY_IPS", "testclient")
+    monkeypatch.setenv("LOGIN_RATE_LIMIT_MAX", "5")
+    monkeypatch.setenv("LOGIN_USER_RATE_LIMIT_MAX", "15")
+
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
+        # 15 failed attempts for alice from 15 distinct IPs all return 401 (none hits IP limit)
+        for i in range(1, 16):
+            resp = client.post(
+                "/api/auth/login",
+                json={"username": "alice", "password": "wrong"},
+                headers={"X-Forwarded-For": f"198.51.100.{i}"},
+            )
+            assert resp.status_code == 401
+
+        # 16th attempt for alice from a fresh IP hits per-username limit (429)
+        blocked = client.post(
+            "/api/auth/login",
+            json={"username": "ALICE", "password": "alicepass"},
+            headers={"X-Forwarded-For": "198.51.100.200"},
+        )
+        assert blocked.status_code == 429
+        assert int(blocked.headers.get("Retry-After", "0")) >= 1
+
+        # Unrelated user bob from the exact same IP is still allowed to sign in (200)
+        bob_ok = client.post(
+            "/api/auth/login",
+            json={"username": "bob", "password": "bobpass"},
+            headers={"X-Forwarded-For": "198.51.100.200"},
+        )
+        assert bob_ok.status_code == 200
+
+
+def test_verification_run_requires_admin_and_single_flight_lock(tmp_path, monkeypatch):
+    """P1: POST /api/verification/run is admin-only when auth is enabled and returns 409 if already running."""
+    import importlib
+
+    vv_router = importlib.import_module("backend.app.verification.router")
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "vv_rbac"))
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("AUTH_SECRET", "verification-admin-secret-0123456789abcd")
+    monkeypatch.setenv("BETA_USERS", "eng:engpass,adm:admpass")
+    monkeypatch.setenv("AUTH_ROLES", "eng:engineer,adm:admin")
+
+    monkeypatch.setattr(
+        vv_router,
+        "run_verification_suite",
+        lambda persist=True: {"run_id": "VV-STUB", "release_gate": "VERIFIED_RELEASE"},
+    )
+    monkeypatch.setattr(
+        vv_router,
+        "get_verification_status",
+        lambda: {"release_gate": "VERIFIED_RELEASE", "latest_run": None},
+    )
+
+    eng_token = create_session_token("eng")
+    adm_token = create_session_token("adm")
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
+        client.cookies.set(SESSION_COOKIE_NAME, eng_token)
+        assert client.post("/api/verification/run").status_code == 403
+
+        client.cookies.set(SESSION_COOKIE_NAME, adm_token)
+        assert client.post("/api/verification/run").status_code == 200
+
+        # Simulate concurrent run holding the non-blocking lock -> HTTP 409 Conflict
+        assert vv_router._VERIFICATION_RUN_LOCK.acquire(blocking=False)
+        try:
+            assert client.post("/api/verification/run").status_code == 409
+        finally:
+            vv_router._VERIFICATION_RUN_LOCK.release()
+

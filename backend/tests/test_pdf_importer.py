@@ -3490,5 +3490,87 @@ FINISH
     assert asgn_by_mid[13]["width_mm"] == 200.0 and asgn_by_mid[13]["depth_mm"] == 400.0
 
 
+def test_pdf_mediabox_limit_and_dynamic_dpi_clamping(tmp_path):
+    """P0: clamp_render_dpi rejects absurd MediaBoxes (>14400 pt) and clamps oversized sheets cleanly."""
+    from backend.app.pdf_importer.inspector import (
+        MAX_RENDER_DIM_PX,
+        MAX_RENDER_PIXELS,
+        InvalidPdfError,
+        clamp_render_dpi,
+        inspect_and_render_pdf,
+    )
+
+    # Standard A1 architectural sheet (841 x 594 mm ≈ 2384 x 1684 pt) stays at full 150 DPI
+    assert clamp_render_dpi(pymupdf.Rect(0, 0, 2384, 1684), 150) == 150
+
+    # Absurd MediaBox (> 14400 pt) is rejected with InvalidPdfError
+    with pytest.raises(InvalidPdfError, match="exceeds maximum allowed dimension"):
+        clamp_render_dpi(pymupdf.Rect(0, 0, 20000, 1000), 150)
+
+    # Oversized but <= 14400 pt sheet clamps DPI dynamically within dimension & megapixel budgets
+    large_rect = pymupdf.Rect(0, 0, 10000, 10000)
+    clamped = clamp_render_dpi(large_rect, 150)
+    assert clamped < 150
+    est_dim = (10000.0 / 72.0) * clamped
+    assert est_dim <= MAX_RENDER_DIM_PX
+    assert (est_dim * est_dim) <= MAX_RENDER_PIXELS
+
+    # End-to-end inspect_and_render_pdf rejects oversized MediaBox before rendering
+    bad_pdf = tmp_path / "huge_mediabox.pdf"
+    doc = pymupdf.open()
+    doc.new_page(width=15000, height=1000)
+    doc.save(bad_pdf)
+    doc.close()
+    with pytest.raises(InvalidPdfError, match="exceeds maximum allowed dimension"):
+        inspect_and_render_pdf(bad_pdf, tmp_path / "pages_bad", dpi=150)
+
+    # End-to-end inspect_and_render_pdf clamps DPI and records effective_dpi on PageInfo
+    clamped_pdf = tmp_path / "large_valid.pdf"
+    doc2 = pymupdf.open()
+    doc2.new_page(width=6000, height=6000)
+    doc2.save(clamped_pdf)
+    doc2.close()
+    pages, _ = inspect_and_render_pdf(clamped_pdf, tmp_path / "pages_clamped", dpi=150)
+    assert len(pages) == 1
+    assert pages[0].dpi < 150
+    assert max(pages[0].width_px, pages[0].height_px) <= MAX_RENDER_DIM_PX
+    assert (pages[0].width_px * pages[0].height_px) <= MAX_RENDER_PIXELS
+
+
+def test_get_page_image_path_rejects_traversal_and_symlink(tmp_path, monkeypatch):
+    """P2: get_page_image_path rejects ../ path traversal and symlink image entries."""
+    from types import SimpleNamespace
+    from backend.app.pdf_importer import service
+
+    pages_dir = tmp_path / "imports" / "P1" / "DOC1" / "pages"
+    pages_dir.mkdir(parents=True, exist_ok=True)
+    outside = tmp_path / "secret.png"
+    outside.write_bytes(b"\x89PNG\r\n\x1a\n")
+    valid = pages_dir / "page_001.png"
+    valid.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    fake_page = SimpleNamespace(page_number=1, image_filename="../../secret.png")
+    monkeypatch.setattr(service, "get_import", lambda _pid, _did: SimpleNamespace(pages=[fake_page]))
+    monkeypatch.setattr(service, "_pages_dir", lambda _pid, _did: pages_dir)
+
+    with pytest.raises(ValueError, match="escapes project imports directory"):
+        service.get_page_image_path("P1", "DOC1", 1)
+
+    fake_page.image_filename = "page_001.png"
+    assert service.get_page_image_path("P1", "DOC1", 1) == valid.resolve()
+
+    real_is_symlink = Path.is_symlink
+
+    def _fake_is_symlink(self):
+        if self.name == "page_001.png":
+            return True
+        return real_is_symlink(self)
+
+    monkeypatch.setattr(Path, "is_symlink", _fake_is_symlink)
+    with pytest.raises(ValueError, match="symlinks are not permitted"):
+        service.get_page_image_path("P1", "DOC1", 1)
+
+
+
 
 

@@ -10,11 +10,26 @@ node_modules/
 frontend/dist/
 npm-debug.log*
 
-# Generated runtime data (keep sample data/projects/)
+# Secrets / local env & patches
+.env
+.env.*
+!.env.example
+*.patch
+debug.log
+
+# Generated runtime data (keep sample data/projects/DEMO-001.json)
 exports/
 data/exports/
 data/imports/
 data/logs/
+data/users/
+data/revoked_tokens.json
+data/audit_log.jsonl
+data/backups/
+data/engineer_profile.json
+data/verification_history.json
+data/projects/*
+!data/projects/DEMO-001.json
 .structural_ai_pids.json
 
 # Playwright E2E artifacts
