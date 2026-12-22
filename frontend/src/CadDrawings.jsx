@@ -78,7 +78,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
     executable_path: null,
     install_hint: "",
   });
-  const [composerOpen, setComposerOpen] = useState(true);
+  const [composerOpen, setComposerOpen] = useState(false);
   const [activeSheet, setActiveSheet] = useState("");
   const [preview, setPreview] = useState(null);
   const [hiddenLayers, setHiddenLayers] = useState({});
@@ -620,9 +620,12 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
             <button
               type="button"
               className="pdf-chip"
+              aria-expanded={composerOpen}
               onClick={() => setComposerOpen((v) => !v)}
             >
-              {composerOpen ? "Hide Sheet Composer" : "Show Sheet Composer"}
+              {composerOpen
+                ? `Hide Sheet Composer (${(options.sheets || []).length})`
+                : `Sheet Composer (${(options.sheets || []).length})`}
             </button>
           </div>
         </div>

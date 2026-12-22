@@ -83,6 +83,12 @@
   --surface-sev-error: #3a171f;
   --surface-sev-warn: #332412;
   --surface-sev-info: #14283e;
+  --surface-badge-pass: #065f46;
+  --surface-badge-stale: #92400e;
+  --status-warn-bright: #fbbf24;
+  --status-error-bright: #f87171;
+  --status-error-pink: #fda4af;
+  --text-white: #ffffff;
 
   /* --- Spacing Scale (4px Base) --- */
   --space-1: 4px;

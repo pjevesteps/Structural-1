@@ -672,52 +672,28 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
       )}
 
       {/* Independent Deliverable Status & Controls */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(min(320px, 100%), 1fr))",
-          gap: "12px",
-          marginBottom: "12px",
-        }}
-      >
-        <div className="geom-panel" style={{ padding: "12px 14px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
+      <div className="rb-deliv-grid">
+        <div className="geom-panel rb-deliv-card">
+          <div className="rb-deliv-head">
             <div>
               <strong>Structural Analysis &amp; Design Report</strong>
-              <div style={{ fontSize: "11px", opacity: 0.75 }}>
+              <div className="rb-deliv-sub">
                 NSCP 2015 Submittal (DOCX &amp; PDF) ·{" "}
                 {deliverables?.structural_report?.generated_at
                   ? `Generated ${new Date(deliverables.structural_report.generated_at).toLocaleString()}`
                   : "Not generated yet"}
               </div>
             </div>
-            <span
-              className={`report-paper-badge ${
-                srStatus === "ready" ? "pass" : srStatus === "stale" ? "fail" : ""
-              }`}
-              style={{
-                textTransform: "uppercase",
-                fontSize: "11px",
-                padding: "3px 8px",
-                borderRadius: "999px",
-                background:
-                  srStatus === "ready"
-                    ? "#065f46"
-                    : srStatus === "stale"
-                    ? "#92400e"
-                    : "#334155",
-                color: "#fff",
-              }}
-            >
+            <span className={`rb-badge rb-badge-${srStatus === "ready" ? "ready" : srStatus === "stale" ? "stale" : "missing"}`}>
               {srStatus === "stale" ? "STALE" : srStatus.toUpperCase()}
             </span>
           </div>
           {srStatus === "stale" && (
-            <div style={{ fontSize: "11px", color: "#fbbf24", marginBottom: "8px" }}>
+            <div className="rb-stale-note">
               Inputs, design results, or Engineer Profile changed since last generation. You can still download the existing artifact or regenerate to refresh.
             </div>
           )}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+          <div className="rb-deliv-actions">
             <button
               type="button"
               className="secondary"
@@ -766,44 +742,27 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
           </div>
         </div>
 
-        <div className="geom-panel" style={{ padding: "12px 14px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
+        <div className="geom-panel rb-deliv-card">
+          <div className="rb-deliv-head">
             <div>
               <strong>Bill of Materials &amp; Cost Estimate</strong>
-              <div style={{ fontSize: "11px", opacity: 0.75 }}>
+              <div className="rb-deliv-sub">
                 Concrete, PNS 49 Rebar, Formwork &amp; PHP Cost (CSV) ·{" "}
                 {deliverables?.bom?.generated_at
                   ? `Generated ${new Date(deliverables.bom.generated_at).toLocaleString()}`
                   : "Not generated yet"}
               </div>
             </div>
-            <span
-              className={`report-paper-badge ${
-                bomStatus === "ready" ? "pass" : bomStatus === "stale" ? "fail" : ""
-              }`}
-              style={{
-                textTransform: "uppercase",
-                fontSize: "11px",
-                padding: "3px 8px",
-                borderRadius: "999px",
-                background:
-                  bomStatus === "ready"
-                    ? "#065f46"
-                    : bomStatus === "stale"
-                    ? "#92400e"
-                    : "#334155",
-                color: "#fff",
-              }}
-            >
+            <span className={`rb-badge rb-badge-${bomStatus === "ready" ? "ready" : bomStatus === "stale" ? "stale" : "missing"}`}>
               {bomStatus === "stale" ? "STALE" : bomStatus.toUpperCase()}
             </span>
           </div>
           {bomStatus === "stale" && (
-            <div style={{ fontSize: "11px", color: "#fbbf24", marginBottom: "8px" }}>
+            <div className="rb-stale-note">
               Sizing, BOM rates, or Engineer Profile changed since last generation. Existing CSV remains downloadable; regenerate to update.
             </div>
           )}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+          <div className="rb-deliv-actions">
             <button
               type="button"
               className="secondary"
@@ -871,7 +830,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
           {activeTab === "setup" && (
             <div className="geom-panel">
               {busy && (
-                <div className="notice" style={{ marginBottom: 10, borderLeft: "3px solid #38bdf8" }}>
+                <div className="notice rb-progress-notice">
                   <strong>Generating OBO Report...</strong> Rendering 3D/2D Views, Column P-M Curves &amp; Drift Charts → Compiling 2-Pass PDF &amp; DOCX...
                 </div>
               )}
@@ -915,34 +874,14 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                   },
                 ];
                 return (
-                  <div
-                    style={{
-                      display: "flex",
-                      flexWrap: "wrap",
-                      alignItems: "center",
-                      gap: 8,
-                      padding: "8px 12px",
-                      marginBottom: 12,
-                      borderRadius: 6,
-                      background: "rgba(15, 23, 42, 0.55)",
-                      border: "1px solid #334155",
-                    }}
-                  >
-                    <small style={{ fontWeight: 700, color: "#94a3b8", marginRight: 4 }}>
+                  <div className="rb-checklist-bar">
+                    <small className="rb-checklist-label">
                       PRE-PERMIT CHECKLIST:
                     </small>
                     {checks.map((c) => (
                       <span
                         key={c.label}
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 700,
-                          padding: "2px 8px",
-                          borderRadius: 999,
-                          background: c.ok ? "rgba(16, 185, 129, 0.16)" : "rgba(245, 158, 11, 0.18)",
-                          color: c.ok ? "#34d399" : "#fbbf24",
-                          border: `1px solid ${c.ok ? "rgba(16,185,129,0.4)" : "rgba(245,158,11,0.45)"}`,
-                        }}
+                        className={`rb-check-pill ${c.ok ? "ok" : "warn"}`}
                       >
                         {c.ok ? "✓ " : "⚠ "}
                         {c.label}

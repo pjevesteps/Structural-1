@@ -278,23 +278,22 @@ export default function ProjectManagement({
       )}
 
       {/* Saved Projects Hub */}
-      <div className="geom-panel" style={{ marginBottom: 16 }}>
+      <div className="geom-panel pm-section">
         <div className="geom-panel-head">
           <div>
             <strong>Saved Projects ({projects.length})</strong>
-            <small style={{ marginLeft: 8, color: "#94a3b8" }}>
+            <small className="pm-sub-hint">
               Switch active workspace project or safely delete obsolete / corrupted files.
             </small>
           </div>
-          <div className="pdf-inline-form" style={{ gap: 8 }}>
+          <div className="pdf-inline-form pm-search-bar">
             <input
               type="search"
-              className="pdf-select"
+              className="pdf-select pm-search-input"
               placeholder="Search by ID or name..."
               aria-label="Search saved projects"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              style={{ minWidth: 220 }}
             />
             <button
               type="button"
@@ -341,21 +340,12 @@ export default function ProjectManagement({
                   return (
                     <tr
                       key={p.project_id}
-                      style={
-                        isActive
-                          ? { background: "rgba(16, 185, 129, 0.08)" }
-                          : p.corrupted
-                            ? { background: "rgba(244, 63, 94, 0.06)" }
-                            : undefined
-                      }
+                      className={isActive ? "pm-row-active" : p.corrupted ? "pm-row-corrupt" : undefined}
                     >
                       <td>
                         <code className="proj-id-pill">{p.project_id}</code>
                         {isActive && (
-                          <span
-                            className="module-phase-dot done"
-                            style={{ marginLeft: 8, fontSize: 10 }}
-                          >
+                          <span className="module-phase-dot done pm-active-dot">
                             Active
                           </span>
                         )}
@@ -363,17 +353,17 @@ export default function ProjectManagement({
                       <td>
                         <strong>{p.project_name}</strong>
                         {p.corrupted && p.error && (
-                          <small style={{ display: "block", color: "#fda4af" }}>
+                          <small className="pm-cell-err">
                             {p.error}
                           </small>
                         )}
                         {!p.corrupted && p.location && (
-                          <small style={{ display: "block", color: "#94a3b8" }}>
+                          <small className="pm-cell-sub">
                             {p.location} · {p.design_code || "NSCP 2015"}
                           </small>
                         )}
                       </td>
-                      <td style={{ whiteSpace: "nowrap", color: "#cbd5e1" }}>
+                      <td className="pm-cell-date">
                         {formatTimestamp(p.updated_at)}
                       </td>
                       <td>
@@ -582,30 +572,20 @@ export default function ProjectManagement({
               </label>
             </div>
 
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: 12,
-                alignItems: "center",
-                justifyContent: "space-between",
-                paddingTop: 8,
-                borderTop: "1px solid #1e293b",
-              }}
-            >
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 10, fontSize: 12, color: "#94a3b8" }}>
+            <div className="pm-meta-footer">
+              <div className="pm-meta-stats">
                 <span>
-                  Seismic Zone: <strong style={{ color: "#e2e8f0" }}>{seismic?.zone ?? 4}</strong> (Soil{" "}
+                  Seismic Zone: <strong>{seismic?.zone ?? 4}</strong> (Soil{" "}
                   {seismic?.soil_profile || "SD"})
                 </span>
                 <span>·</span>
                 <span>
-                  Wind: <strong style={{ color: "#e2e8f0" }}>{wind?.basic_wind_speed_kph ?? 250} kph</strong>{" "}
+                  Wind: <strong>{wind?.basic_wind_speed_kph ?? 250} kph</strong>{" "}
                   (Exp. {wind?.exposure_category || "B"})
                 </span>
                 <span>·</span>
                 <span>
-                  Revisions: <strong style={{ color: "#e2e8f0" }}>{(fullProject.revisions || []).length}</strong>
+                  Revisions: <strong>{(fullProject.revisions || []).length}</strong>
                 </span>
               </div>
               <button type="submit" className="secondary" disabled={busy}>

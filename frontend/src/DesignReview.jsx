@@ -1532,35 +1532,37 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
             }
           />
         </label>
-        <label className="pdf-check-chip">
-          <input
-            type="checkbox"
-            disabled={busy || isReadOnly}
-            checked={params.include_staad_concrete_design}
-            onChange={(e) =>
-              setParams((p) => ({ ...p, include_staad_concrete_design: e.target.checked }))
-            }
-          />
-          STAAD ACI Design Block
-        </label>
-        <label className="pdf-check-chip" title="Upsize columns during Auto-Resolve if Sum(Mnc)/Sum(Mnb) < 1.20 or joint shear fails">
-          <input
-            type="checkbox"
-            disabled={busy || isReadOnly}
-            checked={enforceScwb}
-            onChange={(e) => setEnforceScwb(e.target.checked)}
-          />
-          Enforce SCWB &ge; 1.20
-        </label>
-        <label className="pdf-check-chip" title="Iteratively widen base and thicken stem/base of failing retaining walls during Auto-Resolve">
-          <input
-            type="checkbox"
-            disabled={busy || isReadOnly}
-            checked={upsizeRetainingWalls}
-            onChange={(e) => setUpsizeRetainingWalls(e.target.checked)}
-          />
-          Auto-Resolve Retaining Walls
-        </label>
+        <div className="design-param-toggles">
+          <label className="pdf-check-chip">
+            <input
+              type="checkbox"
+              disabled={busy || isReadOnly}
+              checked={params.include_staad_concrete_design}
+              onChange={(e) =>
+                setParams((p) => ({ ...p, include_staad_concrete_design: e.target.checked }))
+              }
+            />
+            STAAD ACI Design Block
+          </label>
+          <label className="pdf-check-chip" title="Upsize columns during Auto-Resolve if Sum(Mnc)/Sum(Mnb) < 1.20 or joint shear fails">
+            <input
+              type="checkbox"
+              disabled={busy || isReadOnly}
+              checked={enforceScwb}
+              onChange={(e) => setEnforceScwb(e.target.checked)}
+            />
+            Enforce SCWB &ge; 1.20
+          </label>
+          <label className="pdf-check-chip" title="Iteratively widen base and thicken stem/base of failing retaining walls during Auto-Resolve">
+            <input
+              type="checkbox"
+              disabled={busy || isReadOnly}
+              checked={upsizeRetainingWalls}
+              onChange={(e) => setUpsizeRetainingWalls(e.target.checked)}
+            />
+            Auto-Resolve Retaining Walls
+          </label>
+        </div>
       </div>
 
       {/* Post-Design CAD-BIM Studio (3D/2D Interactive Viewer + Inspector) */}

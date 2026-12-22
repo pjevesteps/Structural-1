@@ -76,22 +76,14 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
   const latest = data?.latest_run || null;
   const isVerified = data?.release_gate === "VERIFIED_RELEASE";
   const benchmarks = latest?.benchmarks || [];
+  const totalBenchmarks = latest?.total_count ?? data?.min_required ?? 18;
   const categories = ["ALL", ...Array.from(new Set(benchmarks.map((b) => b.category)))];
   const filteredBenchmarks =
     filterCat === "ALL" ? benchmarks : benchmarks.filter((b) => b.category === filterCat);
 
   return (
     <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 1200,
-        background: "rgba(2, 6, 23, 0.78)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 20,
-      }}
+      className="vv-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -102,54 +94,26 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
         aria-modal="true"
         aria-labelledby="vv-center-title"
         tabIndex={-1}
-        className="panel"
-        style={{
-          width: "min(1140px, 96vw)",
-          maxHeight: "90vh",
-          overflowY: "auto",
-          padding: 20,
-          background: "#0b1220",
-          border: `1px solid ${isVerified ? "#10b981" : "#f59e0b"}`,
-          boxShadow: "0 20px 50px rgba(0,0,0,0.75)",
-        }}
+        className={`panel vv-dialog ${isVerified ? "is-verified" : "is-unverified"}`}
       >
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "flex-start",
-            gap: 12,
-            flexWrap: "wrap",
-            marginBottom: 14,
-          }}
-        >
+        <div className="vv-head">
           <div>
-            <h2 id="vv-center-title" style={{ margin: 0, fontSize: 18 }}>
+            <h2 id="vv-center-title" className="vv-title">
               Engineering Verification &amp; Validation (V&amp;V) Center
             </h2>
-            <small style={{ color: "#94a3b8" }}>
+            <small className="text-muted-note">
               Independent closed-form analytical benchmarks, tolerances, release gate enforcement &amp; audit history
             </small>
           </div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <div className="vv-actions">
             <button type="button" className="primary" onClick={runSuiteNow} disabled={running || loading}>
-              {running ? "Running 15 Benchmarks..." : "Run V&V Suite Now"}
+              {running ? `Running ${totalBenchmarks} Benchmarks...` : "Run V&V Suite Now"}
             </button>
             <a
               href={apiUrl("/api/verification/report/pdf")}
               target="_blank"
               rel="noreferrer"
-              className="secondary"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                padding: "7px 12px",
-                borderRadius: 6,
-                textDecoration: "none",
-                fontSize: 13,
-                border: "1px solid #334155",
-                color: "#e2e8f0",
-              }}
+              className="secondary vv-cert-link"
             >
               Download V&amp;V Certificate PDF
             </a>
@@ -160,38 +124,25 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
         </div>
 
         {error && (
-          <div className="pdf-alert error" role="alert" style={{ marginBottom: 12 }}>
+          <div className="pdf-alert error vv-error-alert" role="alert">
             {error}
           </div>
         )}
 
         {/* Release Gate Banner */}
-        <div
-          style={{
-            padding: "12px 14px",
-            borderRadius: 8,
-            marginBottom: 14,
-            background: isVerified ? "rgba(6, 95, 70, 0.28)" : "rgba(153, 27, 27, 0.25)",
-            border: `1px solid ${isVerified ? "#10b981" : "#ef4444"}`,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 12,
-            flexWrap: "wrap",
-          }}
-        >
+        <div className={`vv-gate-banner ${isVerified ? "is-verified" : "is-unverified"}`}>
           <div>
-            <div style={{ fontWeight: 700, fontSize: 14, color: isVerified ? "#34d399" : "#fca5a5" }}>
+            <div className={`vv-gate-title ${isVerified ? "pass" : "fail"}`}>
               {isVerified
                 ? "RELEASE GATE: VERIFIED RELEASE"
                 : "RELEASE GATE: UNVERIFIED BUILD (DO NOT REPRESENT AS VERIFIED)"}
             </div>
-            <div style={{ fontSize: 12, color: "#cbd5e1", marginTop: 2 }}>
+            <div className="vv-gate-reason">
               {data?.gate_reason || "Loading verification gate status..."}
             </div>
           </div>
           {latest && (
-            <div style={{ fontSize: 12, color: "#94a3b8", textAlign: "right" }}>
+            <div className="vv-gate-meta">
               Run <b>{latest.run_id}</b> · v{latest.app_version} · Commit <code>{latest.git_commit || "unknown"}</code>
               <br />
               Suite v{latest.suite_version || "1.1.0"} · Python {latest.python_version || "3.x"} ·{" "}
@@ -201,51 +152,33 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
         </div>
 
         {/* KPI Cards */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
-            gap: 10,
-            marginBottom: 14,
-          }}
-        >
-          <div className="geom-panel" style={{ padding: 12 }}>
-            <small style={{ color: "#94a3b8" }}>Benchmarks Passed</small>
-            <div style={{ fontSize: 20, fontWeight: 700, color: isVerified ? "#34d399" : "#f8fafc" }}>
-              {latest ? `${latest.passed_count} / ${latest.total_count}` : `0 / ${data?.min_required ?? 15}`}
+        <div className="vv-kpi-grid">
+          <div className="geom-panel vv-kpi-card">
+            <small className="text-muted-note">Benchmarks Passed</small>
+            <div className={`vv-kpi-val ${isVerified ? "pass" : ""}`}>
+              {latest ? `${latest.passed_count} / ${latest.total_count}` : `0 / ${totalBenchmarks}`}
             </div>
           </div>
-          <div className="geom-panel" style={{ padding: 12 }}>
-            <small style={{ color: "#94a3b8" }}>Failed Checks</small>
-            <div
-              style={{
-                fontSize: 20,
-                fontWeight: 700,
-                color: latest && latest.failed_count > 0 ? "#f87171" : "#34d399",
-              }}
-            >
+          <div className="geom-panel vv-kpi-card">
+            <small className="text-muted-note">Failed Checks</small>
+            <div className={`vv-kpi-val ${latest && latest.failed_count > 0 ? "fail" : "pass"}`}>
               {latest ? latest.failed_count : "—"}
             </div>
           </div>
-          <div className="geom-panel" style={{ padding: 12 }}>
-            <small style={{ color: "#94a3b8" }}>Max Analytical Error</small>
-            <div style={{ fontSize: 20, fontWeight: 700 }}>
+          <div className="geom-panel vv-kpi-card">
+            <small className="text-muted-note">Max Analytical Error</small>
+            <div className="vv-kpi-val">
               {latest ? `${Number(latest.max_numeric_error_pct ?? 0).toFixed(3)}%` : "—"}
             </div>
           </div>
-          <div className="geom-panel" style={{ padding: 12 }}>
-            <small style={{ color: "#94a3b8" }}>Recorded Runs</small>
-            <div style={{ fontSize: 20, fontWeight: 700 }}>{(data?.history || []).length}</div>
+          <div className="geom-panel vv-kpi-card">
+            <small className="text-muted-note">Recorded Runs</small>
+            <div className="vv-kpi-val">{(data?.history || []).length}</div>
           </div>
-          <div className="geom-panel" style={{ padding: 12 }}>
-            <small style={{ color: "#94a3b8" }}>Audit Hash Chain</small>
+          <div className="geom-panel vv-kpi-card">
+            <small className="text-muted-note">Audit Hash Chain</small>
             <div
-              style={{
-                fontSize: 16,
-                fontWeight: 700,
-                color: auditInfo ? (auditInfo.valid ? "#34d399" : "#f87171") : "#94a3b8",
-                marginTop: 2,
-              }}
+              className={`vv-kpi-val compact ${auditInfo ? (auditInfo.valid ? "pass" : "fail") : "muted"}`}
               title={auditInfo?.reason || ""}
             >
               {auditInfo ? (auditInfo.valid ? `INTACT (${auditInfo.entries_checked})` : "TAMPERED") : "—"}
@@ -255,13 +188,12 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
 
         {/* Category Filter Pills */}
         {benchmarks.length > 0 && (
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+          <div className="vv-cat-bar">
             {categories.map((cat) => (
               <button
                 key={cat}
                 type="button"
                 className={`pdf-chip${filterCat === cat ? " active" : ""}`}
-                style={{ padding: "4px 10px", fontSize: 12 }}
                 onClick={() => setFilterCat(cat)}
               >
                 {cat}
@@ -272,17 +204,17 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
 
         {/* Benchmark Evidence Table */}
         {latest ? (
-          <div className="sizing-table-wrap" style={{ marginBottom: 16 }}>
+          <div className="sizing-table-wrap vv-table-mb">
             <table className="sizing-table">
               <thead>
                 <tr>
                   <th>ID</th>
                   <th>Category &amp; Benchmark Evidence</th>
                   <th>Code / Reference</th>
-                  <th style={{ textAlign: "right" }}>Target</th>
-                  <th style={{ textAlign: "right" }}>Computed</th>
-                  <th style={{ textAlign: "right" }}>Error / Tol</th>
-                  <th style={{ textAlign: "center" }}>Status</th>
+                  <th className="vv-cell-num">Target</th>
+                  <th className="vv-cell-num">Computed</th>
+                  <th className="vv-cell-num">Error / Tol</th>
+                  <th className="vv-cell-center">Status</th>
                 </tr>
               </thead>
               <tbody>
@@ -292,22 +224,22 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
                       <strong>{b.benchmark_id}</strong>
                     </td>
                     <td>
-                      <div style={{ fontWeight: 600 }}>
+                      <div className="vv-bench-title">
                         {b.category}: {b.title}
                       </div>
-                      <small style={{ color: "#94a3b8" }}>{b.notes}</small>
+                      <small className="text-muted-note">{b.notes}</small>
                     </td>
                     <td>{b.code_ref}</td>
-                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                    <td className="vv-cell-num">
                       {b.analytical_target} {b.unit}
                     </td>
-                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                    <td className="vv-cell-num">
                       {b.computed_value} {b.unit}
                     </td>
-                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                    <td className="vv-cell-num">
                       {Number(b.error_pct).toFixed(2)}% / ±{b.tolerance_pct}%
                     </td>
-                    <td style={{ textAlign: "center" }}>
+                    <td className="vv-cell-center">
                       <span className={`design-status-pill ${b.status === "PASS" ? "pass" : "fail"}`}>
                         {b.status}
                       </span>
@@ -318,12 +250,12 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
             </table>
           </div>
         ) : (
-          <div className="geom-panel" style={{ padding: 20, textAlign: "center", marginBottom: 16 }}>
-            <p style={{ margin: "0 0 10px", color: "#cbd5e1" }}>
+          <div className="geom-panel vv-empty">
+            <p className="vv-empty-copy">
               No verification run has been recorded in this workspace yet.
             </p>
             <button type="button" className="secondary" onClick={runSuiteNow} disabled={running}>
-              {running ? "Running Benchmarks..." : "Execute Full 15-Benchmark V&V Suite"}
+              {running ? "Running Benchmarks..." : `Execute Full ${totalBenchmarks}-Benchmark V&V Suite`}
             </button>
           </div>
         )}
@@ -331,7 +263,7 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
         {/* Verification History */}
         {(data?.history || []).length > 0 && (
           <div>
-            <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Verification Run History (Last 25)</h3>
+            <h3 className="vv-hist-title">Verification Run History (Last 25)</h3>
             <div className="sizing-table-wrap">
               <table className="sizing-table">
                 <thead>
@@ -342,7 +274,7 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
                     <th>Passed</th>
                     <th>Max Err %</th>
                     <th>Duration</th>
-                    <th style={{ textAlign: "center" }}>Release Gate</th>
+                    <th className="vv-cell-center">Release Gate</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -358,7 +290,7 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
                       </td>
                       <td>{Number(h.max_numeric_error_pct || 0).toFixed(3)}%</td>
                       <td>{h.duration_ms} ms</td>
-                      <td style={{ textAlign: "center" }}>
+                      <td className="vv-cell-center">
                         <span
                           className={`design-status-pill ${
                             h.release_gate === "VERIFIED_RELEASE" ? "pass" : "fail"

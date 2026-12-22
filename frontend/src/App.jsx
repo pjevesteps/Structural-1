@@ -71,9 +71,9 @@ class ModuleErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="panel" style={{ padding: 24, margin: 16 }}>
-          <h3 style={{ marginTop: 0, color: "#f87171" }}>Module encountered an error</h3>
-          <p style={{ color: "#cbd5e1" }}>{this.state.message}</p>
+        <div className="panel err-boundary-panel">
+          <h3 className="err-boundary-title">Module encountered an error</h3>
+          <p className="err-boundary-msg">{this.state.message}</p>
           <button
             type="button"
             className="primary"
@@ -961,10 +961,10 @@ export default function App() {
 
   if (!authChecked) {
     return (
-      <main className="shell" style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
-        <div className="geom-panel" style={{ padding: "24px 32px", textAlign: "center" }}>
-          <strong style={{ letterSpacing: "0.06em" }}>STRUCTFLOW</strong>
-          <p style={{ color: "#94a3b8", marginTop: 8, marginBottom: 0 }}>
+      <main className="shell auth-check-shell">
+        <div className="geom-panel auth-check-card">
+          <strong className="auth-brand-title">STRUCTFLOW</strong>
+          <p className="auth-check-sub">
             Checking workspace session...
           </p>
         </div>
@@ -974,21 +974,20 @@ export default function App() {
 
   if (authEnabled && !authenticated) {
     return (
-      <div className="shell" style={{ minHeight: "100vh", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-        <main style={{ flex: 1, display: "grid", placeItems: "center", padding: "32px 16px" }}>
+      <div className="shell auth-page-shell">
+        <main className="auth-page-main">
           <form
-            className="geom-panel"
+            className="geom-panel auth-login-form"
             onSubmit={handleLoginSubmit}
-            style={{ width: "100%", maxWidth: 400, padding: 24, display: "grid", gap: 14 }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <div className="auth-brand-row">
               <div className="logo">SF</div>
               <div>
-                <h1 style={{ margin: 0, fontSize: "14px", letterSpacing: "0.06em" }}>STRUCTFLOW</h1>
-                <small style={{ color: "#94a3b8" }}>Colleague Beta Access · NSCP 2015</small>
+                <h1 className="auth-login-title">STRUCTFLOW</h1>
+                <small className="text-muted-note">Colleague Beta Access · NSCP 2015</small>
               </div>
             </div>
-            {loginError && <div className="pdf-alert error" style={{ margin: 0 }}>{loginError}</div>}
+            {loginError && <div className="pdf-alert error auth-login-err">{loginError}</div>}
             <label className="pdf-field-chip" style={{ flexDirection: "column", alignItems: "stretch" }}>
               <span>Username</span>
               <input
@@ -1070,23 +1069,18 @@ export default function App() {
         <div className="cmd-actions">
           <button
             type="button"
-            className="secondary"
+            className={`secondary vv-trigger-btn ${
+              verificationGate === "VERIFIED_RELEASE" ? "is-verified" : "is-unverified"
+            }`}
             onClick={() => setShowVerificationModal(true)}
             title="Open Engineering Verification & Validation (V&V) Center"
             data-testid="vv-center-button"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-              borderColor: verificationGate === "VERIFIED_RELEASE" ? "#10b981" : "#f59e0b",
-            }}
           >
             <span>V&amp;V Center</span>
             <span
-              className={`status-pill ${
+              className={`status-pill vv-trigger-pill ${
                 verificationGate === "VERIFIED_RELEASE" ? "pass" : "warn"
               }`}
-              style={{ fontSize: 10, padding: "1px 6px" }}
             >
               {verificationGate === "VERIFIED_RELEASE" ? "VERIFIED" : "UNVERIFIED"}
             </span>
@@ -1228,8 +1222,65 @@ export default function App() {
       )}
 
       <main>
+      {activeWorkspace && (() => {
+        const activeModuleId = showModule01
+          ? "01"
+          : importProject
+          ? "02"
+          : geometryProject
+          ? "03"
+          : sizingProject
+          ? "04"
+          : loadsProject
+          ? "05"
+          : designProject
+          ? "06"
+          : cadProject
+          ? "07"
+          : reportProject
+          ? "08"
+          : "";
+        const activeModuleProject =
+          importProject ||
+          geometryProject ||
+          sizingProject ||
+          loadsProject ||
+          designProject ||
+          cadProject ||
+          reportProject ||
+          activeLeadProject;
+        return (
+          <nav className="mod-switcher" aria-label="Module switcher" data-testid="module-switcher">
+            {activeModuleProject?.project_id && (
+              <span className="proj-id-pill mod-switcher-proj" title={activeModuleProject.project_name || ""}>
+                {activeModuleProject.project_id}
+              </span>
+            )}
+            <div className="mod-switcher-list">
+              {MODULES.map(([n, t]) => {
+                const isAct = activeModuleId === n;
+                const canOpen = n === "01" || Boolean(activeModuleProject);
+                return (
+                  <button
+                    key={n}
+                    type="button"
+                    className={`mod-switch-btn${isAct ? " active" : ""}`}
+                    aria-current={isAct ? "page" : undefined}
+                    disabled={!canOpen}
+                    onClick={() => openModuleForProject(n, activeModuleProject)}
+                    title={`Module ${n}: ${t}`}
+                  >
+                    <span className="mod-switch-num">{n}</span>
+                    <span className="mod-switch-lbl">{t}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        );
+      })()}
       <ModuleErrorBoundary resetKey={`${activeProjectId}:${showModule01 ? "m01" : importProject ? "m02" : geometryProject ? "m03" : sizingProject ? "m04" : loadsProject ? "m05" : designProject ? "m06" : cadProject ? "m07" : reportProject ? "m08" : "dash"}`} onRecover={() => { setShowModule01(false); setImportProject(null); setGeometryProject(null); setSizingProject(null); setLoadsProject(null); setDesignProject(null); setCadProject(null); setReportProject(null); }}>
-      <Suspense fallback={<div className="panel" style={{ padding: 24 }}>Loading module...</div>}>
+      <Suspense fallback={<div className="panel suspense-fallback">Loading module...</div>}>
       {showModule01 ? (
         <ProjectManagement
           projects={projects}
@@ -1400,7 +1451,7 @@ export default function App() {
                 <div className="target-meta">
                   <span>{activeLeadProject.location || "Location n/a"}</span>
                   <span className="proj-zone-pill">Zone {activeZone}</span>
-                  <span className="proj-code-pill">{activeLeadProject.design_code}</span>
+                  <span className="proj-code-pill" title={activeLeadProject.design_code}>{activeLeadProject.design_code}</span>
                   <span>Revisions: {activeLeadProject.revision_count || 0}</span>
                   <span className="source-pill">Analysis: {analysisSourceLabel}</span>
                 </div>
@@ -1569,7 +1620,7 @@ export default function App() {
                         <code className="proj-id-pill">{p.project_id}</code>
                         <h3>{p.project_name}</h3>
                         <span className="proj-zone-pill">Zone {p.seismic_zone || 4}</span>
-                        <span className="proj-code-pill">{p.design_code}</span>
+                        <span className="proj-code-pill" title={p.design_code}>{p.design_code}</span>
                       </div>
                       <p className="proj-sub-row">
                         <span>{p.location}</span>
@@ -1760,7 +1811,7 @@ export default function App() {
                             <td>
                               {r.label}
                               {r.notes ? (
-                                <small style={{ display: "block", color: "#8999ae" }}>
+                                <small className="rev-note-sub">
                                   {r.notes}
                                 </small>
                               ) : null}
@@ -1780,7 +1831,7 @@ export default function App() {
                             </td>
                             <td>
                               {confirmRestoreId === r.revision_id ? (
-                                <div style={{ display: "inline-flex", gap: "6px", flexWrap: "wrap" }}>
+                                <div className="rev-confirm-row">
                                   <button
                                     type="button"
                                     className="pdf-chip danger"

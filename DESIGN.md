@@ -140,14 +140,20 @@ Dark ink is **mandatory** on bright emerald, teal, and cyan fills; bright cyan l
 
 ## 6. Component Anatomy & Interactive States
 
-- **Buttons & CTA Hierarchy:**
-  - Primary (`button`): `--brand-emerald` fill + `--ink-on-emerald` text; hover `--brand-emerald-hover`; disabled `opacity: .45; cursor: not-allowed`.
+- **Buttons & CTA Hierarchy (Single Primary per Screen/Modal):**
+  - Base `button`: neutral dark-slate (`--bg-card` fill, `--text-body` ink, `--border-hover` border); hover (`--border` bg, `--border-hover-strong`, `--text-bright`). Custom buttons never flash emerald on hover.
+  - Primary (`button.primary`, `button.btn-primary`): `--brand-emerald` fill + `--ink-on-emerald` text; hover `--brand-emerald-hover`; disabled uses muted slate (`--bg-card` / `--text-muted` / `--border-hover` at `opacity: .72`) rather than faded green.
   - Secondary (`.secondary`): `--bg-card` fill + `--text-body` text + `--border-hover`; hover `--border` bg + `--border-hover-strong` border + `--text-bright` text.
-  - Workflow Resume / Active Tab (`.resume-btn`, `.filter-btn.active`, `.geom-floor-tabs.loads-tabs button:not(.secondary)`): `--accent-cyan` fill + `--ink-on-cyan` dark text.
+  - Active Mode / Filter / Module Switcher (`.pdf-modes button.active`, `.mod-switch-btn.active`): subtle cyan tint (`rgba(56,189,248,.16)` + `--accent-cyan` border + `--link-hover` text) so active toggles never compete with the sole solid-emerald CTA.
+  - Workflow Resume / Active Tab (`.resume-btn`, `.filter-btn.active`, `.geom-floor-tabs.loads-tabs button:not(.secondary)`): `--accent-cyan` fill + `--ink-on-cyan` dark text (hover preserves `--ink-on-cyan`).
   - Destructive (`button.danger`): `--status-danger` fill + `#ffffff` text; hover `--status-danger-hover`.
   - Compact Icon Action (`.mini-btn`): `28px × 28px` desktop (`44px × 44px` at `<= 768px`), `--surface-control` fill, `.on-approve` / `.on-reject` semantic toggles.
-- **Forms & Inputs:** Dark input surface (`--bg-canvas` or `--surface-input`), `--border-hover` or `--border-input` hairline, `--accent-cyan` focus border, mono font for numeric engineering fields.
-- **Badges & Pills:** `.code-compliance-pill`, `.status-pill` (`.pass`, `.warn`, `.fail`, `.status-approved`, `.status-review`, `.status-stale`, `.status-ready`, `.status-locked`), `.design-status-pill`, `.pdf-badge` (`class-vector`, `class-scanned`, `class-hybrid`, `sheet-*`).
+- **Connection Indicator (`.cmd-conn`):** Sibling `<span className="cmd-conn-dot pulse" aria-hidden="true" />` (`7px × 7px` circle, emerald when connected, amber for `.status`) beside the `"Connected"` text inside `.cmd-conn`.
+- **Forms, Labels & File Inputs:** Base `label` renders neutral form typography (`--font-sans`, `11px`, `--text-subtle`). Uppercase mono emerald section kickers are scoped to `.kicker` and structural header/sidebar kicker slots. File inputs style `::file-selector-button` / `::-webkit-file-upload-button` using `--bg-card`, `--border-hover`, and `--text-body`.
+- **In-Module Switcher (`.mod-switcher`) & Project Rows:** Open modules display a single-row horizontally scrollable `01–08` switcher bar (cyan-tinted active pill, `44px` min-height on `<= 768px`). Dashboard `.projects nav button.secondary` uses a unified neutral-slate action strip (with cyan hover border), and `.proj-code-pill` truncates long strings cleanly (`max-width: 240px; text-overflow: ellipsis`) with `title` tooltip.
+- **Above-the-Fold Workspace Priority:** Module 02 (`PdfImporter`) places the Layer/Opacity bar + live `.pdf-viewport` immediately below the mode bar (above Scale/Regions/Detection panels); Module 07 (`CadDrawings`) defaults `Per-Page Sheet Composer` collapsed (`aria-expanded`) so `S-1` renders above the `900px` desktop fold. Module 06 `.design-param-toggles` groups the 3 checkboxes onto a balanced full-width second row.
+- **Token-Backed Module Classes:** Extracted static inline-style hex clusters live in `.vv-*` (`VerificationCenter`), `.rb-deliv-*` / `.rb-badge-*` / `.rb-check-pill` (`ReportBuilder`), `.pm-*` (`ProjectManagement`), and `.auth-*` / `.vv-trigger-*` (`App`).
+- **Badges & Pills:** `.code-compliance-pill`, `.status-pill` (`.pass`, `.warn`, `.fail`, `.status-approved`, `.status-review`, `.status-stale`, `.status-ready`, `.status-locked`), `.design-status-pill`, `.rb-badge` (`.rb-badge-ready`, `.rb-badge-stale`, `.rb-badge-missing`), `.pdf-badge` (`class-vector`, `class-scanned`, `class-hybrid`, `sheet-*`).
 - **Data Tables (`.sizing-table`, `.data-table`):** Wrapped in `overflow: auto; max-height: 480px`, sticky `thead th` on `--surface-table-head`, `tabular-nums`, cyan hover tint (`rgba(56,189,248,.06)`), selected row `#182d46`.
 - **Modals & Backdrops:** Fullscreen dimmed blur (`rgba(2,6,23,.78); backdrop-filter: blur(4px)`), `--bg-panel` card with `--border-hover` and `--shadow-modal`.
 - **Links:** Global `a, a:visited` use `--link-color` (`#7dd3fc`) with `text-decoration: underline; text-underline-offset: 2px`; hover `--link-hover` (`#bae6fd`); `:focus-visible` uses `2px solid var(--focus-ring)`.

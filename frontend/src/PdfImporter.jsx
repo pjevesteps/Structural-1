@@ -483,32 +483,35 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
   useEffect(() => {
     if (!doc || !activePage || isElevationOrSection) {
       setDiagnostics(null);
-      return;
+      return undefined;
     }
     if (activeRegion && (activeRegion.region_type || "plan") === "elevation") {
       setDiagnostics(null);
-      return;
+      return undefined;
     }
-    let cancelled = false;
-    const qs = activeRegionId ? `?region_id=${encodeURIComponent(activeRegionId)}` : "";
+    const ctrl = new AbortController();
+    const validRegionId = activeRegion ? activeRegion.region_id : "";
+    const qs = validRegionId ? `?region_id=${encodeURIComponent(validRegionId)}` : "";
     apiJson(
-      `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/pages/${activePage.page_number}/diagnostics${qs}`
+      `/api/projects/${pid}/pdf-imports/${encodeURIComponent(doc.doc_id)}/pages/${activePage.page_number}/diagnostics${qs}`,
+      { signal: ctrl.signal }
     )
       .then((res) => {
-        if (!cancelled) setDiagnostics(res);
+        if (!ctrl.signal.aborted) setDiagnostics(res);
       })
-      .catch(() => {
-        if (!cancelled) setDiagnostics(null);
+      .catch((err) => {
+        if (err?.name === "AbortError" || ctrl.signal.aborted) return;
+        setDiagnostics(null);
       });
     return () => {
-      cancelled = true;
+      ctrl.abort();
     };
   }, [
     pid,
     doc?.doc_id,
     doc?.updated_at,
     activePage?.page_number,
-    activeRegionId,
+    activeRegion?.region_id,
     activeRegion?.region_type,
     isElevationOrSection,
   ]);
@@ -2643,7 +2646,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
                   key={pg.page_number}
                   type="button"
                   className={`pdf-sheet-pill ${isActive ? "active" : ""} ${badge.cls}`}
-                  onClick={() => setPageNum(pg.page_number)}
+                  onClick={() => { setActiveRegionId(""); setPageNum(pg.page_number); }}
                   title={pg.sheet_title || `Page ${pg.page_number}`}
                 >
                   <span className="sheet-num">
@@ -2664,7 +2667,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
                   <button
                     className="secondary"
                     disabled={busy || pageNum <= 1}
-                    onClick={() => setPageNum((p) => Math.max(1, p - 1))}
+                    onClick={() => { setActiveRegionId(""); setPageNum((p) => Math.max(1, p - 1)); }}
                   >
                     Prev
                   </button>
@@ -2675,7 +2678,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
                   <button
                     className="secondary"
                     disabled={busy || pageNum >= doc.page_count}
-                    onClick={() => setPageNum((p) => Math.min(doc.page_count, p + 1))}
+                    onClick={() => { setActiveRegionId(""); setPageNum((p) => Math.min(doc.page_count, p + 1)); }}
                   >
                     Next
                   </button>
@@ -3144,790 +3147,6 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
                 </div>
               )}
 
-              {/* Plan Regions & Master Grid Panel */}
-              {!isElevationOrSection && (
-                <div className="pdf-regions-bar">
-                  <div className="pdf-regions-top">
-                    <span className="pdf-group-title">
-                      Plan Regions ({pageRegions.length})
-                      {doc.master_grid && (
-                        <em className="pdf-cal-status confirmed">
-                          Master Grid Locked ({doc.master_grid.grid_x_m.length}X ×{" "}
-                          {doc.master_grid.grid_y_m.length}Y)
-                        </em>
-                      )}
-                    </span>
-                    <div className="pdf-inline-form">
-                      <label className="pdf-field-chip">
-                        <span>Active Target Region</span>
-                        <select
-                          className="pdf-select"
-                          value={activeRegionId}
-                          onChange={(e) => setActiveRegionId(e.target.value)}
-                          disabled={busy}
-                        >
-                          <option value="">Full Sheet (No Crop)</option>
-                          {pageRegions.map((reg) => (
-                            <option key={reg.region_id} value={reg.region_id}>
-                              {reg.name}
-                              {reg.floor_level ? ` [${reg.floor_level}]` : ""}
-                              {reg.origin_px ? " ◎" : ""}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      {activeRegion && (
-                        <>
-                          <button
-                            type="button"
-                            className="secondary pdf-launch-btn"
-                            disabled={!canLockMaster}
-                            onClick={handleLockMasterGrid}
-                            title="Lock this region's approved grids and (0,0) origin as the document Master Grid"
-                          >
-                            Lock as Master Grid
-                          </button>
-
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  {mode === "draw_region" && (
-                    <div className="pdf-inline-form">
-                      <select
-                        className="pdf-select"
-                        value={newRegionType}
-                        onChange={(e) => {
-                          const nextType = e.target.value;
-                          setNewRegionType(nextType);
-                          if (nextType === "elevation") {
-                            setNewRegionLevel("");
-                            if (!newRegionName.trim()) {
-                              const elevCount = pageRegions.filter(
-                                (r) => (r.region_type || "plan") === "elevation"
-                              ).length;
-                              setNewRegionName(`Elevation ${elevCount + 1}`);
-                            }
-                          }
-                        }}
-                        disabled={busy}
-                        aria-label="New region type"
-                      >
-                        <option value="plan">Plan Region</option>
-                        <option value="elevation">Elevation Region</option>
-                      </select>
-                      <input
-                        type="text"
-                        aria-label="New region name"
-                        value={newRegionName}
-                        onChange={(e) => setNewRegionName(e.target.value)}
-                        placeholder={
-                          newRegionType === "elevation"
-                            ? "New elevation name (e.g. Elevation 1)"
-                            : "New region name (e.g. Second Floor Plan)"
-                        }
-                        style={{ minWidth: 210 }}
-                      />
-                      <select
-                        className="pdf-select"
-                        value={newRegionType === "elevation" ? "" : newRegionLevel}
-                        onChange={(e) => setNewRegionLevel(e.target.value)}
-                        disabled={busy || newRegionType === "elevation"}
-                        aria-label="New region floor level"
-                      >
-                        {newRegionType === "elevation" ? (
-                          <option value="">Elevation (N/A)</option>
-                        ) : availableLevelOptions.length === 0 ? (
-                          <>
-                            <option value="">Extract levels on Elevation/Section first</option>
-                            <option value="ALL">All Stories (Typical)</option>
-                          </>
-                        ) : (
-                          <>
-                            <option value="">Select Level...</option>
-                            <option value="ALL">All Stories (Typical)</option>
-                            {availableLevelOptions.map((lv) => (
-                              <option key={lv.id} value={lv.id}>
-                                {lv.label}
-                              </option>
-                            ))}
-                          </>
-                        )}
-                      </select>
-                      <small className="pdf-hint">
-                        {regionCorner1
-                          ? "Corner 1 set — click opposite corner to save region."
-                          : "Click two opposite corners on the plan image."}
-                      </small>
-                    </div>
-                  )}
-
-                  {pageRegions.length > 0 && (
-                    <div className="pdf-region-cards">
-                      {pageRegions.map((reg) => {
-                        const isAct = reg.region_id === activeRegionId;
-                        const isElevReg = (reg.region_type || "plan") === "elevation";
-                        const currentLevel = reg.floor_level || "";
-                        const hasCurrentInList =
-                          !currentLevel ||
-                          currentLevel.toUpperCase() === "ALL" ||
-                          availableLevelOptions.some(
-                            (lv) => lv.id.toUpperCase() === currentLevel.toUpperCase()
-                          );
-                        return (
-                          <div
-                            key={reg.region_id}
-                            role="button"
-                            tabIndex={0}
-                            className={`pdf-region-card ${isAct ? "active" : ""}`}
-                            style={isElevReg ? { borderLeftColor: "#f59e0b" } : undefined}
-                            onClick={() => setActiveRegionId(reg.region_id)}
-                            onKeyDown={(ev) =>
-                              handleInteractiveKeyDown(ev, () => setActiveRegionId(reg.region_id))
-                            }
-                          >
-                            <div className="pdf-region-card-main">
-                              <strong>
-                                {isElevReg ? "[ELEV] " : ""}
-                                {reg.name}
-                              </strong>
-                              <small>
-                                {isElevReg
-                                  ? "Elevation Region · "
-                                  : reg.floor_level
-                                  ? `Level: ${reg.floor_level === "ALL" ? "All Stories (Typical)" : reg.floor_level} · `
-                                  : ""}
-                                {Math.round(reg.width_px)}×{Math.round(reg.height_px)} px ·{" "}
-                                {isElevReg
-                                  ? "Scoped datum extraction"
-                                  : reg.origin_px
-                                  ? `Origin (${Math.round(reg.origin_px.x_px)}, ${Math.round(reg.origin_px.y_px)})`
-                                  : "Origin not set"}
-                              </small>
-                            </div>
-                            <div className="pdf-cand-actions">
-                              <select
-                                className="region-level-select"
-                                value={reg.region_type || "plan"}
-                                disabled={busy}
-                                title="Switch region between Plan and Elevation"
-                                aria-label={`Region type for ${reg.name}`}
-                                onClick={(ev) => ev.stopPropagation()}
-                                onChange={(ev) => {
-                                  ev.stopPropagation();
-                                  handleUpdateRegionMeta(reg.region_id, {
-                                    region_type: ev.target.value,
-                                  });
-                                }}
-                              >
-                                <option value="plan">Plan</option>
-                                <option value="elevation">Elevation</option>
-                              </select>
-                              {isElevReg ? (
-                                <button
-                                  type="button"
-                                  className="mini-btn on-approve"
-                                  disabled={busy}
-                                  onClick={(ev) => {
-                                    ev.stopPropagation();
-                                    handleExtractLevels(reg.region_id);
-                                  }}
-                                  title="Extract floor-to-floor levels strictly inside this elevation region"
-                                >
-                                  Extract Region Levels
-                                </button>
-                              ) : (
-                                <select
-                                  className="region-level-select"
-                                  value={currentLevel}
-                                  disabled={busy}
-                                  title="Assign floor level from ProjectState.levels or All Stories (Typical)"
-                                  aria-label={`Floor level for ${reg.name}`}
-                                  onClick={(ev) => ev.stopPropagation()}
-                                  onChange={(ev) => {
-                                    ev.stopPropagation();
-                                    handleUpdateRegionMeta(reg.region_id, {
-                                      floor_level: ev.target.value,
-                                    });
-                                  }}
-                                >
-                                  {availableLevelOptions.length === 0 ? (
-                                    <option value="">Extract levels on Elevation/Section first</option>
-                                  ) : (
-                                    <option value="">-- Level --</option>
-                                  )}
-                                  <option value="ALL">All Stories (Typical)</option>
-                                  {!hasCurrentInList && (
-                                    <option value={currentLevel}>{currentLevel} (unmatched)</option>
-                                  )}
-                                  {availableLevelOptions.map((lv) => (
-                                    <option key={lv.id} value={lv.id}>
-                                      {lv.label}
-                                    </option>
-                                  ))}
-                                </select>
-                              )}
-                              <button
-                                type="button"
-                                className="mini-btn on-reject"
-                                disabled={busy}
-                                onClick={(ev) => {
-                                  ev.stopPropagation();
-                                  handleDeleteRegion(reg.region_id);
-                                }}
-                                aria-label={`Delete region ${reg.name || reg.region_id}`}
-                                title="Delete region"
-                              >
-                                ×
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {activeRegion && openingSourceRegions.length > 0 && (
-                    <div className="pdf-master-grid-row">
-                      <select
-                        className="pdf-select"
-                        value={copyOpeningsSourceId}
-                        onChange={(e) => setCopyOpeningsSourceId(e.target.value)}
-                        disabled={busy}
-                        aria-label="Copy openings source region"
-                      >
-                        {openingSourceRegions.map((src) => (
-                          <option key={src.region_id} value={src.region_id}>
-                            Openings from: P{src.page_number} · {src.name}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={busy || !activeRegion.origin_px || !copyOpeningsSourceId}
-                        onClick={handleCopyOpenings}
-                        title={
-                          activeRegion.origin_px
-                            ? "Copy stairwells/airwells/shafts aligned by (0,0) origin"
-                            : "Set (0,0) origin or stamp Master Grid on this region first"
-                        }
-                      >
-                        Copy Openings From...
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Elevation / Section Level Extraction Strip */}
-              {isElevationOrSection ? (
-                <div className="pdf-controls-strip elev-strip">
-                  <div className="pdf-control-group">
-                    <span className="pdf-group-title">
-                      Structural Floor-to-Floor Level Extraction
-                    </span>
-                    <div className="pdf-inline-form">
-                      <button className="primary" disabled={busy} onClick={() => handleExtractLevels(null)}>
-                        Extract Floor Levels
-                      </button>
-                      <small className="pdf-hint">
-                        Extracts structural floor &amp; roof framing datums only (ignores ceilings,
-                        firewalls, parapets, NGL, and curbs &lt; 1.50 m).
-                      </small>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {/* Calibration & Detection Strip */}
-                  <div className="pdf-controls-strip">
-                    <div className="pdf-control-group">
-                      <span className="pdf-group-title">
-                        Scale Calibration{" "}
-                        <em
-                          className={`pdf-cal-status ${
-                            activeCalibration?.confirmed
-                              ? "confirmed"
-                              : activeCalibration
-                                ? "draft"
-                                : "none"
-                          }`}
-                        >
-                          {activeCalibration?.confirmed
-                            ? `Confirmed (${activeCalibration.meters_per_px.toFixed(5)} m/px)`
-                            : activeCalibration
-                              ? `Unconfirmed (${activeCalibration.meters_per_px.toFixed(5)} m/px)`
-                              : "Uncalibrated"}
-                        </em>
-                      </span>
-                      <div className="pdf-inline-form">
-                        <input
-                          type="number"
-                          step="any"
-                          min="0.0001"
-                          value={knownDist}
-                          onChange={(e) => setKnownDist(e.target.value)}
-                          placeholder="Distance"
-                          aria-label="Known distance"
-                        />
-                        <select
-                          value={unit}
-                          onChange={(e) => setUnit(e.target.value)}
-                          aria-label="Unit"
-                        >
-                          {UNITS.map((u) => (
-                            <option key={u} value={u}>
-                              {u}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          className="secondary"
-                          disabled={busy || !calP1 || !calP2}
-                          onClick={() => handleApplyCalibration(false)}
-                        >
-                          Apply Scale
-                        </button>
-                        <button
-                          className={activeCalibration && !activeCalibration.confirmed ? "primary" : "secondary"}
-                          disabled={busy || !activeCalibration || activeCalibration.confirmed}
-                          onClick={handleConfirmCalibration}
-                        >
-                          {activeCalibration?.confirmed ? "Scale Confirmed" : "Confirm Scale"}
-                        </button>
-                      </div>
-                      <small className="pdf-hint">
-                        {draftPixelDist
-                          ? `Span: ${draftPixelDist.toFixed(1)} px`
-                          : "Use Calibrate (2-Pt) and click two known reference points."}
-                      </small>
-                      {activeCalibration && (
-                        <div
-                          style={{
-                            display: "flex",
-                            flexWrap: "wrap",
-                            alignItems: "center",
-                            gap: "8px",
-                            marginTop: "6px",
-                            padding: "6px 8px",
-                            borderRadius: "6px",
-                            background: footprintSummary.unitMismatch
-                              ? "rgba(245, 158, 11, 0.14)"
-                              : "rgba(56, 189, 248, 0.08)",
-                            border: footprintSummary.unitMismatch
-                              ? "1px solid rgba(245, 158, 11, 0.55)"
-                              : "1px solid rgba(148, 163, 184, 0.2)",
-                            fontSize: "11px",
-                          }}
-                        >
-                          {footprintSummary.hasSpan ? (
-                            <span>
-                              <strong>Footprint:</strong> {footprintSummary.xSpan.toFixed(2)} ×{" "}
-                              {footprintSummary.ySpan.toFixed(2)} m
-                              {footprintSummary.minBay !== null && (
-                                <>
-                                  {" "}
-                                  · <strong>Bays:</strong> {footprintSummary.minBay.toFixed(2)}–
-                                  {footprintSummary.maxBay.toFixed(2)} m
-                                </>
-                              )}{" "}
-                              · <strong>Unit:</strong> {activeCalibration.unit}
-                            </span>
-                          ) : (
-                            <span>
-                              <strong>Active Unit:</strong> {activeCalibration.unit}
-                            </span>
-                          )}
-                          {footprintSummary.unitMismatch && (
-                            <span
-                              style={{
-                                background: "#92400e",
-                                color: "#fef3c7",
-                                padding: "3px 8px",
-                                borderRadius: "4px",
-                                fontWeight: 700,
-                              }}
-                            >
-                              Possible Unit Mismatch
-                            </span>
-                          )}
-                          <label style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                            <span>Quick Unit:</span>
-                            <select
-                              className="pdf-select"
-                              aria-label="Quick override drawing unit"
-                              value={activeCalibration.unit}
-                              disabled={busy}
-                              onChange={(e) => handleQuickSetUnit(e.target.value)}
-                              style={{ padding: "4px 8px", fontSize: "12px" }}
-                            >
-                              {UNITS.map((u) => (
-                                <option key={u} value={u}>
-                                  {u}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="pdf-control-group">
-                      <span className="pdf-group-title">Element Detection</span>
-                      <div className="pdf-inline-form">
-                        <select
-                          value={method}
-                          onChange={(e) => setMethod(e.target.value)}
-                          aria-label="Detection method"
-                        >
-                          {METHODS.map((m) => (
-                            <option key={m.value} value={m.value}>
-                              {m.label}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          className="secondary"
-                          disabled={busy}
-                          onClick={() => handleRunExtraction({ detectGrids: true, detectColumns: true })}
-                        >
-                          2. Detect Grids &amp; Columns
-                        </button>
-                        <button
-                          className="secondary pdf-launch-btn"
-                          disabled={busy}
-                          onClick={() => handleRunExtraction({ detectGrids: false, detectColumns: true })}
-                          title="Scan only shaded/hatched columns while preserving stamped or traced grids"
-                        >
-                          Scan Columns Only
-                        </button>
-                        <button
-                          type="button"
-                          className="secondary pdf-launch-btn"
-                          disabled={busy}
-                          onClick={handleSmartScanPage}
-                          title="1-click Smart Auto-Scan: auto-detect scale (1:100M), infer floor levels, extract grids, columns, diagonal beams, stairs/openings, and snap & clean"
-                        >
-                          Smart Auto-Scan Page
-                        </button>
-                      </div>
-                      <div
-                        className="pdf-inline-form"
-                        style={{ marginTop: "6px", flexWrap: "wrap", gap: "6px" }}
-                      >
-                        <label className="pdf-field-chip" title="Snap & merge tolerance in millimeters">
-                          <span>Snap Tol (mm)</span>
-                          <input
-                            type="number"
-                            min="10"
-                            max="2000"
-                            step="10"
-                            value={snapTolMm}
-                            onChange={(e) => setSnapTolMm(e.target.value)}
-                            aria-label="Snap tolerance (mm)"
-                            style={{ width: 68 }}
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          className="mini-btn"
-                          disabled={busy || !activeCalibration?.confirmed}
-                          onClick={() =>
-                            handleSnapAndClean({ snapColumns: true, mergeDuplicates: false })
-                          }
-                          title="Snap columns and diagonal beam endpoints onto nearest grid intersections"
-                        >
-                          Snap Columns to Grids
-                        </button>
-                        <button
-                          type="button"
-                          className="mini-btn"
-                          disabled={busy || !activeCalibration?.confirmed}
-                          onClick={() =>
-                            handleSnapAndClean({ snapColumns: false, mergeDuplicates: true })
-                          }
-                          title="Merge duplicate same-axis grids and overlapping columns"
-                        >
-                          Merge Duplicates
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Collapsible DXF Layer Filter Panel (CAD imports only) */}
-                  {doc.source_format === "CAD" && (doc.cad_layers || []).length > 0 && (
-                    <div className="pdf-detect-settings" style={{ marginBottom: "8px" }}>
-                      <button
-                        type="button"
-                        className="pdf-settings-toggle"
-                        onClick={() => setShowCadLayers((v) => !v)}
-                      >
-                        <span>{showCadLayers ? "▾" : "▸"} DXF Layers</span>
-                        <small>
-                          {cadLayerDraft.length} / {doc.cad_layers.length} selected
-                          {doc.detected_cad_unit ? ` · Unit: ${doc.detected_cad_unit}` : ""}
-                        </small>
-                      </button>
-                      {showCadLayers && (
-                        <div style={{ padding: "8px 10px", display: "flex", flexDirection: "column", gap: "8px" }}>
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
-                            <button
-                              type="button"
-                              className="mini-btn"
-                              disabled={busy}
-                              onClick={() =>
-                                setCadLayerDraft(
-                                  doc.cad_layers
-                                    .filter(
-                                      (ly) =>
-                                        ly.is_on &&
-                                        !ly.is_frozen &&
-                                        ["structural", "grid", "opening"].includes(ly.category)
-                                    )
-                                    .map((ly) => ly.name)
-                                )
-                              }
-                            >
-                              Select Structural
-                            </button>
-                            <button
-                              type="button"
-                              className="mini-btn"
-                              disabled={busy}
-                              onClick={() => setCadLayerDraft(doc.cad_layers.map((ly) => ly.name))}
-                            >
-                              Select All
-                            </button>
-                            <button
-                              type="button"
-                              className="mini-btn"
-                              disabled={busy}
-                              onClick={() =>
-                                setCadLayerDraft(
-                                  doc.cad_layers.filter((ly) => ly.selected).map((ly) => ly.name)
-                                )
-                              }
-                            >
-                              Reset
-                            </button>
-                            <button
-                              type="button"
-                              className="mini-btn on-approve"
-                              disabled={busy || cadLayerDraft.length === 0}
-                              onClick={handleApplyCadLayers}
-                            >
-                              Apply Layers &amp; Re-Render
-                            </button>
-                          </div>
-                          <div
-                            style={{
-                              display: "grid",
-                              gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))",
-                              gap: "6px",
-                              maxHeight: "170px",
-                              overflowY: "auto",
-                            }}
-                          >
-                            {doc.cad_layers.map((ly) => {
-                              const checked = cadLayerDraft.includes(ly.name);
-                              return (
-                                <label
-                                  key={ly.name}
-                                  className="pdf-check-chip"
-                                  style={{ justifyContent: "space-between", fontSize: "11px" }}
-                                  title={`Category: ${ly.category} | Entities: ${ly.entity_count} | ${
-                                    ly.is_frozen ? "Frozen" : ly.is_on ? "On" : "Off"
-                                  }`}
-                                >
-                                  <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", overflow: "hidden" }}>
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      onChange={(e) => {
-                                        if (e.target.checked) {
-                                          setCadLayerDraft((prev) =>
-                                            prev.includes(ly.name) ? prev : [...prev, ly.name]
-                                          );
-                                        } else {
-                                          setCadLayerDraft((prev) => prev.filter((n) => n !== ly.name));
-                                        }
-                                      }}
-                                    />
-                                    <span style={{ textOverflow: "ellipsis", overflow: "hidden", whiteSpace: "nowrap" }}>
-                                      {ly.name}
-                                    </span>
-                                  </span>
-                                  <small style={{ opacity: 0.75, whiteSpace: "nowrap" }}>
-                                    {ly.category.slice(0, 4)} · {ly.entity_count}
-                                    {ly.is_frozen ? " (F)" : !ly.is_on ? " (Off)" : ""}
-                                  </small>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Collapsible Detection Settings Bar */}
-                  <div className="pdf-detect-settings">
-                    <button
-                      type="button"
-                      className="pdf-settings-toggle"
-                      onClick={() => setShowDetectSettings((v) => !v)}
-                    >
-                      <span>{showDetectSettings ? "▾" : "▸"} Detection Settings</span>
-                      <small>
-                        {requireGridLabel ? "Labeled Grids" : "All Lines"} ·{" "}
-                        {COLUMN_FILL_MODES.find((m) => m.value === columnFillMode)?.label || columnFillMode}{" "}
-                        · Col {minColSizeM}–{maxColSizeM}m · Fill ≥{minColFillPct}%
-                      </small>
-                    </button>
-                    {showDetectSettings && (
-                      <div className="pdf-settings-fields">
-                        <label className="pdf-check-chip">
-                          <input
-                            type="checkbox"
-                            checked={requireGridLabel}
-                            onChange={(e) => setRequireGridLabel(e.target.checked)}
-                          />
-                          <span>Labeled Grids Only</span>
-                        </label>
-                        <label className="pdf-field-chip">
-                          <span>Min Grid Span (%)</span>
-                          <input
-                            type="number"
-                            min="5"
-                            max="95"
-                            step="1"
-                            value={minSpanPct}
-                            onChange={(e) => setMinSpanPct(e.target.value)}
-                          />
-                        </label>
-                        <label className="pdf-field-chip">
-                          <span>Border Margin (%)</span>
-                          <input
-                            type="number"
-                            min="0"
-                            max="25"
-                            step="1"
-                            value={borderMarginPct}
-                            onChange={(e) => setBorderMarginPct(e.target.value)}
-                          />
-                        </label>
-                        <label className="pdf-field-chip">
-                          <span>Cluster Tolerance (px)</span>
-                          <input
-                            type="number"
-                            min="1"
-                            max="50"
-                            step="1"
-                            value={clusterTolPx}
-                            onChange={(e) => setClusterTolPx(e.target.value)}
-                          />
-                        </label>
-                        <label className="pdf-check-chip">
-                          <input
-                            type="checkbox"
-                            checked={mergeDashed}
-                            onChange={(e) => setMergeDashed(e.target.checked)}
-                          />
-                          <span>Merge dashed</span>
-                        </label>
-                        <label className="pdf-check-chip">
-                          <input
-                            type="checkbox"
-                            checked={detectLabels}
-                            onChange={(e) => setDetectLabels(e.target.checked)}
-                          />
-                          <span>Detect labels</span>
-                        </label>
-
-                        <span className="pdf-settings-divider" aria-hidden="true" />
-
-                        <label className="pdf-field-chip">
-                          <span>Column Fill Mode</span>
-                          <select
-                            className="pdf-select pdf-compact-select"
-                            value={columnFillMode}
-                            onChange={(e) => setColumnFillMode(e.target.value)}
-                          >
-                            {COLUMN_FILL_MODES.map((m) => (
-                              <option key={m.value} value={m.value}>
-                                {m.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label className="pdf-field-chip">
-                          <span>Col Size (m)</span>
-                          <input
-                            type="number"
-                            min="0.05"
-                            max="5"
-                            step="0.02"
-                            value={minColSizeM}
-                            onChange={(e) => setMinColSizeM(e.target.value)}
-                            aria-label="Min column size (m)"
-                          />
-                          <span>–</span>
-                          <input
-                            type="number"
-                            min="0.1"
-                            max="10"
-                            step="0.05"
-                            value={maxColSizeM}
-                            onChange={(e) => setMaxColSizeM(e.target.value)}
-                            aria-label="Max column size (m)"
-                          />
-                        </label>
-                        <label className="pdf-field-chip">
-                          <span>Min Fill (%)</span>
-                          <input
-                            type="number"
-                            min="5"
-                            max="100"
-                            step="5"
-                            value={minColFillPct}
-                            onChange={(e) => setMinColFillPct(e.target.value)}
-                          />
-                        </label>
-                        <label className="pdf-field-chip">
-                          <span>Max Aspect Ratio</span>
-                          <input
-                            type="number"
-                            min="1"
-                            max="10"
-                            step="0.1"
-                            value={maxColAspect}
-                            onChange={(e) => setMaxColAspect(e.target.value)}
-                          />
-                        </label>
-                        <label className="pdf-check-chip">
-                          <input
-                            type="checkbox"
-                            checked={requireNearGrid}
-                            onChange={(e) => setRequireNearGrid(e.target.checked)}
-                          />
-                          <span>Near Grids Only</span>
-                        </label>
-                        <label className="pdf-check-chip">
-                          <input
-                            type="checkbox"
-                            checked={detectDiagonalBeams}
-                            onChange={(e) => setDetectDiagonalBeams(e.target.checked)}
-                          />
-                          <span>Detect Diagonal Beams</span>
-                        </label>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-
               {/* P1-6: View, Plan Opacity, Layer Visibility & Ghost-Floor Overlay Bar */}
               <div
                 className="pdf-toolbar"
@@ -3989,7 +3208,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
                     </select>
                   </label>
                 )}
-                <span style={{ color: "#94a3b8", fontSize: "0.75rem" }}>
+                <span className="pdf-meta-dim">
                   Hotkeys: V Inspect · X/Y Grid · C Col · B Beam · O Opening · W CHB
                 </span>
               </div>
@@ -4718,6 +3937,791 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
                   </svg>
                 </div>
               </div>
+              {/* Plan Regions & Master Grid Panel */}
+              {!isElevationOrSection && (
+                <div className="pdf-regions-bar">
+                  <div className="pdf-regions-top">
+                    <span className="pdf-group-title">
+                      Plan Regions ({pageRegions.length})
+                      {doc.master_grid && (
+                        <em className="pdf-cal-status confirmed">
+                          Master Grid Locked ({doc.master_grid.grid_x_m.length}X ×{" "}
+                          {doc.master_grid.grid_y_m.length}Y)
+                        </em>
+                      )}
+                    </span>
+                    <div className="pdf-inline-form">
+                      <label className="pdf-field-chip">
+                        <span>Active Target Region</span>
+                        <select
+                          className="pdf-select"
+                          value={activeRegionId}
+                          onChange={(e) => setActiveRegionId(e.target.value)}
+                          disabled={busy}
+                        >
+                          <option value="">Full Sheet (No Crop)</option>
+                          {pageRegions.map((reg) => (
+                            <option key={reg.region_id} value={reg.region_id}>
+                              {reg.name}
+                              {reg.floor_level ? ` [${reg.floor_level}]` : ""}
+                              {reg.origin_px ? " ◎" : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {activeRegion && (
+                        <>
+                          <button
+                            type="button"
+                            className="secondary pdf-launch-btn"
+                            disabled={!canLockMaster}
+                            onClick={handleLockMasterGrid}
+                            title="Lock this region's approved grids and (0,0) origin as the document Master Grid"
+                          >
+                            Lock as Master Grid
+                          </button>
+
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {mode === "draw_region" && (
+                    <div className="pdf-inline-form">
+                      <select
+                        className="pdf-select"
+                        value={newRegionType}
+                        onChange={(e) => {
+                          const nextType = e.target.value;
+                          setNewRegionType(nextType);
+                          if (nextType === "elevation") {
+                            setNewRegionLevel("");
+                            if (!newRegionName.trim()) {
+                              const elevCount = pageRegions.filter(
+                                (r) => (r.region_type || "plan") === "elevation"
+                              ).length;
+                              setNewRegionName(`Elevation ${elevCount + 1}`);
+                            }
+                          }
+                        }}
+                        disabled={busy}
+                        aria-label="New region type"
+                      >
+                        <option value="plan">Plan Region</option>
+                        <option value="elevation">Elevation Region</option>
+                      </select>
+                      <input
+                        type="text"
+                        aria-label="New region name"
+                        value={newRegionName}
+                        onChange={(e) => setNewRegionName(e.target.value)}
+                        placeholder={
+                          newRegionType === "elevation"
+                            ? "New elevation name (e.g. Elevation 1)"
+                            : "New region name (e.g. Second Floor Plan)"
+                        }
+                        style={{ minWidth: 210 }}
+                      />
+                      <select
+                        className="pdf-select"
+                        value={newRegionType === "elevation" ? "" : newRegionLevel}
+                        onChange={(e) => setNewRegionLevel(e.target.value)}
+                        disabled={busy || newRegionType === "elevation"}
+                        aria-label="New region floor level"
+                      >
+                        {newRegionType === "elevation" ? (
+                          <option value="">Elevation (N/A)</option>
+                        ) : availableLevelOptions.length === 0 ? (
+                          <>
+                            <option value="">Extract levels on Elevation/Section first</option>
+                            <option value="ALL">All Stories (Typical)</option>
+                          </>
+                        ) : (
+                          <>
+                            <option value="">Select Level...</option>
+                            <option value="ALL">All Stories (Typical)</option>
+                            {availableLevelOptions.map((lv) => (
+                              <option key={lv.id} value={lv.id}>
+                                {lv.label}
+                              </option>
+                            ))}
+                          </>
+                        )}
+                      </select>
+                      <small className="pdf-hint">
+                        {regionCorner1
+                          ? "Corner 1 set — click opposite corner to save region."
+                          : "Click two opposite corners on the plan image."}
+                      </small>
+                    </div>
+                  )}
+
+                  {pageRegions.length > 0 && (
+                    <div className="pdf-region-cards">
+                      {pageRegions.map((reg) => {
+                        const isAct = reg.region_id === activeRegionId;
+                        const isElevReg = (reg.region_type || "plan") === "elevation";
+                        const currentLevel = reg.floor_level || "";
+                        const hasCurrentInList =
+                          !currentLevel ||
+                          currentLevel.toUpperCase() === "ALL" ||
+                          availableLevelOptions.some(
+                            (lv) => lv.id.toUpperCase() === currentLevel.toUpperCase()
+                          );
+                        return (
+                          <div
+                            key={reg.region_id}
+                            role="button"
+                            tabIndex={0}
+                            className={`pdf-region-card ${isAct ? "active" : ""}`}
+                            style={isElevReg ? { borderLeftColor: "#f59e0b" } : undefined}
+                            onClick={() => setActiveRegionId(reg.region_id)}
+                            onKeyDown={(ev) =>
+                              handleInteractiveKeyDown(ev, () => setActiveRegionId(reg.region_id))
+                            }
+                          >
+                            <div className="pdf-region-card-main">
+                              <strong>
+                                {isElevReg ? "[ELEV] " : ""}
+                                {reg.name}
+                              </strong>
+                              <small>
+                                {isElevReg
+                                  ? "Elevation Region · "
+                                  : reg.floor_level
+                                  ? `Level: ${reg.floor_level === "ALL" ? "All Stories (Typical)" : reg.floor_level} · `
+                                  : ""}
+                                {Math.round(reg.width_px)}×{Math.round(reg.height_px)} px ·{" "}
+                                {isElevReg
+                                  ? "Scoped datum extraction"
+                                  : reg.origin_px
+                                  ? `Origin (${Math.round(reg.origin_px.x_px)}, ${Math.round(reg.origin_px.y_px)})`
+                                  : "Origin not set"}
+                              </small>
+                            </div>
+                            <div className="pdf-cand-actions">
+                              <select
+                                className="region-level-select"
+                                value={reg.region_type || "plan"}
+                                disabled={busy}
+                                title="Switch region between Plan and Elevation"
+                                aria-label={`Region type for ${reg.name}`}
+                                onClick={(ev) => ev.stopPropagation()}
+                                onChange={(ev) => {
+                                  ev.stopPropagation();
+                                  handleUpdateRegionMeta(reg.region_id, {
+                                    region_type: ev.target.value,
+                                  });
+                                }}
+                              >
+                                <option value="plan">Plan</option>
+                                <option value="elevation">Elevation</option>
+                              </select>
+                              {isElevReg ? (
+                                <button
+                                  type="button"
+                                  className="mini-btn on-approve"
+                                  disabled={busy}
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    handleExtractLevels(reg.region_id);
+                                  }}
+                                  title="Extract floor-to-floor levels strictly inside this elevation region"
+                                >
+                                  Extract Region Levels
+                                </button>
+                              ) : (
+                                <select
+                                  className="region-level-select"
+                                  value={currentLevel}
+                                  disabled={busy}
+                                  title="Assign floor level from ProjectState.levels or All Stories (Typical)"
+                                  aria-label={`Floor level for ${reg.name}`}
+                                  onClick={(ev) => ev.stopPropagation()}
+                                  onChange={(ev) => {
+                                    ev.stopPropagation();
+                                    handleUpdateRegionMeta(reg.region_id, {
+                                      floor_level: ev.target.value,
+                                    });
+                                  }}
+                                >
+                                  {availableLevelOptions.length === 0 ? (
+                                    <option value="">Extract levels on Elevation/Section first</option>
+                                  ) : (
+                                    <option value="">-- Level --</option>
+                                  )}
+                                  <option value="ALL">All Stories (Typical)</option>
+                                  {!hasCurrentInList && (
+                                    <option value={currentLevel}>{currentLevel} (unmatched)</option>
+                                  )}
+                                  {availableLevelOptions.map((lv) => (
+                                    <option key={lv.id} value={lv.id}>
+                                      {lv.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                              <button
+                                type="button"
+                                className="mini-btn on-reject"
+                                disabled={busy}
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  handleDeleteRegion(reg.region_id);
+                                }}
+                                aria-label={`Delete region ${reg.name || reg.region_id}`}
+                                title="Delete region"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {activeRegion && openingSourceRegions.length > 0 && (
+                    <div className="pdf-master-grid-row">
+                      <select
+                        className="pdf-select"
+                        value={copyOpeningsSourceId}
+                        onChange={(e) => setCopyOpeningsSourceId(e.target.value)}
+                        disabled={busy}
+                        aria-label="Copy openings source region"
+                      >
+                        {openingSourceRegions.map((src) => (
+                          <option key={src.region_id} value={src.region_id}>
+                            Openings from: P{src.page_number} · {src.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy || !activeRegion.origin_px || !copyOpeningsSourceId}
+                        onClick={handleCopyOpenings}
+                        title={
+                          activeRegion.origin_px
+                            ? "Copy stairwells/airwells/shafts aligned by (0,0) origin"
+                            : "Set (0,0) origin or stamp Master Grid on this region first"
+                        }
+                      >
+                        Copy Openings From...
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Elevation / Section Level Extraction Strip */}
+              {isElevationOrSection ? (
+                <div className="pdf-controls-strip elev-strip">
+                  <div className="pdf-control-group">
+                    <span className="pdf-group-title">
+                      Structural Floor-to-Floor Level Extraction
+                    </span>
+                    <div className="pdf-inline-form">
+                      <button className="primary" disabled={busy} onClick={() => handleExtractLevels(null)}>
+                        Extract Floor Levels
+                      </button>
+                      <small className="pdf-hint">
+                        Extracts structural floor &amp; roof framing datums only (ignores ceilings,
+                        firewalls, parapets, NGL, and curbs &lt; 1.50 m).
+                      </small>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Calibration & Detection Strip */}
+                  <div className="pdf-controls-strip">
+                    <div className="pdf-control-group">
+                      <span className="pdf-group-title">
+                        Scale Calibration{" "}
+                        <em
+                          className={`pdf-cal-status ${
+                            activeCalibration?.confirmed
+                              ? "confirmed"
+                              : activeCalibration
+                                ? "draft"
+                                : "none"
+                          }`}
+                        >
+                          {activeCalibration?.confirmed
+                            ? `Confirmed (${activeCalibration.meters_per_px.toFixed(5)} m/px)`
+                            : activeCalibration
+                              ? `Unconfirmed (${activeCalibration.meters_per_px.toFixed(5)} m/px)`
+                              : "Uncalibrated"}
+                        </em>
+                      </span>
+                      <div className="pdf-inline-form">
+                        <input
+                          type="number"
+                          step="any"
+                          min="0.0001"
+                          value={knownDist}
+                          onChange={(e) => setKnownDist(e.target.value)}
+                          placeholder="Distance"
+                          aria-label="Known distance"
+                        />
+                        <select
+                          value={unit}
+                          onChange={(e) => setUnit(e.target.value)}
+                          aria-label="Unit"
+                        >
+                          {UNITS.map((u) => (
+                            <option key={u} value={u}>
+                              {u}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          className="secondary"
+                          disabled={busy || !calP1 || !calP2}
+                          onClick={() => handleApplyCalibration(false)}
+                        >
+                          Apply Scale
+                        </button>
+                        <button
+                          className={activeCalibration && !activeCalibration.confirmed ? "primary" : "secondary"}
+                          disabled={busy || !activeCalibration || activeCalibration.confirmed}
+                          onClick={handleConfirmCalibration}
+                        >
+                          {activeCalibration?.confirmed ? "Scale Confirmed" : "Confirm Scale"}
+                        </button>
+                      </div>
+                      <small className="pdf-hint">
+                        {draftPixelDist
+                          ? `Span: ${draftPixelDist.toFixed(1)} px`
+                          : "Use Calibrate (2-Pt) and click two known reference points."}
+                      </small>
+                      {activeCalibration && (
+                        <div
+                          style={{
+                            display: "flex",
+                            flexWrap: "wrap",
+                            alignItems: "center",
+                            gap: "8px",
+                            marginTop: "6px",
+                            padding: "6px 8px",
+                            borderRadius: "6px",
+                            background: footprintSummary.unitMismatch
+                              ? "rgba(245, 158, 11, 0.14)"
+                              : "rgba(56, 189, 248, 0.08)",
+                            border: footprintSummary.unitMismatch
+                              ? "1px solid rgba(245, 158, 11, 0.55)"
+                              : "1px solid rgba(148, 163, 184, 0.2)",
+                            fontSize: "11px",
+                          }}
+                        >
+                          {footprintSummary.hasSpan ? (
+                            <span>
+                              <strong>Footprint:</strong> {footprintSummary.xSpan.toFixed(2)} ×{" "}
+                              {footprintSummary.ySpan.toFixed(2)} m
+                              {footprintSummary.minBay !== null && (
+                                <>
+                                  {" "}
+                                  · <strong>Bays:</strong> {footprintSummary.minBay.toFixed(2)}–
+                                  {footprintSummary.maxBay.toFixed(2)} m
+                                </>
+                              )}{" "}
+                              · <strong>Unit:</strong> {activeCalibration.unit}
+                            </span>
+                          ) : (
+                            <span>
+                              <strong>Active Unit:</strong> {activeCalibration.unit}
+                            </span>
+                          )}
+                          {footprintSummary.unitMismatch && (
+                            <span
+                              style={{
+                                background: "#92400e",
+                                color: "#fef3c7",
+                                padding: "3px 8px",
+                                borderRadius: "4px",
+                                fontWeight: 700,
+                              }}
+                            >
+                              Possible Unit Mismatch
+                            </span>
+                          )}
+                          <label style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                            <span>Quick Unit:</span>
+                            <select
+                              className="pdf-select"
+                              aria-label="Quick override drawing unit"
+                              value={activeCalibration.unit}
+                              disabled={busy}
+                              onChange={(e) => handleQuickSetUnit(e.target.value)}
+                              style={{ padding: "4px 8px", fontSize: "12px" }}
+                            >
+                              {UNITS.map((u) => (
+                                <option key={u} value={u}>
+                                  {u}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pdf-control-group">
+                      <span className="pdf-group-title">Element Detection</span>
+                      <div className="pdf-inline-form">
+                        <select
+                          value={method}
+                          onChange={(e) => setMethod(e.target.value)}
+                          aria-label="Detection method"
+                        >
+                          {METHODS.map((m) => (
+                            <option key={m.value} value={m.value}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          className="secondary"
+                          disabled={busy}
+                          onClick={() => handleRunExtraction({ detectGrids: true, detectColumns: true })}
+                        >
+                          2. Detect Grids &amp; Columns
+                        </button>
+                        <button
+                          className="secondary pdf-launch-btn"
+                          disabled={busy}
+                          onClick={() => handleRunExtraction({ detectGrids: false, detectColumns: true })}
+                          title="Scan only shaded/hatched columns while preserving stamped or traced grids"
+                        >
+                          Scan Columns Only
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary pdf-launch-btn"
+                          disabled={busy}
+                          onClick={handleSmartScanPage}
+                          title="1-click Smart Auto-Scan: auto-detect scale (1:100M), infer floor levels, extract grids, columns, diagonal beams, stairs/openings, and snap & clean"
+                        >
+                          Smart Auto-Scan Page
+                        </button>
+                      </div>
+                      <div
+                        className="pdf-inline-form"
+                        style={{ marginTop: "6px", flexWrap: "wrap", gap: "6px" }}
+                      >
+                        <label className="pdf-field-chip" title="Snap & merge tolerance in millimeters">
+                          <span>Snap Tol (mm)</span>
+                          <input
+                            type="number"
+                            min="10"
+                            max="2000"
+                            step="10"
+                            value={snapTolMm}
+                            onChange={(e) => setSnapTolMm(e.target.value)}
+                            aria-label="Snap tolerance (mm)"
+                            style={{ width: 68 }}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="mini-btn"
+                          disabled={busy || !activeCalibration?.confirmed}
+                          onClick={() =>
+                            handleSnapAndClean({ snapColumns: true, mergeDuplicates: false })
+                          }
+                          title="Snap columns and diagonal beam endpoints onto nearest grid intersections"
+                        >
+                          Snap Columns to Grids
+                        </button>
+                        <button
+                          type="button"
+                          className="mini-btn"
+                          disabled={busy || !activeCalibration?.confirmed}
+                          onClick={() =>
+                            handleSnapAndClean({ snapColumns: false, mergeDuplicates: true })
+                          }
+                          title="Merge duplicate same-axis grids and overlapping columns"
+                        >
+                          Merge Duplicates
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Collapsible DXF Layer Filter Panel (CAD imports only) */}
+                  {doc.source_format === "CAD" && (doc.cad_layers || []).length > 0 && (
+                    <div className="pdf-detect-settings" style={{ marginBottom: "8px" }}>
+                      <button
+                        type="button"
+                        className="pdf-settings-toggle"
+                        onClick={() => setShowCadLayers((v) => !v)}
+                      >
+                        <span>{showCadLayers ? "▾" : "▸"} DXF Layers</span>
+                        <small>
+                          {cadLayerDraft.length} / {doc.cad_layers.length} selected
+                          {doc.detected_cad_unit ? ` · Unit: ${doc.detected_cad_unit}` : ""}
+                        </small>
+                      </button>
+                      {showCadLayers && (
+                        <div style={{ padding: "8px 10px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
+                            <button
+                              type="button"
+                              className="mini-btn"
+                              disabled={busy}
+                              onClick={() =>
+                                setCadLayerDraft(
+                                  doc.cad_layers
+                                    .filter(
+                                      (ly) =>
+                                        ly.is_on &&
+                                        !ly.is_frozen &&
+                                        ["structural", "grid", "opening"].includes(ly.category)
+                                    )
+                                    .map((ly) => ly.name)
+                                )
+                              }
+                            >
+                              Select Structural
+                            </button>
+                            <button
+                              type="button"
+                              className="mini-btn"
+                              disabled={busy}
+                              onClick={() => setCadLayerDraft(doc.cad_layers.map((ly) => ly.name))}
+                            >
+                              Select All
+                            </button>
+                            <button
+                              type="button"
+                              className="mini-btn"
+                              disabled={busy}
+                              onClick={() =>
+                                setCadLayerDraft(
+                                  doc.cad_layers.filter((ly) => ly.selected).map((ly) => ly.name)
+                                )
+                              }
+                            >
+                              Reset
+                            </button>
+                            <button
+                              type="button"
+                              className="mini-btn on-approve"
+                              disabled={busy || cadLayerDraft.length === 0}
+                              onClick={handleApplyCadLayers}
+                            >
+                              Apply Layers &amp; Re-Render
+                            </button>
+                          </div>
+                          <div
+                            style={{
+                              display: "grid",
+                              gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))",
+                              gap: "6px",
+                              maxHeight: "170px",
+                              overflowY: "auto",
+                            }}
+                          >
+                            {doc.cad_layers.map((ly) => {
+                              const checked = cadLayerDraft.includes(ly.name);
+                              return (
+                                <label
+                                  key={ly.name}
+                                  className="pdf-check-chip"
+                                  style={{ justifyContent: "space-between", fontSize: "11px" }}
+                                  title={`Category: ${ly.category} | Entities: ${ly.entity_count} | ${
+                                    ly.is_frozen ? "Frozen" : ly.is_on ? "On" : "Off"
+                                  }`}
+                                >
+                                  <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", overflow: "hidden" }}>
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={(e) => {
+                                        if (e.target.checked) {
+                                          setCadLayerDraft((prev) =>
+                                            prev.includes(ly.name) ? prev : [...prev, ly.name]
+                                          );
+                                        } else {
+                                          setCadLayerDraft((prev) => prev.filter((n) => n !== ly.name));
+                                        }
+                                      }}
+                                    />
+                                    <span style={{ textOverflow: "ellipsis", overflow: "hidden", whiteSpace: "nowrap" }}>
+                                      {ly.name}
+                                    </span>
+                                  </span>
+                                  <small style={{ opacity: 0.75, whiteSpace: "nowrap" }}>
+                                    {ly.category.slice(0, 4)} · {ly.entity_count}
+                                    {ly.is_frozen ? " (F)" : !ly.is_on ? " (Off)" : ""}
+                                  </small>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Collapsible Detection Settings Bar */}
+                  <div className="pdf-detect-settings">
+                    <button
+                      type="button"
+                      className="pdf-settings-toggle"
+                      aria-expanded={showDetectSettings}
+                      onClick={() => setShowDetectSettings((v) => !v)}
+                    >
+                      <span>{showDetectSettings ? "▾" : "▸"} Detection Settings</span>
+                      <small>
+                        {requireGridLabel ? "Labeled Grids" : "All Lines"} ·{" "}
+                        {COLUMN_FILL_MODES.find((m) => m.value === columnFillMode)?.label || columnFillMode}{" "}
+                        · Col {minColSizeM}–{maxColSizeM}m · Fill ≥{minColFillPct}%
+                      </small>
+                    </button>
+                    {showDetectSettings && (
+                      <div className="pdf-settings-fields">
+                        <label className="pdf-check-chip">
+                          <input
+                            type="checkbox"
+                            checked={requireGridLabel}
+                            onChange={(e) => setRequireGridLabel(e.target.checked)}
+                          />
+                          <span>Labeled Grids Only</span>
+                        </label>
+                        <label className="pdf-field-chip">
+                          <span>Min Grid Span (%)</span>
+                          <input
+                            type="number"
+                            min="5"
+                            max="95"
+                            step="1"
+                            value={minSpanPct}
+                            onChange={(e) => setMinSpanPct(e.target.value)}
+                          />
+                        </label>
+                        <label className="pdf-field-chip">
+                          <span>Border Margin (%)</span>
+                          <input
+                            type="number"
+                            min="0"
+                            max="25"
+                            step="1"
+                            value={borderMarginPct}
+                            onChange={(e) => setBorderMarginPct(e.target.value)}
+                          />
+                        </label>
+                        <label className="pdf-field-chip">
+                          <span>Cluster Tolerance (px)</span>
+                          <input
+                            type="number"
+                            min="1"
+                            max="50"
+                            step="1"
+                            value={clusterTolPx}
+                            onChange={(e) => setClusterTolPx(e.target.value)}
+                          />
+                        </label>
+                        <label className="pdf-check-chip">
+                          <input
+                            type="checkbox"
+                            checked={mergeDashed}
+                            onChange={(e) => setMergeDashed(e.target.checked)}
+                          />
+                          <span>Merge dashed</span>
+                        </label>
+                        <label className="pdf-check-chip">
+                          <input
+                            type="checkbox"
+                            checked={detectLabels}
+                            onChange={(e) => setDetectLabels(e.target.checked)}
+                          />
+                          <span>Detect labels</span>
+                        </label>
+
+                        <span className="pdf-settings-divider" aria-hidden="true" />
+
+                        <label className="pdf-field-chip">
+                          <span>Column Fill Mode</span>
+                          <select
+                            className="pdf-select pdf-compact-select"
+                            value={columnFillMode}
+                            onChange={(e) => setColumnFillMode(e.target.value)}
+                          >
+                            {COLUMN_FILL_MODES.map((m) => (
+                              <option key={m.value} value={m.value}>
+                                {m.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="pdf-field-chip">
+                          <span>Col Size (m)</span>
+                          <input
+                            type="number"
+                            min="0.05"
+                            max="5"
+                            step="0.02"
+                            value={minColSizeM}
+                            onChange={(e) => setMinColSizeM(e.target.value)}
+                            aria-label="Min column size (m)"
+                          />
+                          <span>–</span>
+                          <input
+                            type="number"
+                            min="0.1"
+                            max="10"
+                            step="0.05"
+                            value={maxColSizeM}
+                            onChange={(e) => setMaxColSizeM(e.target.value)}
+                            aria-label="Max column size (m)"
+                          />
+                        </label>
+                        <label className="pdf-field-chip">
+                          <span>Min Fill (%)</span>
+                          <input
+                            type="number"
+                            min="5"
+                            max="100"
+                            step="5"
+                            value={minColFillPct}
+                            onChange={(e) => setMinColFillPct(e.target.value)}
+                          />
+                        </label>
+                        <label className="pdf-field-chip">
+                          <span>Max Aspect Ratio</span>
+                          <input
+                            type="number"
+                            min="1"
+                            max="10"
+                            step="0.1"
+                            value={maxColAspect}
+                            onChange={(e) => setMaxColAspect(e.target.value)}
+                          />
+                        </label>
+                        <label className="pdf-check-chip">
+                          <input
+                            type="checkbox"
+                            checked={requireNearGrid}
+                            onChange={(e) => setRequireNearGrid(e.target.checked)}
+                          />
+                          <span>Near Grids Only</span>
+                        </label>
+                        <label className="pdf-check-chip">
+                          <input
+                            type="checkbox"
+                            checked={detectDiagonalBeams}
+                            onChange={(e) => setDetectDiagonalBeams(e.target.checked)}
+                          />
+                          <span>Detect Diagonal Beams</span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
             </div>
 
             {/* Right Review & Transfer Panel */}
