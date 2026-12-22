@@ -535,6 +535,8 @@ if FRONTEND_DIST.is_dir():
                     return _static_file_response(candidate)
             except (OSError, ValueError):
                 pass
+        if full_path == ".well-known" or full_path.startswith(".well-known/"):
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
         index_html = FRONTEND_DIST / "index.html"
         if index_html.is_file():
             return FileResponse(index_html)

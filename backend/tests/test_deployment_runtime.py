@@ -350,10 +350,17 @@ def test_spa_catch_all_supports_head_requests():
 
     main_src = (ROOT / "backend" / "app" / "main.py").read_text(encoding="utf-8")
     assert '@app.api_route("/{full_path:path}", methods=["GET", "HEAD"]' in main_src
+    assert 'full_path.startswith(".well-known/")' in main_src
 
     if FRONTEND_DIST.is_dir():
         with TestClient(app) as client:
             for path in ("/", "/privacy", "/terms"):
                 resp = client.head(path)
                 assert resp.status_code == 200, f"HEAD {path} returned {resp.status_code}"
+            assert client.get("/privacy").status_code == 200
+            for method in ("GET", "HEAD"):
+                wk_resp = client.request(method, "/.well-known/assetlinks.json")
+                assert wk_resp.status_code == 404, (
+                    f"{method} /.well-known/assetlinks.json returned {wk_resp.status_code}"
+                )
 
