@@ -1148,12 +1148,12 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
             <table className="sizing-table">
               <thead>
                 <tr>
-                  <th>Structural Metric</th>
-                  <th style={{ textAlign: "right" }}>STAAD.Pro (.anl)</th>
-                  <th style={{ textAlign: "right" }}>Built-In 3D DSM</th>
-                  <th style={{ textAlign: "right" }}>Variance (%)</th>
-                  <th style={{ textAlign: "right" }}>Tolerance</th>
-                  <th style={{ textAlign: "center" }}>Verdict</th>
+                  <th scope="col">Structural Metric</th>
+                  <th scope="col" style={{ textAlign: "right" }}>STAAD.Pro (.anl)</th>
+                  <th scope="col" style={{ textAlign: "right" }}>Built-In 3D DSM</th>
+                  <th scope="col" style={{ textAlign: "right" }}>Variance (%)</th>
+                  <th scope="col" style={{ textAlign: "right" }}>Tolerance</th>
+                  <th scope="col" style={{ textAlign: "center" }}>Verdict</th>
                 </tr>
               </thead>
               <tbody>
@@ -1196,13 +1196,13 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                 <table className="sizing-table">
                   <thead>
                     <tr>
-                      <th>Member</th>
-                      <th>Section / Floor</th>
-                      <th>Metric</th>
-                      <th style={{ textAlign: "right" }}>STAAD</th>
-                      <th style={{ textAlign: "right" }}>3D DSM</th>
-                      <th style={{ textAlign: "right" }}>Variance</th>
-                      <th style={{ textAlign: "center" }}>Verdict</th>
+                      <th scope="col">Member</th>
+                      <th scope="col">Section / Floor</th>
+                      <th scope="col">Metric</th>
+                      <th scope="col" style={{ textAlign: "right" }}>STAAD</th>
+                      <th scope="col" style={{ textAlign: "right" }}>3D DSM</th>
+                      <th scope="col" style={{ textAlign: "right" }}>Variance</th>
+                      <th scope="col" style={{ textAlign: "center" }}>Verdict</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1316,12 +1316,12 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                       <table className="sizing-table">
                         <thead>
                           <tr>
-                            <th>Member</th>
-                            <th>Type</th>
-                            <th>Section (Before &rarr; After)</th>
-                            <th>Rebar (Before &rarr; After)</th>
-                            <th>Status (Before &rarr; After)</th>
-                            <th>Update</th>
+                            <th scope="col">Member</th>
+                            <th scope="col">Type</th>
+                            <th scope="col">Section (Before &rarr; After)</th>
+                            <th scope="col">Rebar (Before &rarr; After)</th>
+                            <th scope="col">Status (Before &rarr; After)</th>
+                            <th scope="col">Update</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1854,14 +1854,14 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                     <table className="data-table">
                       <thead>
                         <tr>
-                          <th>Dir</th>
-                          <th>Mode</th>
-                          <th style={{ textAlign: "right" }}>Period T (s)</th>
-                          <th style={{ textAlign: "right" }}>Freq f (Hz)</th>
-                          <th style={{ textAlign: "right" }}>Sa (g)</th>
-                          <th style={{ textAlign: "right" }}>Mass Part. (%)</th>
-                          <th style={{ textAlign: "right" }}>Cumul. Mass (%)</th>
-                          <th style={{ textAlign: "right" }}>Modal V (kN)</th>
+                          <th scope="col">Dir</th>
+                          <th scope="col">Mode</th>
+                          <th scope="col" style={{ textAlign: "right" }}>Period T (s)</th>
+                          <th scope="col" style={{ textAlign: "right" }}>Freq f (Hz)</th>
+                          <th scope="col" style={{ textAlign: "right" }}>Sa (g)</th>
+                          <th scope="col" style={{ textAlign: "right" }}>Mass Part. (%)</th>
+                          <th scope="col" style={{ textAlign: "right" }}>Cumul. Mass (%)</th>
+                          <th scope="col" style={{ textAlign: "right" }}>Modal V (kN)</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1982,18 +1982,18 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                   <table className="sizing-table">
                     <thead>
                       <tr>
-                        <th>Story</th>
-                        <th>h (m)</th>
-                        <th>&Delta;s X / Z (mm)</th>
-                        <th>&Delta;M X / Z (mm)</th>
-                        <th>Allow (mm)</th>
-                        <th>Ratio X / Z</th>
-                        <th>Drift Bar</th>
-                        <th>Stiffness Kx / Kz (kN/m)</th>
-                        <th>Ki / K_above</th>
-                        <th>Soft?</th>
-                        <th>Status</th>
-                        <th>Action</th>
+                        <th scope="col">Story</th>
+                        <th scope="col">h (m)</th>
+                        <th scope="col">&Delta;s X / Z (mm)</th>
+                        <th scope="col">&Delta;M X / Z (mm)</th>
+                        <th scope="col">Allow (mm)</th>
+                        <th scope="col">Ratio X / Z</th>
+                        <th scope="col">Drift Bar</th>
+                        <th scope="col">Stiffness Kx / Kz (kN/m)</th>
+                        <th scope="col">Ki / K_above</th>
+                        <th scope="col">Soft?</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Action</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2130,15 +2130,15 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                   <table className="sizing-table">
                     <thead>
                       <tr>
-                        <th>Node</th>
-                        <th>Grid / Floor</th>
-                        <th>Max ASD Fy (kN)</th>
-                        <th>Min ASD Fy (kN)</th>
-                        <th>Max LRFD Pu (kN)</th>
-                        <th>Max Mux / Muz (kNm)</th>
-                        <th>Max V (kN)</th>
-                        <th>Governing LRFD</th>
-                        <th>Action</th>
+                        <th scope="col">Node</th>
+                        <th scope="col">Grid / Floor</th>
+                        <th scope="col">Max ASD Fy (kN)</th>
+                        <th scope="col">Min ASD Fy (kN)</th>
+                        <th scope="col">Max LRFD Pu (kN)</th>
+                        <th scope="col">Max Mux / Muz (kNm)</th>
+                        <th scope="col">Max V (kN)</th>
+                        <th scope="col">Governing LRFD</th>
+                        <th scope="col">Action</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2257,18 +2257,18 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                 <table className="sizing-table">
                   <thead>
                     <tr>
-                      <th>Member</th>
-                      <th>Section</th>
-                      <th>Floor</th>
-                      <th>Mu(- / + / -) kNm</th>
-                      <th>Vu (kN)</th>
-                      <th>Top Start</th>
-                      <th>Bot Mid</th>
-                      <th>Top End</th>
-                      <th>Stirrups (Supp / Mid)</th>
-                      <th>DCR</th>
-                      <th>Status</th>
-                      <th>Action</th>
+                      <th scope="col">Member</th>
+                      <th scope="col">Section</th>
+                      <th scope="col">Floor</th>
+                      <th scope="col">Mu(- / + / -) kNm</th>
+                      <th scope="col">Vu (kN)</th>
+                      <th scope="col">Top Start</th>
+                      <th scope="col">Bot Mid</th>
+                      <th scope="col">Top End</th>
+                      <th scope="col">Stirrups (Supp / Mid)</th>
+                      <th scope="col">DCR</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2441,17 +2441,17 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                 <table className="sizing-table">
                   <thead>
                     <tr>
-                      <th>Member</th>
-                      <th>Section</th>
-                      <th>Floor</th>
-                      <th>Pu Max (kN)</th>
-                      <th>Mux / Muy (kNm)</th>
-                      <th>Main Bars</th>
-                      <th>&rho; (%)</th>
-                      <th>Ties (Conf / Mid)</th>
-                      <th>P-M DCR</th>
-                      <th>Status</th>
-                      <th>Action</th>
+                      <th scope="col">Member</th>
+                      <th scope="col">Section</th>
+                      <th scope="col">Floor</th>
+                      <th scope="col">Pu Max (kN)</th>
+                      <th scope="col">Mux / Muy (kNm)</th>
+                      <th scope="col">Main Bars</th>
+                      <th scope="col">&rho; (%)</th>
+                      <th scope="col">Ties (Conf / Mid)</th>
+                      <th scope="col">P-M DCR</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2582,16 +2582,16 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                 <table className="sizing-table">
                   <thead>
                     <tr>
-                      <th>Tag</th>
-                      <th>Node / Grid</th>
-                      <th>Base Elev</th>
-                      <th>P_serv (kN)</th>
-                      <th>B &times; L &times; t</th>
-                      <th>q_act / q_all (kPa)</th>
-                      <th>Punching DCR</th>
-                      <th>Bottom Bars</th>
-                      <th>Status</th>
-                      <th>Action</th>
+                      <th scope="col">Tag</th>
+                      <th scope="col">Node / Grid</th>
+                      <th scope="col">Base Elev</th>
+                      <th scope="col">P_serv (kN)</th>
+                      <th scope="col">B &times; L &times; t</th>
+                      <th scope="col">q_act / q_all (kPa)</th>
+                      <th scope="col">Punching DCR</th>
+                      <th scope="col">Bottom Bars</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2847,15 +2847,15 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                 <table className="sizing-table">
                   <thead>
                     <tr>
-                      <th>Node</th>
-                      <th>Level</th>
-                      <th>Grid</th>
-                      <th>Sum Mnc (kN·m)</th>
-                      <th>Sum Mnb (kN·m)</th>
-                      <th>SCWB Ratio &ge; 1.20</th>
-                      <th>Joint Shear DCR</th>
-                      <th>Status</th>
-                      <th>Action</th>
+                      <th scope="col">Node</th>
+                      <th scope="col">Level</th>
+                      <th scope="col">Grid</th>
+                      <th scope="col">Sum Mnc (kN·m)</th>
+                      <th scope="col">Sum Mnb (kN·m)</th>
+                      <th scope="col">SCWB Ratio &ge; 1.20</th>
+                      <th scope="col">Joint Shear DCR</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2973,17 +2973,17 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                   <table className="sizing-table">
                     <thead>
                       <tr>
-                        <th>Panel</th>
-                        <th>Floor</th>
-                        <th>Lx × Ly (m)</th>
-                        <th>t (mm)</th>
-                        <th>Short Cont (-)</th>
-                        <th>Short Disc (-)</th>
-                        <th>Short Pos (+)</th>
-                        <th>Long Neg (-)</th>
-                        <th>Long Pos (+)</th>
-                        <th>Status</th>
-                        <th>Action</th>
+                        <th scope="col">Panel</th>
+                        <th scope="col">Floor</th>
+                        <th scope="col">Lx × Ly (m)</th>
+                        <th scope="col">t (mm)</th>
+                        <th scope="col">Short Cont (-)</th>
+                        <th scope="col">Short Disc (-)</th>
+                        <th scope="col">Short Pos (+)</th>
+                        <th scope="col">Long Neg (-)</th>
+                        <th scope="col">Long Pos (+)</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Action</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -3135,15 +3135,15 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                   <table className="sizing-table">
                     <thead>
                       <tr>
-                        <th>ID</th>
-                        <th>Span (m)</th>
-                        <th>Riser/Tread</th>
-                        <th>Waist (mm)</th>
-                        <th>Mu (kN·m/m)</th>
-                        <th>Main Bars</th>
-                        <th>Dist Bars</th>
-                        <th>Deflection</th>
-                        <th>Action</th>
+                        <th scope="col">ID</th>
+                        <th scope="col">Span (m)</th>
+                        <th scope="col">Riser/Tread</th>
+                        <th scope="col">Waist (mm)</th>
+                        <th scope="col">Mu (kN·m/m)</th>
+                        <th scope="col">Main Bars</th>
+                        <th scope="col">Dist Bars</th>
+                        <th scope="col">Deflection</th>
+                        <th scope="col">Action</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -3302,18 +3302,18 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                 <table className="sizing-table">
                   <thead>
                     <tr>
-                      <th>Wall</th>
-                      <th>H × L (m)</th>
-                      <th>Stem t (mm)</th>
-                      <th>Strip Footing (B × tb)</th>
-                      <th>Ka / K0 / Kae</th>
-                      <th>Stem Mu (kN·m/m)</th>
-                      <th>FS OT / Slide</th>
-                      <th>q_toe (kPa)</th>
-                      <th>Stem Vert</th>
-                      <th>Base Bars</th>
-                      <th>Status</th>
-                      <th>Action</th>
+                      <th scope="col">Wall</th>
+                      <th scope="col">H × L (m)</th>
+                      <th scope="col">Stem t (mm)</th>
+                      <th scope="col">Strip Footing (B × tb)</th>
+                      <th scope="col">Ka / K0 / Kae</th>
+                      <th scope="col">Stem Mu (kN·m/m)</th>
+                      <th scope="col">FS OT / Slide</th>
+                      <th scope="col">q_toe (kPa)</th>
+                      <th scope="col">Stem Vert</th>
+                      <th scope="col">Base Bars</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -3506,16 +3506,16 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                   <table className="sizing-table">
                     <thead>
                       <tr>
-                        <th>ID</th>
-                        <th>Type / Span</th>
-                        <th>Top Chord</th>
-                        <th>Bottom Chord</th>
-                        <th>Webs</th>
-                        <th>Chord / Web DCR</th>
-                        <th>Reactions (DL/LR)</th>
-                        <th>Est. Steel (kg)</th>
-                        <th>Status</th>
-                        <th>Action</th>
+                        <th scope="col">ID</th>
+                        <th scope="col">Type / Span</th>
+                        <th scope="col">Top Chord</th>
+                        <th scope="col">Bottom Chord</th>
+                        <th scope="col">Webs</th>
+                        <th scope="col">Chord / Web DCR</th>
+                        <th scope="col">Reactions (DL/LR)</th>
+                        <th scope="col">Est. Steel (kg)</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Action</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -3629,15 +3629,15 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                   <table className="sizing-table">
                     <thead>
                       <tr>
-                        <th>ID</th>
-                        <th>Nodes (Ext → Int)</th>
-                        <th>Ext Pad (m)</th>
-                        <th>Int Pad (m)</th>
-                        <th>Strap Beam (mm)</th>
-                        <th>Top / Bot Bars</th>
-                        <th>Stirrups</th>
-                        <th>Status</th>
-                        <th>Action</th>
+                        <th scope="col">ID</th>
+                        <th scope="col">Nodes (Ext → Int)</th>
+                        <th scope="col">Ext Pad (m)</th>
+                        <th scope="col">Int Pad (m)</th>
+                        <th scope="col">Strap Beam (mm)</th>
+                        <th scope="col">Top / Bot Bars</th>
+                        <th scope="col">Stirrups</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Action</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -4048,13 +4048,13 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                     >
                       <thead>
                         <tr>
-                          <th>Check</th>
-                          <th>NSCP 2015 Clause</th>
-                          <th>Equation &amp; Intermediate Values</th>
-                          <th>Demand</th>
-                          <th>Capacity</th>
-                          <th>DCR</th>
-                          <th>Status</th>
+                          <th scope="col">Check</th>
+                          <th scope="col">NSCP 2015 Clause</th>
+                          <th scope="col">Equation &amp; Intermediate Values</th>
+                          <th scope="col">Demand</th>
+                          <th scope="col">Capacity</th>
+                          <th scope="col">DCR</th>
+                          <th scope="col">Status</th>
                         </tr>
                       </thead>
                       <tbody>

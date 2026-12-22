@@ -193,6 +193,7 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
               <button
                 key={cat}
                 type="button"
+                aria-pressed={filterCat === cat}
                 className={`pdf-chip${filterCat === cat ? " active" : ""}`}
                 onClick={() => setFilterCat(cat)}
               >
@@ -208,13 +209,13 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
             <table className="sizing-table">
               <thead>
                 <tr>
-                  <th>ID</th>
-                  <th>Category &amp; Benchmark Evidence</th>
-                  <th>Code / Reference</th>
-                  <th className="vv-cell-num">Target</th>
-                  <th className="vv-cell-num">Computed</th>
-                  <th className="vv-cell-num">Error / Tol</th>
-                  <th className="vv-cell-center">Status</th>
+                  <th scope="col">ID</th>
+                  <th scope="col">Category &amp; Benchmark Evidence</th>
+                  <th scope="col">Code / Reference</th>
+                  <th scope="col" className="vv-cell-num">Target</th>
+                  <th scope="col" className="vv-cell-num">Computed</th>
+                  <th scope="col" className="vv-cell-num">Error / Tol</th>
+                  <th scope="col" className="vv-cell-center">Status</th>
                 </tr>
               </thead>
               <tbody>
@@ -268,13 +269,13 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
               <table className="sizing-table">
                 <thead>
                   <tr>
-                    <th>Run ID</th>
-                    <th>Timestamp</th>
-                    <th>Version</th>
-                    <th>Passed</th>
-                    <th>Max Err %</th>
-                    <th>Duration</th>
-                    <th className="vv-cell-center">Release Gate</th>
+                    <th scope="col">Run ID</th>
+                    <th scope="col">Timestamp</th>
+                    <th scope="col">Version</th>
+                    <th scope="col">Passed</th>
+                    <th scope="col">Max Err %</th>
+                    <th scope="col">Duration</th>
+                    <th scope="col" className="vv-cell-center">Release Gate</th>
                   </tr>
                 </thead>
                 <tbody>

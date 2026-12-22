@@ -1606,11 +1606,11 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                       <table className="sizing-table">
                         <thead>
                           <tr>
-                            <th>Element Group</th>
-                            <th>Members</th>
-                            <th>Net Vol. (m³)</th>
-                            <th>Gross Vol. (m³)</th>
-                            <th>Formwork (m²)</th>
+                            <th scope="col">Element Group</th>
+                            <th scope="col">Members</th>
+                            <th scope="col">Net Vol. (m³)</th>
+                            <th scope="col">Gross Vol. (m³)</th>
+                            <th scope="col">Formwork (m²)</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1655,13 +1655,13 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                       <table className="sizing-table">
                         <thead>
                           <tr>
-                            <th>Diameter</th>
-                            <th>Steel Grade</th>
-                            <th>Unit Mass (kg/m)</th>
-                            <th>Net Length (m)</th>
-                            <th>Gross Length (m)</th>
-                            <th>Weight (kg)</th>
-                            <th>Commercial Pcs ({bomParams.commercial_bar_length_m}m)</th>
+                            <th scope="col">Diameter</th>
+                            <th scope="col">Steel Grade</th>
+                            <th scope="col">Unit Mass (kg/m)</th>
+                            <th scope="col">Net Length (m)</th>
+                            <th scope="col">Gross Length (m)</th>
+                            <th scope="col">Weight (kg)</th>
+                            <th scope="col">Commercial Pcs ({bomParams.commercial_bar_length_m}m)</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1727,14 +1727,14 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                       <table className="sizing-table">
                         <thead>
                           <tr>
-                            <th>Item</th>
-                            <th>Description</th>
-                            <th>Qty</th>
-                            <th>Unit</th>
-                            <th>Unit Cost</th>
-                            <th>Material (PHP)</th>
-                            <th>Labor (PHP)</th>
-                            <th>Total (PHP)</th>
+                            <th scope="col">Item</th>
+                            <th scope="col">Description</th>
+                            <th scope="col">Qty</th>
+                            <th scope="col">Unit</th>
+                            <th scope="col">Unit Cost</th>
+                            <th scope="col">Material (PHP)</th>
+                            <th scope="col">Labor (PHP)</th>
+                            <th scope="col">Total (PHP)</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1772,6 +1772,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                 <div className="loads-presets-row">
                   <button
                     type="button"
+                    aria-pressed={previewMode === "pdf"}
                     className={`pdf-chip${previewMode === "pdf" ? " active" : ""}`}
                     onClick={() => setPreviewMode("pdf")}
                   >
@@ -1779,6 +1780,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                   </button>
                   <button
                     type="button"
+                    aria-pressed={previewMode === "summary"}
                     className={`pdf-chip${previewMode === "summary" ? " active" : ""}`}
                     onClick={() => setPreviewMode("summary")}
                   >
@@ -1854,7 +1856,11 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                     </div>
                   ) : pdfPreviewLoading && !pdfPreviewUrl ? (
                     <div className="geom-panel">
-                      <div className="loads-empty">Rendering full multi-page OBO Calculation Report PDF...</div>
+                      <div className="loads-empty sf-skeleton-stack" role="status" aria-live="polite">
+                        <span>Rendering full multi-page OBO Calculation Report PDF...</span>
+                        <span className="sf-skeleton sf-skeleton-line lg" aria-hidden="true" />
+                        <span className="sf-skeleton sf-skeleton-line med" aria-hidden="true" />
+                      </div>
                     </div>
                   ) : (
                     <div className="geom-panel" style={{ padding: "8px" }}>
@@ -1951,12 +1957,12 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                 <table className="report-paper-table">
                   <thead>
                     <tr>
-                      <th>Story</th>
-                      <th>h (m)</th>
-                      <th>ΔM X / Z (mm)</th>
-                      <th>Allow (mm)</th>
-                      <th>Max Ratio</th>
-                      <th>Status</th>
+                      <th scope="col">Story</th>
+                      <th scope="col">h (m)</th>
+                      <th scope="col">ΔM X / Z (mm)</th>
+                      <th scope="col">Allow (mm)</th>
+                      <th scope="col">Max Ratio</th>
+                      <th scope="col">Status</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1989,10 +1995,10 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                 <table className="report-paper-table">
                   <thead>
                     <tr>
-                      <th>Structural Group</th>
-                      <th>Pass / Total</th>
-                      <th>Max Governing DCR</th>
-                      <th>Overall</th>
+                      <th scope="col">Structural Group</th>
+                      <th scope="col">Pass / Total</th>
+                      <th scope="col">Max Governing DCR</th>
+                      <th scope="col">Overall</th>
                     </tr>
                   </thead>
                   <tbody>

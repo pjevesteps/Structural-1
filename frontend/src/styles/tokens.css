@@ -89,6 +89,8 @@
   --status-error-bright: #f87171;
   --status-error-pink: #fda4af;
   --text-white: #ffffff;
+  --paper-bg: #ffffff;
+  --paper-ink: #0f172a;
 
   /* --- Spacing Scale (4px Base) --- */
   --space-1: 4px;

@@ -323,11 +323,11 @@ export default function ProjectManagement({
             <table className="sizing-table">
               <thead>
                 <tr>
-                  <th>Project ID</th>
-                  <th>Project Name</th>
-                  <th>Last Modified</th>
-                  <th>Status / Stage</th>
-                  <th style={{ textAlign: "right" }}>Actions</th>
+                  <th scope="col">Project ID</th>
+                  <th scope="col">Project Name</th>
+                  <th scope="col">Last Modified</th>
+                  <th scope="col">Status / Stage</th>
+                  <th scope="col" style={{ textAlign: "right" }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -503,8 +503,11 @@ export default function ProjectManagement({
             </button>
           </div>
         ) : loadingActive || !fullProject ? (
-          <div className="proj-empty" style={{ padding: 16 }}>
-            Loading project configuration...
+          <div className="proj-empty sf-skeleton-stack" role="status" aria-live="polite" style={{ padding: 16 }}>
+            <span className="sf-visually-hidden">Loading project configuration...</span>
+            <span className="sf-skeleton sf-skeleton-line short" aria-hidden="true" />
+            <span className="sf-skeleton sf-skeleton-line lg" aria-hidden="true" />
+            <span className="sf-skeleton sf-skeleton-line med" aria-hidden="true" />
           </div>
         ) : (
           <form onSubmit={handleSaveMetadata} style={{ padding: 14, display: "grid", gap: 14 }}>

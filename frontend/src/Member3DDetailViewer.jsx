@@ -612,7 +612,7 @@ export default function Member3DDetailViewer({
       <div className="m3d-toolbar">
         <div className="pdv-seg-group">
           {["ISO", "Section", "Side"].map((p) => (
-            <button key={p} type="button" className="pdv-seg" onClick={() => applyPreset(p)}>
+            <button key={p} type="button" className="pdv-seg" aria-label={`Set 3D detail view to ${p}`} onClick={() => applyPreset(p)}>
               {p}
             </button>
           ))}

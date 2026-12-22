@@ -673,15 +673,15 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                   <table className="sizing-table loads-edit-table">
                     <thead>
                       <tr>
-                        <th>Floor Level</th>
-                        <th>Occupancy Preset</th>
-                        <th>Finish (kPa)</th>
-                        <th>MEP/Ceil (kPa)</th>
-                        <th>Part. (kPa)</th>
-                        <th>Live (kPa)</th>
-                        <th>Roof?</th>
-                        <th>Ext Wall (kN/m)</th>
-                        <th>Int Wall (kN/m)</th>
+                        <th scope="col">Floor Level</th>
+                        <th scope="col">Occupancy Preset</th>
+                        <th scope="col">Finish (kPa)</th>
+                        <th scope="col">MEP/Ceil (kPa)</th>
+                        <th scope="col">Part. (kPa)</th>
+                        <th scope="col">Live (kPa)</th>
+                        <th scope="col">Roof?</th>
+                        <th scope="col">Ext Wall (kN/m)</th>
+                        <th scope="col">Int Wall (kN/m)</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1154,13 +1154,13 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                     <table className="sizing-table">
                       <thead>
                         <tr>
-                          <th>Story Level</th>
-                          <th>Elev (m)</th>
-                          <th>Weight Wi (kN)</th>
-                          <th>Fx (kN)</th>
-                          <th>Fz (kN)</th>
-                          <th>Cum. Shear Vx (kN)</th>
-                          <th>Story Force Profile (Fx)</th>
+                          <th scope="col">Story Level</th>
+                          <th scope="col">Elev (m)</th>
+                          <th scope="col">Weight Wi (kN)</th>
+                          <th scope="col">Fx (kN)</th>
+                          <th scope="col">Fz (kN)</th>
+                          <th scope="col">Cum. Shear Vx (kN)</th>
+                          <th scope="col">Story Force Profile (Fx)</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1327,13 +1327,13 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                   <table className="sizing-table">
                     <thead>
                       <tr>
-                        <th>Story Level</th>
-                        <th>Elev (m)</th>
-                        <th>Kz</th>
-                        <th>qz (kPa)</th>
-                        <th>Wind Fx (kN)</th>
-                        <th>Wind Fz (kN)</th>
-                        <th>Lateral Profile (Fx)</th>
+                        <th scope="col">Story Level</th>
+                        <th scope="col">Elev (m)</th>
+                        <th scope="col">Kz</th>
+                        <th scope="col">qz (kPa)</th>
+                        <th scope="col">Wind Fx (kN)</th>
+                        <th scope="col">Wind Fz (kN)</th>
+                        <th scope="col">Lateral Profile (Fx)</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1393,6 +1393,8 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                     <button
                       key={b}
                       type="button"
+                      aria-label={`Filter load combinations: ${b}`}
+                      aria-pressed={comboFilter === b}
                       className={`mini pdf-chip${comboFilter === b ? " active" : ""}`}
                       onClick={() => setComboFilter(b)}
                     >
@@ -1414,10 +1416,10 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                 <table className="sizing-table">
                   <thead>
                     <tr>
-                      <th>ID</th>
-                      <th>Basis</th>
-                      <th>Combination Name</th>
-                      <th>Factored Formula</th>
+                      <th scope="col">ID</th>
+                      <th scope="col">Basis</th>
+                      <th scope="col">Combination Name</th>
+                      <th scope="col">Factored Formula</th>
                     </tr>
                   </thead>
                   <tbody>

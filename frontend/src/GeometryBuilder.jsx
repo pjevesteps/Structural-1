@@ -2234,6 +2234,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                 <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                   <button
                     type="button"
+                    aria-pressed={show2dLabels}
                     className={`mini-btn ${show2dLabels ? "on-approve" : ""}`}
                     title="Toggle node & member text labels for clearer view on dense plans"
                     onClick={() => setShow2dLabels((v) => !v)}
@@ -2242,6 +2243,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
                   </button>
                   <button
                     type="button"
+                    aria-expanded={viewLayout === "2d"}
                     className={`mini-btn ${viewLayout === "2d" ? "on-approve" : ""}`}
                     title="Expand 2D plan to full width for easier node selection"
                     onClick={() => setViewLayout((v) => (v === "2d" ? "split" : "2d"))}

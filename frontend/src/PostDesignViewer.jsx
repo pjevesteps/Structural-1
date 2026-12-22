@@ -2007,6 +2007,7 @@ export default function PostDesignViewer({
           <button
             type="button"
             className="secondary mini"
+            aria-expanded={!collapsed}
             onClick={() => setCollapsed((c) => !c)}
           >
             {collapsed ? "Expand Studio" : "Collapse Studio"}
@@ -2029,6 +2030,7 @@ export default function PostDesignViewer({
                   <button
                     key={k}
                     type="button"
+                    aria-pressed={layoutMode === k}
                     className={layoutMode === k ? "pdv-seg active" : "pdv-seg"}
                     onClick={() => setLayoutMode(k)}
                   >
@@ -2047,6 +2049,7 @@ export default function PostDesignViewer({
                   <button
                     key={k}
                     type="button"
+                    aria-pressed={overlayMode === k}
                     className={overlayMode === k ? "pdv-seg active" : "pdv-seg"}
                     onClick={() => setOverlayMode(k)}
                   >
@@ -2110,6 +2113,7 @@ export default function PostDesignViewer({
                         key={preset}
                         type="button"
                         className="pdv-cam-pill"
+                        aria-label={`Set 3D camera view to ${preset}`}
                         onClick={() => applyCameraPreset(preset)}
                       >
                         {preset}

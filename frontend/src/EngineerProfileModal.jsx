@@ -179,8 +179,10 @@ export default function EngineerProfileModal({ open, onClose }) {
         </div>
 
         {loading && (
-          <div className="notice" style={{ marginBottom: 10 }}>
-            Loading saved engineer profile...
+          <div className="notice sf-skeleton-stack" role="status" aria-live="polite" style={{ marginBottom: 10 }}>
+            <span className="sf-visually-hidden">Loading saved engineer profile...</span>
+            <span className="sf-skeleton sf-skeleton-line med" aria-hidden="true" />
+            <span className="sf-skeleton sf-skeleton-line lg" aria-hidden="true" />
           </div>
         )}
         {error && (

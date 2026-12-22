@@ -47,7 +47,7 @@ All tokens are declared in `:root` inside `frontend/src/styles/tokens.css`.
 - **Brand / Emerald / Teal:** `--brand-emerald` (`#10b981`), `--brand-emerald-hover` (`#34d399`), `--brand-teal` (`#45c9a8`), `--brand-mint` (`#50d2b0`), `--brand-mint-soft` (`#6ee7b7`), `--brand-mint-pale` (`#7be0c3`), `--brand-mint-text` (`#a7f3d0`).
 - **Dark-Ink Contrast Pairs:** `--ink-on-emerald` (`#042f2e`), `--ink-on-logo` (`#021f1e`), `--ink-on-teal` (`#08251f`), `--ink-on-cyan` (`#082f49`).
 - **Cyan / Links / Focus:** `--accent-cyan-solid` (`#0ea5e9`), `--link-color` (`#7dd3fc`), `--link-hover` (`#bae6fd`), `--focus-ring` (`#38bdf8`).
-- **Status & Semantic Surfaces:** `--status-pass` (`#6ee7b7`), `--status-warn` (`#fcd34d`), `--status-warn-soft` (`#fde68a`), `--status-error` (`#fca5a5`), `--status-error-soft` (`#f5b5be`), `--status-danger` (`#dc2626`), `--status-danger-hover` (`#b91c1c`), `--surface-offline` (`#2b2010`), `--surface-error` (`#2d161b`), `--border-error` (`#7a313e`), `--surface-sev-error` (`#3a171f`), `--surface-sev-warn` (`#332412`), `--surface-sev-info` (`#14283e`).
+- **Status & Semantic Surfaces:** `--status-pass` (`#6ee7b7`), `--status-warn` (`#fcd34d`), `--status-warn-soft` (`#fde68a`), `--status-error` (`#fca5a5`), `--status-error-soft` (`#f5b5be`), `--status-danger` (`#dc2626`), `--status-danger-hover` (`#b91c1c`), `--surface-offline` (`#2b2010`), `--surface-error` (`#2d161b`), `--border-error` (`#7a313e`), `--surface-sev-error` (`#3a171f`), `--surface-sev-warn` (`#332412`), `--surface-sev-info` (`#14283e`), `--surface-badge-pass` (`#065f46`), `--surface-badge-stale` (`#92400e`), `--status-warn-bright` (`#fbbf24`), `--status-error-bright` (`#f87171`), `--status-error-pink` (`#fda4af`), `--text-white` (`#ffffff`), `--paper-bg` (`#ffffff`, print sheet background), `--paper-ink` (`#0f172a`, print sheet ink).
 
 ### 2.3 Verified WCAG 2.1 Contrast Pairs
 
@@ -180,7 +180,8 @@ Dark ink is **mandatory** on bright emerald, teal, and cyan fills; bright cyan l
 | `max-width: 560px` | Full-width `.pdf-topbar-actions` and `.pdf-select`. |
 | `max-width: 520px` | Compact `.shell` (`0 12px 24px`), `gap: 8px` grid, flexible `.proj-meta-col`, single-column `.loads-check-field`. |
 | `max-width: 420px` | Auto-fit `.geom-options-bar .pdf-modes` buttons (`minmax(100px, 1fr)`). |
-| `prefers-reduced-motion: reduce` | Collapse animations, transitions, and smooth scrolling to `0.01ms` / `auto`. |
+| `prefers-reduced-motion: reduce` | Collapse animations, transitions, and smooth scrolling to `0.01ms` / `auto`, and render `.sf-skeleton` shimmer placeholders as flat static surfaces (`animation: none`). |
+| `@media print` | Clean A4/Letter output (`@page { margin: 12mm; }`): hide app/module chrome, reset dark shell backgrounds/overflow, expand `.report-paper` full width, repeat `thead`, and prevent split table rows/cards/figures. |
 
 ---
 
@@ -190,7 +191,8 @@ Dark ink is **mandatory** on bright emerald, teal, and cyan fills; bright cyan l
 - **Focus rings:** Global `:where(button,a,input,select,textarea,[tabindex="0"],[role="tab"],[role="button"]):focus-visible` and `a:focus-visible` apply `outline: 2px solid var(--focus-ring); outline-offset: 2px;`. `.pdf-upload-btn:focus-within` applies the same ring to the visually hidden file input wrapper.
 - **No iOS input auto-zoom:** `input[type="text"], input[type="number"], input[type="password"], select, textarea` step up to `font-size: 16px` at `<= 768px`.
 - **Safe-area & gesture hygiene:** `.shell` respects `env(safe-area-inset-left/right/bottom)`. Interactive canvases (`.pdf-viewport`, `.geom-canvas-3d`, `.geom-svg-2d`, `.cad-viewport`, `.pdv-3d-canvas`, `.pdv-2d-svg`, `.m3d-canvas`) set `touch-action: none` for deterministic pinch-to-zoom and 2-finger pan.
-- **Reduced motion:** Full `@media (prefers-reduced-motion: reduce)` safeguard neutralizes animations and transitions.
+- **Semantic tables & ARIA controls:** All 263 `<th>` headers carry explicit `scope="col"` (with `scope="colgroup"` / `scope="row"` rules enforced where applicable). Preset/camera/pipeline buttons expose descriptive `aria-label` values; active filter/segmented toggles (`LoadGenerator`, `VerificationCenter`, `ReportBuilder`, `GeometryBuilder`, `PostDesignViewer`) expose `aria-pressed`; collapsible panels (`Detection Settings`, `DXF Layers`, `Sheet Composer`, `Expand Studio`, `Expand 2D`) expose `aria-expanded`.
+- **Loading skeletons & reduced motion:** Initial session check, module `<Suspense>`, project configuration, engineer profile modal, and PDF preview states render `role="status" aria-live="polite"` token-backed `.sf-skeleton*` shimmer placeholders paired with `.sf-visually-hidden` (or visible) status text. Under `@media (prefers-reduced-motion: reduce)`, animations/transitions neutralize and `.sf-skeleton` drops to a flat static `--surface-subpanel` fill.
 
 ---
 
@@ -201,4 +203,4 @@ Module 08's on-screen calculation report preview (`.report-paper*`) is intention
 - **Outer frame (`.report-paper-wrap`):** Dark recessed stage (`#0b1320`, `#26364d` border, `18px` padding).
 - **Paper sheet (`.report-paper`):** Fixed `#ffffff` background, `#0f172a` body ink, `max-width: 780px`, `padding: 28px 32px` (`16px 14px` on `<= 600px`), `box-shadow: 0 12px 32px rgba(0,0,0,.45)`.
 - **Institutional palette inside `.report-paper`:** Navy `#1b365d` headers, borders, table heads, total banner, and **link color isolation** (`.report-paper a, .report-paper a:visited { color: #1b365d }`, `.report-paper a:hover { color: #0f172a }`); `#f8fafc` / `#f1f5f9` callouts; `#cbd5e1` / `#e2e8f0` rules; `#dcfce7`/`#047857` pass and `#fee2e2`/`#b91c1c` fail badges.
-- **Explicit limitation:** `frontend/src/style.css` currently implements `.report-paper*` strictly as an **isolated on-screen print preview** and contains **no `@media print` block yet**. Official OBO-ready PDF and DOCX deliverables are generated server-side by Module 08 (`backend/app/reports/`).
+- **Additive `@media print` stylesheet (`frontend/src/style.css`):** Existing `.report-paper*` screen rules remain untouched; a dedicated additive `@media print` block appended at the end of `style.css` sets `@page { margin: 12mm; }`, hides workstation chrome (`.cmd-header`, `.mod-switcher`, `.geom-header`, `.geom-sidebar`, toolbars, buttons, modals, banners, footer), resets dark shell/wrapper backgrounds (`--paper-bg` / `--paper-ink`) and scroll clipping, renders `.report-paper` full width with `print-color-adjust: exact`, repeats table headers (`thead { display: table-header-group; }`), and avoids mid-row/mid-figure page splits (`break-inside: avoid`). Official OBO-ready PDF and DOCX deliverables continue to be generated server-side by Module 08 (`backend/app/reports/`).

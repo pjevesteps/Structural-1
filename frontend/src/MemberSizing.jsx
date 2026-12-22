@@ -1404,16 +1404,16 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                 <table className="sizing-table">
                   <thead>
                     <tr>
-                      <th style={{ width: 28 }}></th>
-                      <th>ID</th>
-                      <th>Type</th>
-                      <th>Floor</th>
-                      <th>Grid</th>
-                      <th>L (m)</th>
-                      <th>Section</th>
-                      <th>b × h (mm)</th>
-                      <th>Beta</th>
-                      <th>Releases</th>
+                      <th scope="col" style={{ width: 28 }}></th>
+                      <th scope="col">ID</th>
+                      <th scope="col">Type</th>
+                      <th scope="col">Floor</th>
+                      <th scope="col">Grid</th>
+                      <th scope="col">L (m)</th>
+                      <th scope="col">Section</th>
+                      <th scope="col">b × h (mm)</th>
+                      <th scope="col">Beta</th>
+                      <th scope="col">Releases</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1492,14 +1492,14 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                   <table className="sizing-table">
                     <thead>
                       <tr>
-                        <th>Panel</th>
-                        <th>Floor</th>
-                        <th>lx × ly (m)</th>
-                        <th>Action</th>
-                        <th>NSCP Min t (mm)</th>
-                        <th>Slab Tag</th>
-                        <th>Assigned t (mm)</th>
-                        <th></th>
+                        <th scope="col">Panel</th>
+                        <th scope="col">Floor</th>
+                        <th scope="col">lx × ly (m)</th>
+                        <th scope="col">Action</th>
+                        <th scope="col">NSCP Min t (mm)</th>
+                        <th scope="col">Slab Tag</th>
+                        <th scope="col">Assigned t (mm)</th>
+                        <th scope="col"></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1601,19 +1601,19 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
                   <table className="sizing-table">
                     <thead>
                       <tr>
-                        <th>Wall ID</th>
-                        <th>H (m)</th>
-                        <th>L (m)</th>
-                        <th>Stem (mm)</th>
-                        <th>Base B (m)</th>
-                        <th>Toe (m)</th>
-                        <th>Base t (mm)</th>
-                        <th>&phi; (&deg;)</th>
-                        <th>Surch (kPa)</th>
-                        <th>qa (kPa)</th>
-                        <th>Top Restr.</th>
-                        <th>Status</th>
-                        <th></th>
+                        <th scope="col">Wall ID</th>
+                        <th scope="col">H (m)</th>
+                        <th scope="col">L (m)</th>
+                        <th scope="col">Stem (mm)</th>
+                        <th scope="col">Base B (m)</th>
+                        <th scope="col">Toe (m)</th>
+                        <th scope="col">Base t (mm)</th>
+                        <th scope="col">&phi; (&deg;)</th>
+                        <th scope="col">Surch (kPa)</th>
+                        <th scope="col">qa (kPa)</th>
+                        <th scope="col">Top Restr.</th>
+                        <th scope="col">Status</th>
+                        <th scope="col"></th>
                       </tr>
                     </thead>
                     <tbody>

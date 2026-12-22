@@ -1122,3 +1122,133 @@ button.danger:hover:not(:disabled){background:var(--status-danger-hover);border-
 .pm-meta-footer{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding-top:8px;border-top:1px solid var(--border)}
 .pm-meta-stats{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--text-muted)}
 .pm-meta-stats strong{color:var(--text-main)}
+
+/* ============================================================================
+   Phase 3 UI/UX Overhaul: Reduced-Motion Shimmer Skeletons & Print Stylesheet
+   ============================================================================ */
+
+/* Screen-reader-only utility */
+.sf-visually-hidden{
+  position:absolute;width:1px;height:1px;padding:0;margin:-1px;
+  overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;
+}
+
+/* Token-backed shimmer loading skeletons */
+@keyframes sf-shimmer{
+  0%{background-position:200% 0}
+  100%{background-position:-200% 0}
+}
+.sf-skeleton{
+  display:block;
+  border-radius:var(--radius-sm);
+  border:1px solid var(--border);
+  background:linear-gradient(90deg,var(--surface-subpanel) 25%,var(--bg-card) 50%,var(--surface-subpanel) 75%);
+  background-size:200% 100%;
+  animation:sf-shimmer 1.4s ease-in-out infinite;
+}
+.sf-skeleton-line{height:12px;width:100%}
+.sf-skeleton-line.short{width:34%;height:14px}
+.sf-skeleton-line.med{width:62%}
+.sf-skeleton-line.lg{width:88%}
+.sf-skeleton-card{height:76px;border-radius:var(--radius-md)}
+.sf-skeleton-stack{display:grid;gap:10px;text-align:left}
+.sf-skeleton-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+
+@media (prefers-reduced-motion: reduce){
+  .sf-skeleton{
+    background:var(--surface-subpanel);
+    background-image:none;
+    animation:none !important;
+  }
+}
+
+/* Additive print stylesheet for Module 08 Executive Summary (.report-paper) */
+@media print{
+  @page{margin:12mm}
+
+  :root,
+  html,
+  body,
+  .shell,
+  main,
+  .report-builder,
+  .geom-workspace{
+    background:var(--paper-bg) !important;
+    background-color:var(--paper-bg) !important;
+    background-image:none !important;
+    color:var(--paper-ink) !important;
+    color-scheme:light;
+    margin:0 !important;
+    padding:0 !important;
+    max-width:none !important;
+    width:100% !important;
+    overflow:visible !important;
+    display:block !important;
+  }
+
+  .cmd-header,
+  .mod-switcher,
+  .offline-banner,
+  .notice,
+  .pdf-alert,
+  .geom-header,
+  .geom-sidebar,
+  .geom-floor-tabs,
+  .sizing-bulk-bar,
+  .rb-deliv-grid,
+  .rb-checklist-bar,
+  .rb-progress-notice,
+  .projects,
+  .modal-backdrop,
+  .vv-backdrop,
+  .m3d-modal-backdrop,
+  footer,
+  button{
+    display:none !important;
+  }
+
+  .report-paper-wrap{
+    background:var(--paper-bg) !important;
+    border:none !important;
+    border-radius:0 !important;
+    padding:0 !important;
+    overflow:visible !important;
+  }
+
+  .report-paper{
+    max-width:none !important;
+    width:100% !important;
+    margin:0 !important;
+    padding:0 !important;
+    border-radius:0 !important;
+    box-shadow:none !important;
+    print-color-adjust:exact;
+    -webkit-print-color-adjust:exact;
+  }
+
+  .sizing-table-wrap,
+  .table-wrap{
+    overflow:visible !important;
+    max-height:none !important;
+    border:none !important;
+  }
+
+  .report-paper-table thead{display:table-header-group}
+
+  .report-paper-table tr,
+  .report-paper-meta,
+  .report-paper-kpis,
+  .report-paper-total,
+  .report-paper img,
+  .report-paper figure{
+    break-inside:avoid;
+    page-break-inside:avoid;
+  }
+
+  .report-paper h1,
+  .report-paper h2,
+  .report-paper h3{
+    break-after:avoid;
+    page-break-after:avoid;
+  }
+}

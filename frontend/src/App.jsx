@@ -962,11 +962,13 @@ export default function App() {
   if (!authChecked) {
     return (
       <main className="shell auth-check-shell">
-        <div className="geom-panel auth-check-card">
+        <div className="geom-panel auth-check-card sf-skeleton-stack" role="status" aria-live="polite">
           <strong className="auth-brand-title">STRUCTFLOW</strong>
           <p className="auth-check-sub">
             Checking workspace session...
           </p>
+          <span className="sf-skeleton sf-skeleton-line lg" aria-hidden="true" />
+          <span className="sf-skeleton sf-skeleton-line med" aria-hidden="true" />
         </div>
       </main>
     );
@@ -1280,7 +1282,17 @@ export default function App() {
         );
       })()}
       <ModuleErrorBoundary resetKey={`${activeProjectId}:${showModule01 ? "m01" : importProject ? "m02" : geometryProject ? "m03" : sizingProject ? "m04" : loadsProject ? "m05" : designProject ? "m06" : cadProject ? "m07" : reportProject ? "m08" : "dash"}`} onRecover={() => { setShowModule01(false); setImportProject(null); setGeometryProject(null); setSizingProject(null); setLoadsProject(null); setDesignProject(null); setCadProject(null); setReportProject(null); }}>
-      <Suspense fallback={<div className="panel suspense-fallback">Loading module...</div>}>
+      <Suspense fallback={
+        <div className="panel suspense-fallback sf-skeleton-stack" role="status" aria-live="polite">
+          <span className="sf-visually-hidden">Loading module...</span>
+          <span className="sf-skeleton sf-skeleton-line short" aria-hidden="true" />
+          <span className="sf-skeleton sf-skeleton-line lg" aria-hidden="true" />
+          <div className="sf-skeleton-grid" aria-hidden="true">
+            <span className="sf-skeleton sf-skeleton-card" />
+            <span className="sf-skeleton sf-skeleton-card" />
+          </div>
+        </div>
+      }>
       {showModule01 ? (
         <ProjectManagement
           projects={projects}
@@ -1461,6 +1473,7 @@ export default function App() {
                       <button
                         type="button"
                         className={`pipe-pill status-${s.status}${s.isNext ? " next" : ""}`}
+                        aria-label={`${s.id} ${moduleShortName(s.id)} — ${STATUS_LABELS[s.status]}`}
                         title={`${s.id} ${moduleShortName(s.id)} — ${STATUS_LABELS[s.status]}${s.metric ? ` · ${s.metric}` : ""}`}
                         onClick={() => openModuleForProject(s.id, activeLeadProject)}
                       >
@@ -1792,14 +1805,14 @@ export default function App() {
                     <table className="sizing-table">
                       <thead>
                         <tr>
-                          <th>ID</th>
-                          <th>Label</th>
-                          <th>Saved</th>
-                          <th>Nodes / Members</th>
-                          <th>Concrete (m³)</th>
-                          <th>Rebar (kg)</th>
-                          <th>Est. Cost (PHP)</th>
-                          <th>Action</th>
+                          <th scope="col">ID</th>
+                          <th scope="col">Label</th>
+                          <th scope="col">Saved</th>
+                          <th scope="col">Nodes / Members</th>
+                          <th scope="col">Concrete (m³)</th>
+                          <th scope="col">Rebar (kg)</th>
+                          <th scope="col">Est. Cost (PHP)</th>
+                          <th scope="col">Action</th>
                         </tr>
                       </thead>
                       <tbody>

@@ -4455,6 +4455,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
                       <button
                         type="button"
                         className="pdf-settings-toggle"
+                        aria-expanded={showCadLayers}
                         onClick={() => setShowCadLayers((v) => !v)}
                       >
                         <span>{showCadLayers ? "▾" : "▸"} DXF Layers</span>
