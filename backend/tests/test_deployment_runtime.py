@@ -344,6 +344,46 @@ def test_prelaunch_seo_social_robots_and_sitemap_assets():
     assert og_png.is_file() and og_png.stat().st_size > 1000
 
 
+def test_csp_analytics_origin_allowlist_and_injection_rejection(monkeypatch):
+    """Pre-launch #19: ANALYTICS_ORIGIN safely extends script-src/connect-src and rejects malformed values."""
+    monkeypatch.delenv("ANALYTICS_ORIGIN", raising=False)
+    with TestClient(app) as client:
+        csp_default = client.get("/api/health").headers["Content-Security-Policy"]
+        assert "script-src 'self';" in csp_default
+        assert "connect-src 'self';" in csp_default
+
+    monkeypatch.setenv("ANALYTICS_ORIGIN", "https://plausible.io/")
+    with TestClient(app) as client:
+        csp_allowed = client.get("/api/health").headers["Content-Security-Policy"]
+        assert "script-src 'self' https://plausible.io;" in csp_allowed
+        assert "connect-src 'self' https://plausible.io;" in csp_allowed
+
+    for bad_origin in (
+        "https://evil.com; object-src *",
+        "javascript:alert(1)",
+        "https://plausible.io/js/script.js",
+        "https://plausible.io?foo=bar",
+        "https://plausible.io:99999",
+        "https://plausible.io#frag",
+        "https://plausible..io",
+        "https://plausible.io:0",
+    ):
+        monkeypatch.setenv("ANALYTICS_ORIGIN", bad_origin)
+        with TestClient(app) as client:
+            csp_rejected = client.get("/api/health").headers["Content-Security-Policy"]
+            assert "script-src 'self';" in csp_rejected
+            assert "connect-src 'self';" in csp_rejected
+
+
+def test_frontend_dynamic_meta_description_canonical_and_robots_hooks():
+    """Pre-launch #6 & Bonus Canonical: App.jsx updates description, canonical link, and 404 noindex."""
+    app_jsx = (ROOT / "frontend" / "src" / "App.jsx").read_text(encoding="utf-8")
+    assert 'meta[name="description"]' in app_jsx
+    assert 'link[rel="canonical"]' in app_jsx
+    assert 'meta[name="robots"]' in app_jsx
+    assert "noindex, nofollow" in app_jsx
+
+
 def test_spa_catch_all_supports_head_requests():
     """P2: SPA catch-all supports HEAD so uptime monitors and scrapers get 200 instead of 405."""
     from backend.app.main import FRONTEND_DIST

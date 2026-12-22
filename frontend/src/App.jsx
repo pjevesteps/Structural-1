@@ -170,30 +170,78 @@ export default function App() {
   useEffect(() => {
     if (typeof document === "undefined") return;
     const cleanPath = (routePath || "/").replace(/\/+$/, "") || "/";
+    let title = "StructFlow — Structural Analysis & NSCP 2015 RC Design";
+    let description =
+      "StructFlow is a deterministic 3D DSM structural analysis, NSCP 2015 RC design, CAD drawing, and NBCP 302-5 OBO calculation report workspace.";
+    let canonicalPath = "/";
+    let isNotFound = false;
+
     if (cleanPath === "/privacy") {
-      document.title = "Privacy Policy — StructFlow";
+      title = "Privacy Policy — StructFlow";
+      description =
+        "How StructFlow stores engineering project data, strictly necessary session cookies, and offline local cache.";
+      canonicalPath = "/privacy";
     } else if (cleanPath === "/terms") {
-      document.title = "Terms of Service — StructFlow";
+      title = "Terms of Service — StructFlow";
+      description =
+        "Terms of Service and professional engineering responsibility for StructFlow NSCP 2015 structural workflows.";
+      canonicalPath = "/terms";
     } else if (cleanPath !== "/" && cleanPath !== "/index.html") {
-      document.title = "Page Not Found — StructFlow";
+      title = "Page Not Found — StructFlow";
+      description = "The requested StructFlow page could not be found.";
+      canonicalPath = null;
+      isNotFound = true;
     } else if (reportProject) {
-      document.title = "Module 08 · Calculation Reports & BOM — StructFlow";
+      title = "Module 08 · Calculation Reports & BOM — StructFlow";
     } else if (cadProject) {
-      document.title = "Module 07 · Structural Drawings — StructFlow";
+      title = "Module 07 · Structural Drawings — StructFlow";
     } else if (designProject) {
-      document.title = "Module 06 · Analysis & RC Design — StructFlow";
+      title = "Module 06 · Analysis & RC Design — StructFlow";
     } else if (loadsProject) {
-      document.title = "Module 05 · NSCP 2015 Loads — StructFlow";
+      title = "Module 05 · NSCP 2015 Loads — StructFlow";
     } else if (sizingProject) {
-      document.title = "Module 04 · Member Sizing — StructFlow";
+      title = "Module 04 · Member Sizing — StructFlow";
     } else if (geometryProject) {
-      document.title = "Module 03 · Structural Geometry — StructFlow";
+      title = "Module 03 · Structural Geometry — StructFlow";
     } else if (importProject) {
-      document.title = "Module 02 · Plan Import — StructFlow";
+      title = "Module 02 · Plan Import — StructFlow";
     } else if (showModule01) {
-      document.title = "Module 01 · Project Management — StructFlow";
-    } else {
-      document.title = "StructFlow — Structural Analysis & NSCP 2015 RC Design";
+      title = "Module 01 · Project Management — StructFlow";
+    }
+
+    document.title = title;
+
+    const descMeta = document.querySelector('meta[name="description"]');
+    if (descMeta) {
+      descMeta.setAttribute("content", description);
+    }
+
+    const baseOrigin =
+      typeof window !== "undefined" && /^https?:\/\//.test(window.location?.origin || "")
+        ? window.location.origin
+        : "https://structural-1-production.up.railway.app";
+    let canonicalLink = document.querySelector('link[rel="canonical"]');
+    if (canonicalPath) {
+      if (!canonicalLink) {
+        canonicalLink = document.createElement("link");
+        canonicalLink.setAttribute("rel", "canonical");
+        document.head.appendChild(canonicalLink);
+      }
+      canonicalLink.setAttribute("href", `${baseOrigin}${canonicalPath}`);
+    } else if (canonicalLink) {
+      canonicalLink.remove();
+    }
+
+    let robotsMeta = document.querySelector('meta[name="robots"]');
+    if (isNotFound) {
+      if (!robotsMeta) {
+        robotsMeta = document.createElement("meta");
+        robotsMeta.setAttribute("name", "robots");
+        document.head.appendChild(robotsMeta);
+      }
+      robotsMeta.setAttribute("content", "noindex, nofollow");
+    } else if (robotsMeta) {
+      robotsMeta.remove();
     }
   }, [
     routePath,

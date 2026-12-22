@@ -1,5 +1,7 @@
 import logging
 import math
+import re
+from urllib.parse import urlsplit
 from fastapi.exceptions import RequestValidationError
 from contextlib import asynccontextmanager
 import os
@@ -146,6 +148,53 @@ _DEFAULT_CSP = (
     "frame-ancestors 'none'"
 )
 _DEFAULT_PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+_SAFE_ORIGIN_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?$")
+
+
+def _parse_analytics_origin() -> str:
+    raw = os.getenv("ANALYTICS_ORIGIN", "").strip().rstrip("/")
+    if not raw or not _SAFE_ORIGIN_RE.match(raw):
+        return ""
+    parsed = urlsplit(raw)
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.netloc
+        or not parsed.hostname
+        or parsed.hostname.startswith(".")
+        or parsed.hostname.endswith(".")
+        or ".." in parsed.hostname
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+    ):
+        return ""
+    try:
+        port = parsed.port
+    except ValueError:
+        return ""
+    if port is not None and not (1 <= port <= 65535):
+        return ""
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _build_csp_header() -> str:
+    origin = _parse_analytics_origin()
+    if not origin:
+        return _DEFAULT_CSP
+    return (
+        "default-src 'self'; "
+        f"script-src 'self' {origin}; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; "
+        "font-src 'self' data:; "
+        f"connect-src 'self' {origin}; "
+        "frame-src 'self' blob:; "
+        "worker-src 'self'; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'; "
+        "frame-ancestors 'none'"
+    )
 
 
 def _is_force_https_enabled() -> bool:
@@ -168,7 +217,7 @@ async def _security_headers_middleware(request: Request, call_next):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", _DEFAULT_PERMISSIONS_POLICY)
-    response.headers.setdefault("Content-Security-Policy", _DEFAULT_CSP)
+    response.headers.setdefault("Content-Security-Policy", _build_csp_header())
     if secure_req:
         response.headers.setdefault(
             "Strict-Transport-Security",
