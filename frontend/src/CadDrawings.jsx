@@ -465,6 +465,7 @@ export default function CadDrawings({ project, onClose, onUpdated }) {
         </div>
         <div className="geom-header-actions">
           <button
+            className="primary"
             disabled={busy || !hasPrereqs}
             onClick={() => runGenerateWithOptions(options, activeSheet)}
           >

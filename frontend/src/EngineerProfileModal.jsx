@@ -306,7 +306,7 @@ export default function EngineerProfileModal({ open, onClose }) {
             <button type="button" className="secondary" disabled={saving} onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" disabled={disabled}>
+            <button type="submit" className="primary" disabled={disabled}>
               {saving ? "Saving..." : "Save Profile"}
             </button>
           </div>

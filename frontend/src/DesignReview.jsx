@@ -1015,7 +1015,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
           </h2>
         </div>
         <div className="geom-header-actions">
-          <button disabled={busy || isReadOnly || !hasPrereqs} onClick={handleRunDesign}>
+          <button className="primary" disabled={busy || isReadOnly || !hasPrereqs} onClick={handleRunDesign}>
             {ad?.generated_at ? "Re-Run Analysis & RC Design" : "Run Analysis & RC Design"}
           </button>
           <button
@@ -3122,6 +3122,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                     <input type="number" step="0.2" value={stairForm.live_load_kpa} onChange={(e) => setStairForm({ ...stairForm, live_load_kpa: parseFloat(e.target.value) || 4.8 })} />
                   </label>
                   <button
+                    className="secondary"
                     disabled={busy || isReadOnly}
                     onClick={() => postSecondary("stairs", stairForm, `Designed RC stair ${stairForm.stair_id}.`)}
                   >
@@ -3288,6 +3289,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                   Restrained Top
                 </label>
                 <button
+                  className="secondary"
                   disabled={busy || isReadOnly}
                   onClick={() => postSecondary("retaining-walls", rwForm, `Designed retaining wall ${rwForm.wall_id}.`)}
                 >
@@ -3491,6 +3493,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                     Transfer Reactions to ROOF Beams
                   </label>
                   <button
+                    className="secondary"
                     disabled={busy || isReadOnly}
                     onClick={() => postSecondary("roof-trusses", trussForm, `Designed steel roof truss ${trussForm.truss_id}.`)}
                   >
@@ -3613,6 +3616,7 @@ export default function DesignReview({ project, userRole = "engineer", onClose, 
                     <input type="number" min="1" value={strapForm.interior_node_id} onChange={(e) => setStrapForm({ ...strapForm, interior_node_id: parseInt(e.target.value, 10) || 2 })} />
                   </label>
                   <button
+                    className="secondary"
                     disabled={busy || isReadOnly}
                     onClick={() => postSecondary("strap-footings", strapForm, `Designed strap footing ${strapForm.strap_id}.`)}
                   >

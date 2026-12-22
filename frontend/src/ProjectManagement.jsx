@@ -228,6 +228,7 @@ export default function ProjectManagement({
         <div className="pdf-topbar-actions">
           <button
             type="button"
+            className={!showNewForm && projects.length > 0 ? "primary" : "secondary"}
             disabled={busy || Boolean(deletingId)}
             onClick={() => setShowNewForm((v) => !v)}
           >
@@ -267,7 +268,7 @@ export default function ProjectManagement({
             value={newLocation}
             onChange={(e) => setNewLocation(e.target.value)}
           />
-          <button type="submit" disabled={busy || !newName.trim()}>
+          <button type="submit" className="primary" disabled={busy || !newName.trim()}>
             Create Project
           </button>
           <button type="button" className="secondary" onClick={() => setShowNewForm(false)}>
@@ -484,6 +485,7 @@ export default function ProjectManagement({
             <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
               <button
                 type="button"
+                className={!showNewForm ? "primary" : "secondary"}
                 disabled={busy}
                 onClick={() => setShowNewForm(true)}
               >
@@ -606,7 +608,7 @@ export default function ProjectManagement({
                   Revisions: <strong style={{ color: "#e2e8f0" }}>{(fullProject.revisions || []).length}</strong>
                 </span>
               </div>
-              <button type="submit" disabled={busy}>
+              <button type="submit" className="secondary" disabled={busy}>
                 Save Project Info
               </button>
             </div>

@@ -613,7 +613,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
           </h2>
         </div>
         <div className="geom-header-actions">
-          <button disabled={busy || !hasPrereqs} onClick={() => handleGenerate()}>
+          <button className="primary" disabled={busy || !hasPrereqs} onClick={() => handleGenerate()}>
             {rep?.generated_at ? "Regenerate Report & BOM" : "Generate Report & BOM"}
           </button>
           <button
@@ -720,6 +720,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
           <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
             <button
               type="button"
+              className="secondary"
               disabled={busy || !hasPrereqs}
               onClick={() => handleGenerateStructuralReport(false)}
             >
@@ -805,6 +806,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
           <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
             <button
               type="button"
+              className="secondary"
               disabled={busy || !hasPrereqs}
               onClick={() => handleGenerateBomOnly(true)}
             >
@@ -1555,7 +1557,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                   />
                   <span>Include CHB</span>
                 </label>
-                <button disabled={busy || !hasPrereqs} onClick={() => handleGenerateBomOnly(false)}>
+                <button className="secondary" disabled={busy || !hasPrereqs} onClick={() => handleGenerateBomOnly(false)}>
                   Recalculate BOM
                 </button>
               </div>
@@ -1831,14 +1833,14 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                 <div className="loads-presets-row">
                   <button
                     type="button"
-                    className={previewMode === "pdf" ? "" : "secondary"}
+                    className={`pdf-chip${previewMode === "pdf" ? " active" : ""}`}
                     onClick={() => setPreviewMode("pdf")}
                   >
                     Full Multi-Page OBO PDF
                   </button>
                   <button
                     type="button"
-                    className={previewMode === "summary" ? "" : "secondary"}
+                    className={`pdf-chip${previewMode === "summary" ? " active" : ""}`}
                     onClick={() => setPreviewMode("summary")}
                   >
                     Executive Summary
@@ -1897,7 +1899,7 @@ export default function ReportBuilder({ project, onClose, onUpdated }) {
                         <span>
                           The Structural Report PDF has not been generated yet. Generate it independently without affecting your BOM.
                         </span>
-                        <button type="button" disabled={busy} onClick={() => handleGenerateStructuralReport(true)}>
+                        <button type="button" className="secondary" disabled={busy} onClick={() => handleGenerateStructuralReport(true)}>
                           {busy ? "Generating..." : "Generate Structural Report"}
                         </button>
                       </div>

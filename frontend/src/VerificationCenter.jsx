@@ -132,7 +132,7 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
             </small>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button type="button" onClick={runSuiteNow} disabled={running || loading}>
+            <button type="button" className="primary" onClick={runSuiteNow} disabled={running || loading}>
               {running ? "Running 15 Benchmarks..." : "Run V&V Suite Now"}
             </button>
             <a
@@ -260,7 +260,7 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
               <button
                 key={cat}
                 type="button"
-                className={filterCat === cat ? "" : "secondary"}
+                className={`pdf-chip${filterCat === cat ? " active" : ""}`}
                 style={{ padding: "4px 10px", fontSize: 12 }}
                 onClick={() => setFilterCat(cat)}
               >
@@ -322,7 +322,7 @@ export default function VerificationCenter({ open, onClose, onStatusChange }) {
             <p style={{ margin: "0 0 10px", color: "#cbd5e1" }}>
               No verification run has been recorded in this workspace yet.
             </p>
-            <button type="button" onClick={runSuiteNow} disabled={running}>
+            <button type="button" className="secondary" onClick={runSuiteNow} disabled={running}>
               {running ? "Running Benchmarks..." : "Execute Full 15-Benchmark V&V Suite"}
             </button>
           </div>

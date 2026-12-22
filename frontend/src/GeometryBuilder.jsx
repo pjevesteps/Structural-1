@@ -1580,7 +1580,7 @@ export default function GeometryBuilder({ project, onClose, onUpdated }) {
           </h2>
         </div>
         <div className="pdf-topbar-actions">
-          <button disabled={busy} onClick={handleGenerate}>
+          <button className="primary" disabled={busy} onClick={handleGenerate}>
             Generate 3D Frame
           </button>
           <button

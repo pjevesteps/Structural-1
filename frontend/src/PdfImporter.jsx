@@ -3429,7 +3429,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
                       Structural Floor-to-Floor Level Extraction
                     </span>
                     <div className="pdf-inline-form">
-                      <button disabled={busy} onClick={() => handleExtractLevels(null)}>
+                      <button className="primary" disabled={busy} onClick={() => handleExtractLevels(null)}>
                         Extract Floor Levels
                       </button>
                       <small className="pdf-hint">
@@ -3491,6 +3491,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
                           Apply Scale
                         </button>
                         <button
+                          className={activeCalibration && !activeCalibration.confirmed ? "primary" : "secondary"}
                           disabled={busy || !activeCalibration || activeCalibration.confirmed}
                           onClick={handleConfirmCalibration}
                         >
@@ -3604,7 +3605,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
                         </button>
                         <button
                           type="button"
-                          className="pdf-launch-btn"
+                          className="secondary pdf-launch-btn"
                           disabled={busy}
                           onClick={handleSmartScanPage}
                           title="1-click Smart Auto-Scan: auto-detect scale (1:100M), infer floor levels, extract grids, columns, diagonal beams, stairs/openings, and snap & clean"
@@ -4927,7 +4928,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
 
                   <div className="pdf-transfer-box">
                     <button
-                      className="pdf-transfer-btn"
+                      className="primary pdf-transfer-btn"
                       disabled={busy || approvedLevelsCount === 0}
                       onClick={handleTransferLevels}
                     >
@@ -5529,7 +5530,7 @@ export default function PdfImporter({ project, onClose, onTransferred, onOpenGeo
                       )}
                     </div>
                     <button
-                      className="pdf-transfer-btn"
+                      className="primary pdf-transfer-btn"
                       disabled={!canTransfer}
                       onClick={handleTransfer}
                     >

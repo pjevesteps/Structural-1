@@ -2552,6 +2552,7 @@ export default function PostDesignViewer({
                     )}
                     <button
                       type="button"
+                      className="secondary"
                       disabled={saving || isReadOnly}
                       onClick={handleApplyOverride}
                       style={{ width: "100%", marginTop: "8px" }}

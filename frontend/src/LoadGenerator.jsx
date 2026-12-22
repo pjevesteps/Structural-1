@@ -473,7 +473,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
           </h2>
         </div>
         <div className="geom-header-actions">
-          <button disabled={busy || isReadOnly || !hasPrereqs} onClick={() => runGenerate()}>
+          <button className="primary" disabled={busy || isReadOnly || !hasPrereqs} onClick={() => runGenerate()}>
             {lg?.generated_at ? "Regenerate NSCP Loads" : "Generate NSCP Loads"}
           </button>
           <button
@@ -630,6 +630,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                   </small>
                 </div>
                 <button
+                  className="secondary"
                   disabled={busy || isReadOnly || !hasPrereqs || floorLoads.length === 0}
                   onClick={() =>
                     saveConfig({ floor_loads: floorLoads }, "Floor gravity & wall loads updated.")
@@ -861,6 +862,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                   </small>
                 </div>
                 <button
+                  className="secondary"
                   disabled={busy || isReadOnly || !hasPrereqs}
                   onClick={() => saveConfig({ seismic }, "Seismic parameters updated & recalculated.")}
                 >
@@ -1204,6 +1206,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                   </small>
                 </div>
                 <button
+                  className="secondary"
                   disabled={busy || isReadOnly || !hasPrereqs}
                   onClick={() => saveConfig({ wind }, "Wind parameters updated & recalculated.")}
                 >
@@ -1390,7 +1393,7 @@ export default function LoadGenerator({ project, userRole = "engineer", onClose,
                     <button
                       key={b}
                       type="button"
-                      className={`mini ${comboFilter === b ? "" : "secondary"}`}
+                      className={`mini pdf-chip${comboFilter === b ? " active" : ""}`}
                       onClick={() => setComboFilter(b)}
                     >
                       {b}

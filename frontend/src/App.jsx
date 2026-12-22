@@ -1012,7 +1012,7 @@ export default function App() {
                 required
               />
             </label>
-            <button type="submit" disabled={loginBusy || !loginUser.trim() || !loginPass}>
+            <button type="submit" className="primary" disabled={loginBusy || !loginUser.trim() || !loginPass}>
               {loginBusy ? "Signing In..." : "Sign In"}
             </button>
           </form>
@@ -1054,9 +1054,13 @@ export default function App() {
             <div className="cmd-title-row">
               <h1>STRUCTFLOW</h1>
               <span
-                className={`cmd-conn ${health === "Connected" ? "online pulse" : "status"}`}
+                className={`cmd-conn ${health === "Connected" ? "online" : "status"}`}
                 title="Backend connection status"
               >
+                <span
+                  className={`cmd-conn-dot${health === "Connected" ? " pulse" : ""}`}
+                  aria-hidden="true"
+                />
                 {health}
               </span>
             </div>
@@ -1088,7 +1092,11 @@ export default function App() {
             </span>
           </button>
           {!activeWorkspace && (
-            <button disabled={busy} onClick={() => setShowNewForm((v) => !v)}>
+            <button
+              className={!activeLeadProject && !showNewForm && !revProject ? "primary" : "secondary"}
+              disabled={busy}
+              onClick={() => setShowNewForm((v) => !v)}
+            >
               + New Project
             </button>
           )}
@@ -1321,7 +1329,7 @@ export default function App() {
                 value={newLocation}
                 onChange={(e) => setNewLocation(e.target.value)}
               />
-              <button type="submit" disabled={busy || !newName.trim()}>
+              <button type="submit" className="primary" disabled={busy || !newName.trim()}>
                 Create Project
               </button>
               <button type="button" className="secondary" onClick={() => setShowNewForm(false)}>
@@ -1719,7 +1727,7 @@ export default function App() {
                     value={revNotes}
                     onChange={(e) => setRevNotes(e.target.value)}
                   />
-                  <button type="submit" disabled={busy}>
+                  <button type="submit" className="primary" disabled={busy}>
                     Save Revision
                   </button>
                 </form>

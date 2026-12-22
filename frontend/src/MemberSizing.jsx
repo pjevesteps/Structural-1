@@ -791,7 +791,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
           </h2>
         </div>
         <div className="pdf-topbar-actions">
-          <button disabled={busy || isReadOnly || summary.totalMembers === 0} onClick={handleAutoSize}>
+          <button className="primary" disabled={busy || isReadOnly || summary.totalMembers === 0} onClick={handleAutoSize}>
             Auto-Size Preliminary Sections
           </button>
           <button
@@ -1030,7 +1030,7 @@ export default function MemberSizing({ project, userRole = "engineer", onClose, 
               <option value="true">End: Pinned (MY MZ)</option>
               <option value="false">End: Fixed</option>
             </select>
-            <button disabled={busy || isReadOnly || !bulkSectionId} onClick={handleBulkAssign}>
+            <button className="secondary" disabled={busy || isReadOnly || !bulkSectionId} onClick={handleBulkAssign}>
               Assign to Selected
             </button>
             <button

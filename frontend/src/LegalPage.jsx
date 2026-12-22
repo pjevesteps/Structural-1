@@ -17,7 +17,7 @@ export default function LegalPage({ mode, path, onBack, onNavigate }) {
           </div>
         </div>
         <div className="cmd-actions">
-          <button type="button" onClick={onBack}>
+          <button type="button" className={isNotFound ? "secondary" : "primary"} onClick={onBack}>
             Return to Workspace
           </button>
         </div>
@@ -104,7 +104,7 @@ export default function LegalPage({ mode, path, onBack, onNavigate }) {
               </a>
               .
             </p>
-            <button type="button" onClick={onBack} style={{ marginTop: 8 }}>
+            <button type="button" className="primary" onClick={onBack} style={{ marginTop: 8 }}>
               Return to Workspace
             </button>
           </article>

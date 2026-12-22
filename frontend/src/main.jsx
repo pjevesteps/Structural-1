@@ -27,6 +27,7 @@ class ErrorBoundary extends React.Component {
             </div>
             <button
               type="button"
+              className="primary"
               style={{ marginTop: 12 }}
               onClick={() => window.location.reload()}
             >
